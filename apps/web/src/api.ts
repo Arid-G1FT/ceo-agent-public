@@ -41,6 +41,7 @@ export type Attempt = {
   evidence_ids?: string[];
   review_id?: string | null;
   suspension_id?: string | null;
+  lease_expires_at?: string | null;
   created_at?: string;
   updated_at?: string;
 };

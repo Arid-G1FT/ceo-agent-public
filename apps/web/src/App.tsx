@@ -9,6 +9,8 @@ import { Engineering, RegisterProject } from './Engineering';
 import './styles.css';
 
 const Office = lazy(() => import('./office/OfficePage'));
+const Display = lazy(() => import('./display/DisplayPage'));
+const displayPath = '/workspace/display';
 const officePath = '/workspace/office';
 
 const paths = [
@@ -17,6 +19,7 @@ const paths = [
   { to: '/decisions', label: '待我决策', en: 'DECISIONS', icon: '◇' },
   { to: '/delivery', label: '可信交付', en: 'DELIVERY', icon: '▣' },
   { to: '/workspace/organization', label: '工作台', en: 'WORKSPACE', icon: '⌘' },
+  { to: displayPath, label: '作战大屏', en: 'DISPLAY', icon: '◎' },
   { to: officePath, label: '办公室', en: 'OFFICE', icon: '▤' },
 ];
 
@@ -498,6 +501,7 @@ function EmptyProject() {
 
 export default function App() {
   const { pathname } = useLocation();
+  if (pathname === displayPath) return <Suspense fallback={<main role="status">正在打开作战大屏…</main>}><Display /></Suspense>;
   if (pathname === officePath) return <Suspense fallback={<main role="status">正在打开办公室…</main>}>
     <Office />
   </Suspense>;
