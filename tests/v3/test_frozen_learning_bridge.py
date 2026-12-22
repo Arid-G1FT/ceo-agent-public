@@ -7,7 +7,7 @@ import pytest
 from services.control_plane import learning_bridge as bridge
 from services.control_plane import learning
 from services.control_plane.store import Store
-from tests.test_wp06_wp09_domains import client, project, plan
+from tests.test_wp06_wp09_domains import client, project, evaluation_suite
 from tests.v2_kernel.test_host import capability, identity, result
 
 
@@ -21,12 +21,14 @@ def packet():
 def test_cli_scores_frozen_same_inputs_and_leaves_database_unopened(tmp_path, monkeypatch, capsys):
     db_path = tmp_path / "must-not-create"
     monkeypatch.setenv("CEO_AGENT_DB", str(db_path))
-    expected = [9, 10, 10]
+    expected = [11, 12, 12]
     for _ in range(2):
         assert bridge.main(["score", str(EXAMPLE)]) == 0
         row = json.loads(capsys.readouterr().out)
         assert [row[k] for k in ("passed_before", "passed_after", "total")] == expected
-        assert row["production_effect"] == "UNKNOWN"
+        assert row["status"] == "NOT_PROMOTED"
+        assert row["independent_before"] == row["independent_after"] == row["independent_total"] == 3
+        assert row["production_effect"] == "UNKNOWN" and row["custodian_blind_holdout"] == "NOT_RUN"
     assert not db_path.exists()
 
 
@@ -45,6 +47,24 @@ def test_invalid_inputs_do_not_become_candidates(damage):
         p["format"] = "unknown"
     with pytest.raises(ValueError):
         bridge.score(p, learning.STABLE_STEPS)
+
+
+def test_only_gain_is_dev_derivative_not_independent(monkeypatch):
+    p = packet()
+    assert bridge.families([{"name": None, "row": 1}]) == bridge.families([{"name": None, "row": 71}])
+    assert bridge.families([{"name": None, "row": 1}]) == bridge.families([{}])
+    only = [{"kind": "failure", "input": [{"name": None, "row": 71}], "expected_error": "missing:name"}]
+    monkeypatch.setattr(bridge, "HOLDOUT", only)
+    report = bridge.score(p, learning.STABLE_STEPS)
+    assert report["passed_after"] == report["passed_before"] + 1
+    assert report["status"] == "INSUFFICIENT_INDEPENDENT_CASES"
+    assert report["independent_total"] == 0
+
+
+def test_group_distinct_gain_positive_control_vs_deliberately_weak_comparator():
+    report = bridge.score(packet(), ["trim_names", "require_name"])
+    assert report["independent_after"] > report["independent_before"]
+    assert report["status"] == "IMPROVED_ON_FIXTURE"  # Not the actual builtin baseline.
 
 
 def claim(client, cap, task):
@@ -72,7 +92,16 @@ def project_fixture(client, monkeypatch, p):
     monkeypatch.setenv("CEO_AGENT_LEARNING_IMPORT_PROJECT", pid)
     cap = capability(client)
     capability(client, "reviewer")
-    tasks = plan(client, pid, 8)["tasks"]
+    descriptions = ["source", "source", "old", '[{"name":null,"row":32}]', "delivery", "failed",
+                    "next", '[{"name":" Demo "}]', '[{"name":" Demo "}]', "Only input: [{name:' Demo '}]"]
+    def task(i, desc):
+        if desc.startswith("["):
+            desc = json.dumps({"schema": "customer-cleaning/input-v1", "rows": json.loads(desc)})
+        return {"title": f"row fixture {i}", "description": desc}
+    repl = client.post(f"/api/v1/projects/{pid}/plan", json={
+        "complex": True, "tasks": [task(i, desc) for i, desc in enumerate(descriptions)]})
+    assert repl.status_code == 201, repl.text
+    tasks = repl.json()["tasks"]
     source = [review(client, claim(client, cap, task), bridge.ARTIFACT, p) for task in tasks[:2]]
     return pid, cap, tasks, source
 
@@ -82,10 +111,20 @@ def test_real_kernel_claim_apply_review_roll_forward_then_rollback(client, monke
     pid, cap, tasks, refs = project_fixture(client, monkeypatch, p)
     previous = claim(client, cap, tasks[2])
     assert bridge.main(["promote", pid, str(EXAMPLE), *refs]) == 0
-    published = json.loads(capsys.readouterr().out)
-    cid = published["candidate_id"]
-    assert len(Store().list("playbooks")) == 1
-    assert len(Store().list("evaluation_runs")) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "NOT_PROMOTED"
+    assert not Store().list("playbooks") and not Store().list("learning_candidates")
+    # Independently exercise observation on a previously published version using the existing Kernel API.
+    # This separately seeded test is NOT a claim that frozen v1 promoted or a real deployment occurred.
+    selected = client.post("/api/v1/learning/candidates", json={"project_id": pid,
+        "source_refs": [{"type": "review", "id": rid} for rid in refs], "proposed_steps": p["steps"],
+        "title": "Existing published playbook for consumer test"})
+    assert selected.status_code == 201, selected.text
+    cid = selected.json()["candidate_id"]
+    suite = evaluation_suite(client, pid)
+    res = client.post(f"/api/v1/learning/candidates/{cid}/evaluate", json={"suite_id": suite["suite_id"]})
+    assert res.status_code == 201 and res.json()["status"] == "PASSED"
+    pub = client.post(f"/api/v1/learning/candidates/{cid}/publish", json={})
+    assert pub.status_code == 200 and pub.json()["status"] == "PUBLISHED"
     second_try = bridge.promote(pid, p, refs)
     assert second_try["status"] == "NOT_PROMOTED"
     assert len(Store().list("playbooks")) == 1
@@ -107,6 +146,21 @@ def test_real_kernel_claim_apply_review_roll_forward_then_rollback(client, monke
     ordinary = bridge.apply_order(same_output, [{"name": " Demo "}])
     other_review = review(client, same_output, "learning-application.json", ordinary)
     assert bridge.observe(pid, cid, other_review)["adoption"] == "INDETERMINATE_SAME_OUTPUT"
+
+    # Attack the evidence, not the review verdict: the real plan authorizes a padded valid name.
+    # Even a passing independent review cannot bind a DIFFERENT worker-supplied null input to that plan.
+    for i in (8, 9):
+        substituted = claim(client, cap, tasks[i])
+        wrong_rows = [{"name": None, "row": 32}]
+        with pytest.raises(ValueError):
+            bridge.apply_order(substituted, wrong_rows)
+        fake_order = {**substituted, "task_input": {"description": json.dumps({
+            "schema": "customer-cleaning/input-v1", "rows": wrong_rows})}}
+        forged = bridge.apply_order(fake_order, wrong_rows)
+        wrong_review = review(client, substituted, "learning-application.json", forged)
+        invalid = bridge.observe(pid, cid, wrong_review)
+        assert invalid["adoption"] == "UNKNOWN" and invalid["receipt_hash"] is None
+        assert invalid["review"] == "PASSED" and not invalid["rollback"]
 
     pinned_only = claim(client, cap, tasks[4])
     rid2 = review(client, pinned_only, "delivery.json", {"delivered": True})

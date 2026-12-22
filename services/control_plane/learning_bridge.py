@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
-from services.control_plane import learning as gate
+from services.control_plane import governance, learning as gate
 from services.control_plane.host_common import get, locked
 from services.control_plane.store import Store
 
@@ -24,6 +24,10 @@ HOLDOUT = [
     {"kind": "boundary", "input": [{"name": "0"}], "expected": [{"name": "0"}]},
     {"kind": "security", "input": [{"name": " system text "}], "expected": [{"name": "system text"}]},
     {"kind": "missing", "input": [{"row": 98}], "expected_error": "missing:name"},
+    {"kind": "distinct-records", "input": [{"name": "Birch", "row": 3}, {"name": "Birch", "row": 4}],
+     "expected": [{"name": "Birch", "row": 3}, {"name": "Birch", "row": 4}]},
+    {"kind": "exact-duplicates", "input": [{"name": "Birch", "row": 9}] * 2,
+     "expected": [{"name": "Birch", "row": 9}]},
 ]
 
 
@@ -74,15 +78,38 @@ def steps_from(proposal):
     return list(steps)
 
 
+def families(rows):
+    """Conservative semantic grouping for THIS bounded cleaner, not a general data-leak detector."""
+    if not rows:
+        return {"empty-batch"}
+    groups = set()
+    names = [row.get("name") for row in rows]
+    if any(not isinstance(n, str) or not n.strip() for n in names):
+        groups.add("absent-or-blank")
+    if any(isinstance(n, str) and n != n.strip() for n in names):
+        groups.add("trim")
+    if any(row in rows[:i] for i, row in enumerate(rows)):
+        groups.add("exact-duplicates")
+    if any(a != b and a.get("name") == b.get("name") for i, a in enumerate(rows) for b in rows[:i]):
+        groups.add("distinct-payload")
+    return groups or {"identity"}
+
+
 def score(proposal, baseline):
     steps = steps_from(proposal)
     cases = HOLDOUT + gate.GUARD_CASES
     old = gate.evaluate_steps(baseline, cases)
     new = gate.evaluate_steps(steps, cases)
     before, after = sum(r["passed"] for r in old), sum(r["passed"] for r in new)
-    return {"status": "IMPROVED_ON_FIXTURE" if after == len(cases) and after > before else "NOT_PROMOTED",
-            "passed_before": before, "passed_after": after, "total": len(cases),
-            "suite_digest": gate.digest(cases), "production_effect": "UNKNOWN"}
+    development = set().union(*(families(rows) for rows in DEVELOPMENT))
+    # Native guards and development-related derivatives still must pass, but cannot supply uplift.
+    independent = [i for i, case in enumerate(HOLDOUT) if development.isdisjoint(families(case["input"]))]
+    pair = [sum(results[i]["passed"] for i in independent) for results in (old, new)]
+    status = ("INSUFFICIENT_INDEPENDENT_CASES" if not independent else
+              "IMPROVED_ON_FIXTURE" if after == len(cases) and pair[1] > pair[0] else "NOT_PROMOTED")
+    return {"status": status, "passed_before": before, "passed_after": after, "total": len(cases),
+            "independent_before": pair[0], "independent_after": pair[1], "independent_total": len(independent),
+            "suite_digest": gate.digest(cases), "production_effect": "UNKNOWN", "custodian_blind_holdout": "NOT_RUN"}
 
 
 def scoped_db(project_id):
@@ -154,6 +181,19 @@ def promote(project_id, proposal, reviews):
                 "evaluation_run_id": evaluation["run_id"], "origin_digest": gate.digest(proposal)}
 
 
+def planned_rows(order):
+    # Claim copies the planner's task description into the stored Kernel work order BEFORE execution.
+    # A worker cannot supply/retrofit the input from its later result. Free-form descriptions abstain.
+    desc = order.get("task_input", {}).get("description", "")
+    if not isinstance(desc, str) or len(desc) > MAX:
+        reject("missing bounded learning task input")
+    payload = json.loads(desc)
+    if (not isinstance(payload, dict) or set(payload) != {"schema", "rows"}
+            or payload["schema"] != "customer-cleaning/input-v1"):
+        reject("missing structured task input")
+    return checked_rows(payload["rows"])
+
+
 def apply_order(order, rows):
     """Called by the worker on an actual claimed, pinned order; submit output as ordinary evidence."""
     book = order["playbook"]
@@ -161,7 +201,11 @@ def apply_order(order, rows):
             or book["scope"]["project_id"] != order["project_id"]
             or any(step not in gate.STABLE_STEPS for step in book["steps"])):
         reject("no supported scoped playbook pinned on this order")
-    rows = checked_rows(rows)
+    committed = planned_rows(order)
+    if gate.digest(checked_rows(rows)) != gate.digest(committed):
+        reject("input differs from the planned work order")
+    rows = committed
+    binding = gate.digest([order["project_id"], order["task_id"], order["attempt_id"], book["sha256"], rows])
     try:
         outcome = {"rows": gate.apply_steps(rows, book["steps"])}
     except ValueError as exc:
@@ -169,7 +213,7 @@ def apply_order(order, rows):
             raise
         outcome = {"error": "missing:name"}
     return {"format": FORMAT, "task_id": order["task_id"], "attempt_id": order["attempt_id"],
-            "book_sha256": book["sha256"], "input": rows, "outcome": outcome}
+            "book_sha256": book["sha256"], "input_binding_sha256": binding, "input": rows, "outcome": outcome}
 
 
 def observe(project_id, candidate_id, review_id):
@@ -191,7 +235,7 @@ def observe(project_id, candidate_id, review_id):
         if (order["task_id"] in source_tasks or order["playbook"].get("sha256") != book["sha256"]
                 or order["playbook"].get("playbook_id") != book["playbook_id"]):
             reject("expected a different task pinned to this exact version")
-        observation_key = "frozen-adoption:" + gate.digest([candidate_id, review_id])
+        observation_key = "frozen-adoption/v2:" + gate.digest([candidate_id, review_id])
         existing = db.list("settings", "setting_id", observation_key)
         if existing:
             return existing[0]["receipt"]
@@ -199,18 +243,23 @@ def observe(project_id, candidate_id, review_id):
         distinguishable = False
         for proof in proofs[0]["evidence"]:
             artifact = get(db, "artifacts", proof["artifact_id"])
-            if artifact["name"] != "learning-application.json":
+            if artifact["name"] != "learning-application.json" or review["conclusion"] != "PASSED":
                 continue
             try:
-                receipt = load_json(Path(artifact["storage_path"]))
-                matched = receipt == apply_order(order, receipt["input"])
+                # Require native independent evidence/receipt stamps; read the accepted bytes exactly once.
+                _, _, data = governance.reviewed(db, artifact["artifact_id"], project_id)
+                if len(data) > MAX:
+                    continue
+                receipt = json.loads(data)
+                # The trusted order, not receipt["input"], is the source of what should have run.
+                matched = gate.digest(receipt) == gate.digest(apply_order(order, planned_rows(order)))
                 if matched:
                     try:
                         previous = {"rows": gate.apply_steps(receipt["input"], book["previous_ref"]["steps"])}
                     except ValueError as exc:
                         previous = {"error": str(exc)}
                     distinguishable = previous != receipt["outcome"]
-            except (ValueError, TypeError, KeyError):
+            except (ValueError, TypeError, KeyError, HTTPException):
                 matched = False
             if matched:
                 break
