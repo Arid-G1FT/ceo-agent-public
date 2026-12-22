@@ -97,3 +97,67 @@ def test_compiled_workbench_over_loopback(team):
         finally:
             server.should_exit = True
             thread.join(8)
+
+def test_reviewed_evidence_is_reverified_on_each_http_read(team, tmp_path):
+    from pathlib import Path
+    p = team
+    run(p, "developer", "claim", key="reviewed-version")
+    run(p, "developer", "start")
+    sent = send_result(p)
+    result = review(p)
+    aid, eid = sent["artifact_ids"][0], sent["evidence_ids"][0]
+    original_evidence = p.db.get("evidence", eid)
+    original = Path(p.db.get("artifacts", aid)["storage_path"])
+    client = install(tmp_path, p.instance)
+    url = "/api/v1/workbench/projects/" + p.pid
+    original_events = p.db.events(p.pid)["latest_cursor"]
+
+    def read(extra=""):
+        response = client.get(url + extra, headers=tab())
+        assert response.status_code == 200
+        trail = response.json()["board"]["receipt_trail"]
+        row = next(o for o in trail["orders"] if o["task_id"] == p.first)
+        assert row["historical_review_ref"] == result["review_id"]
+        assert original_events == p.db.events(p.pid)["latest_cursor"]
+        return row
+
+    assert read()["first_gap"] is None
+    # Identical IDs; only the statement changes after independent review.
+    p.db.update("evidence", eid, {"statement": "changed since the independent review"})
+    stale = read()
+    assert stale["first_gap"] == "submission"
+    for stage in ("submission", "independent_review"):
+        assert stale["steps"][stage] == {"status":"CONFLICT", "reason":"REVIEWED_EVIDENCE_CHANGED", "ref":None}
+    p.db.put("evidence", original_evidence)
+    assert read()["steps"]["independent_review"]["status"] == "RECORDED"
+
+    moved = original.with_suffix(".held-for-test")
+    original.rename(moved)
+    try:
+        unavailable = read("?verify_order=" + p.first)
+        assert unavailable["first_gap"] == "submission"
+        assert unavailable["steps"]["submission"]["reason"] == "ORIGINAL_CHANGED_OR_UNAVAILABLE"
+        assert unavailable["steps"]["independent_review"]["status"] != "RECORDED"
+    finally:
+        moved.rename(original)
+    restored = read()
+    assert restored["first_gap"] is None
+    assert restored["steps"]["submission"]["ref"] == aid
+    assert restored["steps"]["independent_review"]["ref"] == result["review_id"]
+    assert client.get(url + "?verify_order=not-a-bound-order", headers=tab()).status_code == 404
+
+
+def test_budget_is_unknown_and_focused_read_uses_the_same_gate(team, tmp_path, monkeypatch):
+    from services.control_plane import round_receipts
+    p = team
+    run(p, "developer", "claim", key="bounded")
+    run(p, "developer", "start")
+    send_result(p)
+    review(p)
+    client = install(tmp_path, p.instance)
+    url = "/api/v1/workbench/projects/" + p.pid
+    def read(extra=""):
+        return client.get(url + extra, headers=tab()).json()["board"]["receipt_trail"]["orders"][0]
+    monkeypatch.setattr(round_receipts,"read_budget",lambda focused=False: {"bytes": 1024 if focused else 1,"files":1})
+    assert read()["steps"]["independent_review"] == {"status":"UNVERIFIED","reason":"VERIFICATION_BUDGET","ref":None}
+    assert read("?verify_order=" + p.first)["steps"]["independent_review"]["status"] == "RECORDED"
