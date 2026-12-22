@@ -1,0 +1,41 @@
+{
+  "$schema": "https://catalog.msh.team/misc/kimi.plugin.schema.json",
+  "name": "ceo-agent",
+  "version": "0.1.0",
+  "description": "在 DSH 中启动和使用本地 CEO Agent，创建项目、生成责任计划、执行受控任务、查看审批与可信交付，并记录真实使用反馈。",
+  "keywords": [
+    "CEO Agent",
+    "DSH",
+    "多智能体",
+    "项目管理",
+    "可信交付"
+  ],
+  "author": "G1FT",
+  "license": "MIT",
+  "skillInstructions": "",
+  "interface": {
+    "displayName": "CEO Agent 控制台",
+    "shortDescription": "DSH 中的本地 CEO Agent 入口",
+    "longDescription": "复用现有 FastAPI、SQLite 与 React 工程，提供状态检查、项目管理、受控执行和使用反馈流程；保留审批、预算、本地网络与未经人工抽验边界。",
+    "developerName": "G1FT",
+    "websiteURL": "",
+    "iconUrl": "",
+    "category": "PRODUCTIVITY",
+    "defaultLocale": "zh-CN",
+    "locales": "./locales/",
+    "tryPrompts": [
+      "检查 CEO Agent 当前状态",
+      "创建一个 CEO Agent 项目并生成最小计划",
+      "查看当前待决策事项和可信交付",
+      "记录我在真实使用中遇到的问题"
+    ],
+    "skillOverrides": {
+      "ceo-agent": {
+        "displayName": "CEO Agent 控制台",
+        "description": "DSH 中的本地 CEO Agent 入口"
+      }
+    }
+  },
+  "skills": "./skills/",
+  "commands": "./commands/"
+}

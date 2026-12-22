@@ -1,0 +1,63 @@
+name: Kernel workbench
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      VITE_KERNEL_BUILD: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check patch and Python syntax
+        run: |
+          if ('${{ github.event_name }}' -eq 'pull_request') {
+            git diff --check origin/main...HEAD
+          } elseif ('${{ github.event.before }}' -eq ('0' * 40)) {
+            git diff-tree --root --check -r --no-commit-id HEAD
+          } else {
+            git diff --check '${{ github.event.before }}' HEAD
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m compileall -q services packages adapters scripts
+      - name: Build Windows consent adapter without prompting
+        run: ./scripts/build_consent.ps1
+      - name: Install test dependencies
+        run: python -m pip install -r deploy/railway/requirements.txt pytest==9.2.0 httpx2==2.16.0 psutil==7.2.2
+      - name: Kernel, security, planning and host regressions
+        run: python scripts/v2_check.py pr-gate -- python -m pytest -q tests/addendum tests/v2_kernel tests/v2_personal
+      - name: Install plugin
+        working-directory: plugins/ceo-agent
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: MCP transport and contracts
+        working-directory: plugins/ceo-agent
+        run: npm test
+      - name: Install locked workbench
+        working-directory: apps/web
+        run: npx --yes pnpm@11.25.0 install --config.node-linker=hoisted --frozen-lockfile --ignore-scripts
+      - name: UI regressions
+        working-directory: apps/web
+        env:
+          NODE_OPTIONS: --no-experimental-webstorage
+        run: node node_modules/vitest/vitest.mjs run --maxWorkers=2
+      - name: TypeScript and release build
+        working-directory: apps/web
+        run: npm run build

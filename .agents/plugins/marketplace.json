@@ -1,0 +1,20 @@
+{
+  "name": "ceo-agent-local",
+  "interface": {
+    "displayName": "CEO Agent 本地插件"
+  },
+  "plugins": [
+    {
+      "name": "ceo-agent",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ceo-agent"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

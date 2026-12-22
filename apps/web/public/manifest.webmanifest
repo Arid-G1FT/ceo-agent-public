@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "CEO Agent 控制台",
+  "short_name": "CEO Agent",
+  "description": "本地优先的任务、决策、证据与高级工作台。",
+  "lang": "zh-CN",
+  "start_url": "/briefing",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080d11",
+  "theme_color": "#080d11",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

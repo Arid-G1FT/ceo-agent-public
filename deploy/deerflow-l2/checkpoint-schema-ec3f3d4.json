@@ -1,0 +1,1307 @@
+{
+  "schema_version": "deerflow-checkpoint-schema/v1",
+  "deerflow_commit": "ec3f3d4d22cf87b39ef180c7b2ab782359bca0d4",
+  "source_image_id": "sha256:9ba0594d8b93f3a1cc1bd366c90dd8dd144a6c50acb84bd532b2416ff7c92599",
+  "sqlite_version": "3.40.1",
+  "objects": [
+    {
+      "type": "index",
+      "name": "idx_channel_connections_event_lookup",
+      "tbl_name": "channel_connections",
+      "sql": "CREATE INDEX idx_channel_connections_event_lookup ON channel_connections (provider, workspace_id, bot_user_id)"
+    },
+    {
+      "type": "index",
+      "name": "idx_store_expires_at",
+      "tbl_name": "store",
+      "sql": "CREATE INDEX idx_store_expires_at ON store (expires_at)\nWHERE expires_at IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "idx_users_oauth_identity",
+      "tbl_name": "users",
+      "sql": "CREATE UNIQUE INDEX idx_users_oauth_identity ON users (oauth_provider, oauth_id) WHERE oauth_provider IS NOT NULL AND oauth_id IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "ix_agents_user_id",
+      "tbl_name": "agents",
+      "sql": "CREATE INDEX ix_agents_user_id ON agents (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_connections_owner_user_id",
+      "tbl_name": "channel_connections",
+      "sql": "CREATE INDEX ix_channel_connections_owner_user_id ON channel_connections (owner_user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_connections_provider",
+      "tbl_name": "channel_connections",
+      "sql": "CREATE INDEX ix_channel_connections_provider ON channel_connections (provider)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_conversations_connection_id",
+      "tbl_name": "channel_conversations",
+      "sql": "CREATE INDEX ix_channel_conversations_connection_id ON channel_conversations (connection_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_conversations_owner_user_id",
+      "tbl_name": "channel_conversations",
+      "sql": "CREATE INDEX ix_channel_conversations_owner_user_id ON channel_conversations (owner_user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_conversations_provider",
+      "tbl_name": "channel_conversations",
+      "sql": "CREATE INDEX ix_channel_conversations_provider ON channel_conversations (provider)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_conversations_thread_id",
+      "tbl_name": "channel_conversations",
+      "sql": "CREATE INDEX ix_channel_conversations_thread_id ON channel_conversations (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_oauth_states_owner_user_id",
+      "tbl_name": "channel_oauth_states",
+      "sql": "CREATE INDEX ix_channel_oauth_states_owner_user_id ON channel_oauth_states (owner_user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_oauth_states_provider",
+      "tbl_name": "channel_oauth_states",
+      "sql": "CREATE INDEX ix_channel_oauth_states_provider ON channel_oauth_states (provider)"
+    },
+    {
+      "type": "index",
+      "name": "ix_channel_thread_bindings_channel_chat",
+      "tbl_name": "channel_thread_bindings",
+      "sql": "CREATE INDEX ix_channel_thread_bindings_channel_chat ON channel_thread_bindings (channel_name, chat_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_completed_run_snapshots_run_id",
+      "tbl_name": "completed_run_snapshots",
+      "sql": "CREATE INDEX ix_completed_run_snapshots_run_id ON completed_run_snapshots (run_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_events_run",
+      "tbl_name": "run_events",
+      "sql": "CREATE INDEX ix_events_run ON run_events (thread_id, run_id, seq)"
+    },
+    {
+      "type": "index",
+      "name": "ix_events_thread_cat_seq",
+      "tbl_name": "run_events",
+      "sql": "CREATE INDEX ix_events_thread_cat_seq ON run_events (thread_id, category, seq)"
+    },
+    {
+      "type": "index",
+      "name": "ix_feedback_run_id",
+      "tbl_name": "feedback",
+      "sql": "CREATE INDEX ix_feedback_run_id ON feedback (run_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_feedback_thread_id",
+      "tbl_name": "feedback",
+      "sql": "CREATE INDEX ix_feedback_thread_id ON feedback (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_feedback_user_id",
+      "tbl_name": "feedback",
+      "sql": "CREATE INDEX ix_feedback_user_id ON feedback (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_login_throttle_updated_at",
+      "tbl_name": "login_throttle",
+      "sql": "CREATE INDEX ix_login_throttle_updated_at ON login_throttle (updated_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_cancel_due",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_cancel_due ON mcp_tasks (cancel_requested_at, next_cancel_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_due",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_due ON mcp_tasks (status, next_poll_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_next_poll_at",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_next_poll_at ON mcp_tasks (next_poll_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_notification_due",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_notification_due ON mcp_tasks (notification_status, next_notification_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_notification_status",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_notification_status ON mcp_tasks (notification_status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_status",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_status ON mcp_tasks (status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_thread_created",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_thread_created ON mcp_tasks (thread_id, created_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_thread_id",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_thread_id ON mcp_tasks (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_mcp_tasks_user_id",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE INDEX ix_mcp_tasks_user_id ON mcp_tasks (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_notification_deliveries_due",
+      "tbl_name": "notification_deliveries",
+      "sql": "CREATE INDEX ix_notification_deliveries_due ON notification_deliveries (status, available_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_notification_deliveries_owner_user_id",
+      "tbl_name": "notification_deliveries",
+      "sql": "CREATE INDEX ix_notification_deliveries_owner_user_id ON notification_deliveries (owner_user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_notification_deliveries_source_key",
+      "tbl_name": "notification_deliveries",
+      "sql": "CREATE INDEX ix_notification_deliveries_source_key ON notification_deliveries (source_key)"
+    },
+    {
+      "type": "index",
+      "name": "ix_notification_deliveries_task_id",
+      "tbl_name": "notification_deliveries",
+      "sql": "CREATE INDEX ix_notification_deliveries_task_id ON notification_deliveries (task_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_notification_deliveries_task_run_id",
+      "tbl_name": "notification_deliveries",
+      "sql": "CREATE INDEX ix_notification_deliveries_task_run_id ON notification_deliveries (task_run_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_personal_access_tokens_token_digest",
+      "tbl_name": "personal_access_tokens",
+      "sql": "CREATE UNIQUE INDEX ix_personal_access_tokens_token_digest ON personal_access_tokens (token_digest)"
+    },
+    {
+      "type": "index",
+      "name": "ix_personal_access_tokens_user_id",
+      "tbl_name": "personal_access_tokens",
+      "sql": "CREATE INDEX ix_personal_access_tokens_user_id ON personal_access_tokens (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_project_documents_project_id",
+      "tbl_name": "project_documents",
+      "sql": "CREATE INDEX ix_project_documents_project_id ON project_documents (project_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_project_documents_sha256",
+      "tbl_name": "project_documents",
+      "sql": "CREATE INDEX ix_project_documents_sha256 ON project_documents (sha256)"
+    },
+    {
+      "type": "index",
+      "name": "ix_project_documents_trashed_at",
+      "tbl_name": "project_documents",
+      "sql": "CREATE INDEX ix_project_documents_trashed_at ON project_documents (trashed_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_project_documents_user_id",
+      "tbl_name": "project_documents",
+      "sql": "CREATE INDEX ix_project_documents_user_id ON project_documents (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_projects_status",
+      "tbl_name": "projects",
+      "sql": "CREATE INDEX ix_projects_status ON projects (status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_projects_user_id",
+      "tbl_name": "projects",
+      "sql": "CREATE INDEX ix_projects_user_id ON projects (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_run_events_user_id",
+      "tbl_name": "run_events",
+      "sql": "CREATE INDEX ix_run_events_user_id ON run_events (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_runs_change_seq",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX ix_runs_change_seq ON runs (change_seq, run_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_runs_lease",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX ix_runs_lease ON runs (lease_expires_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_runs_thread_change_seq",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX ix_runs_thread_change_seq ON runs (thread_id, change_seq)"
+    },
+    {
+      "type": "index",
+      "name": "ix_runs_thread_id",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX ix_runs_thread_id ON runs (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_runs_thread_status",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX ix_runs_thread_status ON runs (thread_id, status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_runs_user_change_seq",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX ix_runs_user_change_seq ON runs (user_id, change_seq, run_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_runs_user_id",
+      "tbl_name": "runs",
+      "sql": "CREATE INDEX ix_runs_user_id ON runs (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_task_events_thread",
+      "tbl_name": "scheduled_task_events",
+      "sql": "CREATE INDEX ix_scheduled_task_events_thread ON scheduled_task_events (thread_id, created_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_task_events_user_id",
+      "tbl_name": "scheduled_task_events",
+      "sql": "CREATE INDEX ix_scheduled_task_events_user_id ON scheduled_task_events (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_task_runs_status",
+      "tbl_name": "scheduled_task_runs",
+      "sql": "CREATE INDEX ix_scheduled_task_runs_status ON scheduled_task_runs (status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_task_runs_task_id",
+      "tbl_name": "scheduled_task_runs",
+      "sql": "CREATE INDEX ix_scheduled_task_runs_task_id ON scheduled_task_runs (task_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_task_runs_thread_id",
+      "tbl_name": "scheduled_task_runs",
+      "sql": "CREATE INDEX ix_scheduled_task_runs_thread_id ON scheduled_task_runs (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_tasks_next_run_at",
+      "tbl_name": "scheduled_tasks",
+      "sql": "CREATE INDEX ix_scheduled_tasks_next_run_at ON scheduled_tasks (next_run_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_tasks_origin_thread_id",
+      "tbl_name": "scheduled_tasks",
+      "sql": "CREATE INDEX ix_scheduled_tasks_origin_thread_id ON scheduled_tasks (origin_thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_tasks_status",
+      "tbl_name": "scheduled_tasks",
+      "sql": "CREATE INDEX ix_scheduled_tasks_status ON scheduled_tasks (status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_tasks_thread_id",
+      "tbl_name": "scheduled_tasks",
+      "sql": "CREATE INDEX ix_scheduled_tasks_thread_id ON scheduled_tasks (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_scheduled_tasks_user_id",
+      "tbl_name": "scheduled_tasks",
+      "sql": "CREATE INDEX ix_scheduled_tasks_user_id ON scheduled_tasks (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_skill_mutation_assets_owner_id",
+      "tbl_name": "skill_mutation_assets",
+      "sql": "CREATE INDEX ix_skill_mutation_assets_owner_id ON skill_mutation_assets (owner_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_skill_mutation_operations_owner_id",
+      "tbl_name": "skill_mutation_operations",
+      "sql": "CREATE INDEX ix_skill_mutation_operations_owner_id ON skill_mutation_operations (owner_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_skill_mutation_operations_publication",
+      "tbl_name": "skill_mutation_operations",
+      "sql": "CREATE INDEX ix_skill_mutation_operations_publication ON skill_mutation_operations (publication)"
+    },
+    {
+      "type": "index",
+      "name": "ix_skill_mutation_proposals_owner_id",
+      "tbl_name": "skill_mutation_proposals",
+      "sql": "CREATE INDEX ix_skill_mutation_proposals_owner_id ON skill_mutation_proposals (owner_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_skill_mutation_scan_attempts_owner_id",
+      "tbl_name": "skill_mutation_scan_attempts",
+      "sql": "CREATE INDEX ix_skill_mutation_scan_attempts_owner_id ON skill_mutation_scan_attempts (owner_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_skill_mutation_scan_attempts_plugin_id",
+      "tbl_name": "skill_mutation_scan_attempts",
+      "sql": "CREATE INDEX ix_skill_mutation_scan_attempts_plugin_id ON skill_mutation_scan_attempts (plugin_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batch_dependencies_prerequisite",
+      "tbl_name": "subagent_batch_dependencies",
+      "sql": "CREATE INDEX ix_subagent_batch_dependencies_prerequisite ON subagent_batch_dependencies (prerequisite_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batch_items_batch_id",
+      "tbl_name": "subagent_batch_items",
+      "sql": "CREATE INDEX ix_subagent_batch_items_batch_id ON subagent_batch_items (batch_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batch_items_claim",
+      "tbl_name": "subagent_batch_items",
+      "sql": "CREATE INDEX ix_subagent_batch_items_claim ON subagent_batch_items (status, lease_expires_at, batch_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batch_items_status",
+      "tbl_name": "subagent_batch_items",
+      "sql": "CREATE INDEX ix_subagent_batch_items_status ON subagent_batch_items (status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batches_continuation_status",
+      "tbl_name": "subagent_batches",
+      "sql": "CREATE INDEX ix_subagent_batches_continuation_status ON subagent_batches (continuation_status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batches_status",
+      "tbl_name": "subagent_batches",
+      "sql": "CREATE INDEX ix_subagent_batches_status ON subagent_batches (status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batches_thread_created",
+      "tbl_name": "subagent_batches",
+      "sql": "CREATE INDEX ix_subagent_batches_thread_created ON subagent_batches (thread_id, created_at)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batches_thread_id",
+      "tbl_name": "subagent_batches",
+      "sql": "CREATE INDEX ix_subagent_batches_thread_id ON subagent_batches (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_subagent_batches_user_id",
+      "tbl_name": "subagent_batches",
+      "sql": "CREATE INDEX ix_subagent_batches_user_id ON subagent_batches (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_thread_read_markers_thread_id",
+      "tbl_name": "thread_read_markers",
+      "sql": "CREATE INDEX ix_thread_read_markers_thread_id ON thread_read_markers (thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_thread_shares_owner_thread",
+      "tbl_name": "thread_shares",
+      "sql": "CREATE INDEX ix_thread_shares_owner_thread ON thread_shares (owner_id, thread_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_threads_meta_assistant_id",
+      "tbl_name": "threads_meta",
+      "sql": "CREATE INDEX ix_threads_meta_assistant_id ON threads_meta (assistant_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_threads_meta_project_id",
+      "tbl_name": "threads_meta",
+      "sql": "CREATE INDEX ix_threads_meta_project_id ON threads_meta (project_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_threads_meta_user_id",
+      "tbl_name": "threads_meta",
+      "sql": "CREATE INDEX ix_threads_meta_user_id ON threads_meta (user_id)"
+    },
+    {
+      "type": "index",
+      "name": "ix_tool_approvals_run",
+      "tbl_name": "tool_approvals",
+      "sql": "CREATE INDEX ix_tool_approvals_run ON tool_approvals (run_id, status)"
+    },
+    {
+      "type": "index",
+      "name": "ix_tool_approvals_scope",
+      "tbl_name": "tool_approvals",
+      "sql": "CREATE INDEX ix_tool_approvals_scope ON tool_approvals (user_id, thread_id, incarnation, fingerprint)"
+    },
+    {
+      "type": "index",
+      "name": "ix_users_email",
+      "tbl_name": "users",
+      "sql": "CREATE UNIQUE INDEX ix_users_email ON users (email)"
+    },
+    {
+      "type": "index",
+      "name": "ix_webhook_deliveries_first_seen",
+      "tbl_name": "webhook_deliveries",
+      "sql": "CREATE INDEX ix_webhook_deliveries_first_seen ON webhook_deliveries (first_seen)"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_agents_1",
+      "tbl_name": "agents",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_agents_2",
+      "tbl_name": "agents",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_alembic_version_1",
+      "tbl_name": "alembic_version",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_connections_1",
+      "tbl_name": "channel_connections",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_connections_2",
+      "tbl_name": "channel_connections",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_conversations_1",
+      "tbl_name": "channel_conversations",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_conversations_2",
+      "tbl_name": "channel_conversations",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_credentials_1",
+      "tbl_name": "channel_credentials",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_leases_1",
+      "tbl_name": "channel_leases",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_oauth_states_1",
+      "tbl_name": "channel_oauth_states",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_runtime_configs_1",
+      "tbl_name": "channel_runtime_configs",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_channel_thread_bindings_1",
+      "tbl_name": "channel_thread_bindings",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_checkpoints_1",
+      "tbl_name": "checkpoints",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_completed_run_snapshots_1",
+      "tbl_name": "completed_run_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_completed_run_snapshots_2",
+      "tbl_name": "completed_run_snapshots",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_extension_execution_leases_1",
+      "tbl_name": "extension_execution_leases",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_feedback_1",
+      "tbl_name": "feedback",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_feedback_2",
+      "tbl_name": "feedback",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_im_notification_preferences_1",
+      "tbl_name": "im_notification_preferences",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_login_throttle_1",
+      "tbl_name": "login_throttle",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_managed_subagents_1",
+      "tbl_name": "managed_subagents",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_managed_subagents_2",
+      "tbl_name": "managed_subagents",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_mcp_oauth_tokens_1",
+      "tbl_name": "mcp_oauth_tokens",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_mcp_tasks_1",
+      "tbl_name": "mcp_tasks",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_mcp_tasks_2",
+      "tbl_name": "mcp_tasks",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_notification_deliveries_1",
+      "tbl_name": "notification_deliveries",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_notification_deliveries_2",
+      "tbl_name": "notification_deliveries",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_personal_access_tokens_1",
+      "tbl_name": "personal_access_tokens",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_project_documents_1",
+      "tbl_name": "project_documents",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_projects_1",
+      "tbl_name": "projects",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_run_event_thread_seq_1",
+      "tbl_name": "run_event_thread_seq",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_run_events_1",
+      "tbl_name": "run_events",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_runs_1",
+      "tbl_name": "runs",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_task_events_1",
+      "tbl_name": "scheduled_task_events",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_task_events_2",
+      "tbl_name": "scheduled_task_events",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_task_runs_1",
+      "tbl_name": "scheduled_task_runs",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_tasks_1",
+      "tbl_name": "scheduled_tasks",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_share_artifacts_1",
+      "tbl_name": "share_artifacts",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_assets_1",
+      "tbl_name": "skill_mutation_assets",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_assets_2",
+      "tbl_name": "skill_mutation_assets",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_operations_1",
+      "tbl_name": "skill_mutation_operations",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_operations_2",
+      "tbl_name": "skill_mutation_operations",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_operations_3",
+      "tbl_name": "skill_mutation_operations",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_owners_1",
+      "tbl_name": "skill_mutation_owners",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_proposals_1",
+      "tbl_name": "skill_mutation_proposals",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_proposals_2",
+      "tbl_name": "skill_mutation_proposals",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_skill_mutation_scan_attempts_1",
+      "tbl_name": "skill_mutation_scan_attempts",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_store_1",
+      "tbl_name": "store",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_subagent_batch_dependencies_1",
+      "tbl_name": "subagent_batch_dependencies",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_subagent_batch_items_1",
+      "tbl_name": "subagent_batch_items",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_subagent_batch_items_2",
+      "tbl_name": "subagent_batch_items",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_subagent_batch_items_3",
+      "tbl_name": "subagent_batch_items",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_subagent_batches_1",
+      "tbl_name": "subagent_batches",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_subagent_batches_2",
+      "tbl_name": "subagent_batches",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_thread_read_markers_1",
+      "tbl_name": "thread_read_markers",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_thread_read_versions_1",
+      "tbl_name": "thread_read_versions",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_thread_shares_1",
+      "tbl_name": "thread_shares",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_thread_shares_2",
+      "tbl_name": "thread_shares",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_threads_meta_1",
+      "tbl_name": "threads_meta",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_tool_approvals_1",
+      "tbl_name": "tool_approvals",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_user_preferences_1",
+      "tbl_name": "user_preferences",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_users_1",
+      "tbl_name": "users",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_webhook_deliveries_1",
+      "tbl_name": "webhook_deliveries",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_writes_1",
+      "tbl_name": "writes",
+      "sql": null
+    },
+    {
+      "type": "index",
+      "name": "store_prefix_idx",
+      "tbl_name": "store",
+      "sql": "CREATE INDEX store_prefix_idx ON store (prefix)"
+    },
+    {
+      "type": "index",
+      "name": "uq_channel_connection_active_identity",
+      "tbl_name": "channel_connections",
+      "sql": "CREATE UNIQUE INDEX uq_channel_connection_active_identity ON channel_connections (provider, external_account_id, workspace_id) WHERE status != 'revoked'"
+    },
+    {
+      "type": "index",
+      "name": "uq_runs_idempotency_key",
+      "tbl_name": "runs",
+      "sql": "CREATE UNIQUE INDEX uq_runs_idempotency_key ON runs (idempotency_key)"
+    },
+    {
+      "type": "index",
+      "name": "uq_runs_thread_active",
+      "tbl_name": "runs",
+      "sql": "CREATE UNIQUE INDEX uq_runs_thread_active ON runs (thread_id) WHERE status IN ('pending', 'running')"
+    },
+    {
+      "type": "index",
+      "name": "uq_scheduled_task_run_active",
+      "tbl_name": "scheduled_task_runs",
+      "sql": "CREATE UNIQUE INDEX uq_scheduled_task_run_active ON scheduled_task_runs (task_id) WHERE status IN ('queued', 'launching', 'running')"
+    },
+    {
+      "type": "index",
+      "name": "uq_scheduled_task_run_occurrence_seq",
+      "tbl_name": "scheduled_task_runs",
+      "sql": "CREATE UNIQUE INDEX uq_scheduled_task_run_occurrence_seq ON scheduled_task_runs (task_id, occurrence_seq)"
+    },
+    {
+      "type": "table",
+      "name": "agents",
+      "tbl_name": "agents",
+      "sql": "CREATE TABLE agents (\n\tid VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tname VARCHAR(128) NOT NULL, \n\tconfig JSON NOT NULL, \n\tsoul TEXT NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_agents_user_name UNIQUE (user_id, name)\n)"
+    },
+    {
+      "type": "table",
+      "name": "alembic_version",
+      "tbl_name": "alembic_version",
+      "sql": "CREATE TABLE alembic_version (\n\tversion_num VARCHAR(32) NOT NULL, \n\tCONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)\n)"
+    },
+    {
+      "type": "table",
+      "name": "channel_connections",
+      "tbl_name": "channel_connections",
+      "sql": "CREATE TABLE channel_connections (\n\tid VARCHAR(64) NOT NULL, \n\towner_user_id VARCHAR(64) NOT NULL, \n\tprovider VARCHAR(32) NOT NULL, \n\tstatus VARCHAR(32) NOT NULL, \n\texternal_account_id VARCHAR(128) NOT NULL, \n\texternal_account_name VARCHAR(256), \n\tworkspace_id VARCHAR(128) NOT NULL, \n\tworkspace_name VARCHAR(256), \n\tbot_user_id VARCHAR(128), \n\tscopes_json JSON NOT NULL, \n\tcapabilities_json JSON NOT NULL, \n\tmetadata_json JSON NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tlast_seen_at DATETIME, \n\tlast_error_at DATETIME, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_channel_connection_owner_provider_identity UNIQUE (owner_user_id, provider, external_account_id, workspace_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "channel_conversations",
+      "tbl_name": "channel_conversations",
+      "sql": "CREATE TABLE channel_conversations (\n\tid VARCHAR(64) NOT NULL, \n\tconnection_id VARCHAR(64) NOT NULL, \n\towner_user_id VARCHAR(64) NOT NULL, \n\tprovider VARCHAR(32) NOT NULL, \n\texternal_conversation_id VARCHAR(128) NOT NULL, \n\texternal_topic_id VARCHAR(128) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_channel_conversation_connection_external UNIQUE (connection_id, external_conversation_id, external_topic_id), \n\tFOREIGN KEY(connection_id) REFERENCES channel_connections (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "channel_credentials",
+      "tbl_name": "channel_credentials",
+      "sql": "CREATE TABLE channel_credentials (\n\tconnection_id VARCHAR(64) NOT NULL, \n\tencrypted_access_token TEXT, \n\tencrypted_refresh_token TEXT, \n\ttoken_type VARCHAR(32), \n\texpires_at DATETIME, \n\trefresh_expires_at DATETIME, \n\tencrypted_extra_json TEXT, \n\tversion INTEGER NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (connection_id), \n\tFOREIGN KEY(connection_id) REFERENCES channel_connections (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "channel_leases",
+      "tbl_name": "channel_leases",
+      "sql": "CREATE TABLE channel_leases (\n\tprovider VARCHAR(64) NOT NULL, \n\towner_id VARCHAR(128) NOT NULL, \n\tepoch BIGINT NOT NULL, \n\tlease_expires_at DOUBLE NOT NULL, \n\ttransport_running BOOLEAN NOT NULL, \n\tupdated_at DOUBLE NOT NULL, \n\tCONSTRAINT pk_channel_leases PRIMARY KEY (provider)\n)"
+    },
+    {
+      "type": "table",
+      "name": "channel_oauth_states",
+      "tbl_name": "channel_oauth_states",
+      "sql": "CREATE TABLE channel_oauth_states (\n\tstate_hash VARCHAR(128) NOT NULL, \n\towner_user_id VARCHAR(64) NOT NULL, \n\tprovider VARCHAR(32) NOT NULL, \n\tcode_verifier_encrypted TEXT, \n\tnonce_hash VARCHAR(128), \n\tredirect_after TEXT, \n\trequested_scopes_json JSON NOT NULL, \n\tmetadata_json JSON NOT NULL, \n\texpires_at DATETIME NOT NULL, \n\tconsumed_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (state_hash)\n)"
+    },
+    {
+      "type": "table",
+      "name": "channel_runtime_configs",
+      "tbl_name": "channel_runtime_configs",
+      "sql": "CREATE TABLE channel_runtime_configs (\n\tprovider VARCHAR(64) NOT NULL, \n\tconfig_ciphertext TEXT, \n\tdisconnected BOOLEAN NOT NULL, \n\tversion BIGINT NOT NULL, \n\tupdated_at DOUBLE NOT NULL, \n\tCONSTRAINT pk_channel_runtime_configs PRIMARY KEY (provider)\n)"
+    },
+    {
+      "type": "table",
+      "name": "channel_thread_bindings",
+      "tbl_name": "channel_thread_bindings",
+      "sql": "CREATE TABLE channel_thread_bindings (\n\t\"key\" VARCHAR(576) NOT NULL, \n\tchannel_name VARCHAR(64) NOT NULL, \n\tchat_id VARCHAR(255) NOT NULL, \n\ttopic_id VARCHAR(255), \n\tthread_id VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(255) NOT NULL, \n\tcreated_at DOUBLE NOT NULL, \n\tupdated_at DOUBLE NOT NULL, \n\tCONSTRAINT pk_channel_thread_bindings PRIMARY KEY (\"key\")\n)"
+    },
+    {
+      "type": "table",
+      "name": "checkpoints",
+      "tbl_name": "checkpoints",
+      "sql": "CREATE TABLE checkpoints (\n                    thread_id TEXT NOT NULL,\n                    checkpoint_ns TEXT NOT NULL DEFAULT '',\n                    checkpoint_id TEXT NOT NULL,\n                    parent_checkpoint_id TEXT,\n                    type TEXT,\n                    checkpoint BLOB,\n                    metadata BLOB,\n                    PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)\n                )"
+    },
+    {
+      "type": "table",
+      "name": "completed_run_snapshots",
+      "tbl_name": "completed_run_snapshots",
+      "sql": "CREATE TABLE completed_run_snapshots (\n\tsnapshot_ref VARCHAR(64) NOT NULL, \n\trun_id VARCHAR(64) NOT NULL, \n\tscope_digest VARCHAR(64) NOT NULL, \n\tevidence_revision VARCHAR(64) NOT NULL, \n\tretention_revision BIGINT NOT NULL, \n\tsnapshot_json JSON NOT NULL, \n\tPRIMARY KEY (snapshot_ref), \n\tCONSTRAINT uq_completed_run_snapshot_revision UNIQUE (run_id, scope_digest, evidence_revision, retention_revision)\n)"
+    },
+    {
+      "type": "table",
+      "name": "extension_execution_leases",
+      "tbl_name": "extension_execution_leases",
+      "sql": "CREATE TABLE extension_execution_leases (\n\tnamespace VARCHAR(96) NOT NULL, \n\tresource_id VARCHAR(128) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tholder_id VARCHAR(128) NOT NULL, \n\tepoch BIGINT NOT NULL, \n\texpires_at DOUBLE NOT NULL, \n\tPRIMARY KEY (namespace, resource_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "feedback",
+      "tbl_name": "feedback",
+      "sql": "CREATE TABLE feedback (\n\tfeedback_id VARCHAR(64) NOT NULL, \n\trun_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64), \n\tmessage_id VARCHAR(64), \n\trating INTEGER NOT NULL, \n\tcomment TEXT, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (feedback_id), \n\tCONSTRAINT uq_feedback_thread_run_user UNIQUE (thread_id, run_id, user_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "im_notification_preferences",
+      "tbl_name": "im_notification_preferences",
+      "sql": "CREATE TABLE im_notification_preferences (\n\towner_user_id VARCHAR(64) NOT NULL, \n\tprovider VARCHAR(32) NOT NULL, \n\tenabled BOOLEAN DEFAULT 1 NOT NULL, \n\tPRIMARY KEY (owner_user_id, provider)\n)"
+    },
+    {
+      "type": "table",
+      "name": "login_throttle",
+      "tbl_name": "login_throttle",
+      "sql": "CREATE TABLE login_throttle (\n\tip VARCHAR(255) NOT NULL, \n\tfail_count INTEGER NOT NULL, \n\tlocked_at DOUBLE, \n\tlock_duration_seconds DOUBLE, \n\tupdated_at DATETIME NOT NULL, \n\tCONSTRAINT pk_login_throttle PRIMARY KEY (ip)\n)"
+    },
+    {
+      "type": "table",
+      "name": "managed_subagents",
+      "tbl_name": "managed_subagents",
+      "sql": "CREATE TABLE managed_subagents (\n\tid VARCHAR(64) NOT NULL, \n\tname VARCHAR(128) NOT NULL, \n\tdefinition JSON NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tUNIQUE (name)\n)"
+    },
+    {
+      "type": "table",
+      "name": "mcp_oauth_tokens",
+      "tbl_name": "mcp_oauth_tokens",
+      "sql": "CREATE TABLE mcp_oauth_tokens (\n\tscope VARCHAR(16) NOT NULL, \n\towner_user_id VARCHAR(64) NOT NULL, \n\tserver_key VARCHAR(255) NOT NULL, \n\tconfig_fingerprint VARCHAR(64) NOT NULL, \n\taccess_token_enc TEXT, \n\ttoken_request_fingerprint VARCHAR(64), \n\ttoken_type VARCHAR(64), \n\taccess_expires_at DOUBLE, \n\trefresh_token_enc TEXT, \n\tversion BIGINT NOT NULL, \n\trefresh_lease_owner VARCHAR(36), \n\trefresh_lease_until DOUBLE, \n\trotated_at DOUBLE, \n\tupdated_at DOUBLE NOT NULL, \n\tCONSTRAINT pk_mcp_oauth_tokens PRIMARY KEY (scope, owner_user_id, server_key)\n)"
+    },
+    {
+      "type": "table",
+      "name": "mcp_tasks",
+      "tbl_name": "mcp_tasks",
+      "sql": "CREATE TABLE mcp_tasks (\n\tid VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\tthread_incarnation VARCHAR(32), \n\trun_id VARCHAR(64), \n\ttool_call_id VARCHAR(128), \n\tserver_name VARCHAR(128) NOT NULL, \n\tdriver_name VARCHAR(64) NOT NULL, \n\tremote_task_id VARCHAR(255) NOT NULL, \n\ttask_name VARCHAR(255) NOT NULL, \n\tstatus VARCHAR(32) NOT NULL, \n\tresult JSON, \n\tresult_preview TEXT, \n\tresult_truncated BOOLEAN DEFAULT 0 NOT NULL, \n\tresult_artifact JSON, \n\terror TEXT, \n\tinput_required JSON, \n\tdriver_data JSON NOT NULL, \n\tnotification_status VARCHAR(16) NOT NULL, \n\tevent_fingerprint VARCHAR(64), \n\tevent_version INTEGER DEFAULT '0' NOT NULL, \n\tnotified_version INTEGER DEFAULT '0' NOT NULL, \n\tdispatch_version INTEGER, \n\tdispatch_attempt INTEGER DEFAULT '0' NOT NULL, \n\tdispatch_event JSON, \n\tnotification_run_id VARCHAR(64), \n\tnotification_error TEXT, \n\tnotification_attempt_count INTEGER DEFAULT '0' NOT NULL, \n\tnext_notification_at DATETIME, \n\tnotification_lease_owner VARCHAR(128), \n\tnotification_lease_expires_at DATETIME, \n\tnotification_lease_token VARCHAR(64), \n\tnext_poll_at DATETIME, \n\tlast_polled_at DATETIME, \n\tlast_poll_error TEXT, \n\tpoll_attempt_count INTEGER NOT NULL, \n\tconsecutive_poll_error_count INTEGER NOT NULL, \n\tlease_owner VARCHAR(128), \n\tlease_expires_at DATETIME, \n\tlease_token VARCHAR(64), \n\tcancel_requested_at DATETIME, \n\tcancel_attempt_count INTEGER DEFAULT '0' NOT NULL, \n\tnext_cancel_at DATETIME, \n\tlast_cancel_error TEXT, \n\tcompleted_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_mcp_tasks_user_server_remote UNIQUE (user_id, server_name, remote_task_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "notification_deliveries",
+      "tbl_name": "notification_deliveries",
+      "sql": "CREATE TABLE notification_deliveries (\n\tid VARCHAR(64) NOT NULL, \n\tsource_kind VARCHAR(32) NOT NULL, \n\tsource_key VARCHAR(128) NOT NULL, \n\ttask_id VARCHAR(64), \n\ttask_run_id VARCHAR(64), \n\trun_id VARCHAR(64), \n\tevent VARCHAR(64) NOT NULL, \n\tprovider VARCHAR(32) NOT NULL, \n\ttarget VARCHAR(128) NOT NULL, \n\towner_user_id VARCHAR(64) NOT NULL, \n\tstatus VARCHAR(32) NOT NULL, \n\tclaim_token VARCHAR(64), \n\tattempts INTEGER NOT NULL, \n\tparked_attempts INTEGER NOT NULL, \n\tmax_attempts INTEGER NOT NULL, \n\tpayload_json JSON NOT NULL, \n\tlast_error TEXT, \n\tavailable_at DATETIME NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tsent_at DATETIME, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_notification_delivery_source_event_target UNIQUE (source_kind, source_key, event, provider, target)\n)"
+    },
+    {
+      "type": "table",
+      "name": "personal_access_tokens",
+      "tbl_name": "personal_access_tokens",
+      "sql": "CREATE TABLE personal_access_tokens (\n\tid VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tname VARCHAR(128) NOT NULL, \n\ttoken_digest VARCHAR(64) NOT NULL, \n\tscopes JSON NOT NULL, \n\texpires_at DATETIME, \n\tlast_used_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\trevoked_at DATETIME, \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "project_documents",
+      "tbl_name": "project_documents",
+      "sql": "CREATE TABLE project_documents (\n\tid VARCHAR(64) NOT NULL, \n\tproject_id VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tname VARCHAR(255) NOT NULL, \n\tstored_relpath VARCHAR NOT NULL, \n\tsha256 VARCHAR(64) NOT NULL, \n\tsize_bytes INTEGER NOT NULL, \n\tsummary TEXT, \n\tsource_thread_id VARCHAR(64), \n\tsource_kind VARCHAR(16), \n\tsource_name VARCHAR(255), \n\ttrashed_at DATETIME, \n\ttrash_origin JSON, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "projects",
+      "tbl_name": "projects",
+      "sql": "CREATE TABLE projects (\n\tid VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tname VARCHAR(128) NOT NULL, \n\tinstructions TEXT NOT NULL, \n\tmemory JSON, \n\tpresentation JSON NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "run_change_clock",
+      "tbl_name": "run_change_clock",
+      "sql": "CREATE TABLE run_change_clock (\n\tid INTEGER NOT NULL, \n\tvalue BIGINT DEFAULT 0 NOT NULL, \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "run_event_thread_seq",
+      "tbl_name": "run_event_thread_seq",
+      "sql": "CREATE TABLE run_event_thread_seq (\n\tthread_id VARCHAR(64) NOT NULL, \n\tseq BIGINT DEFAULT 0 NOT NULL, \n\tPRIMARY KEY (thread_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "run_events",
+      "tbl_name": "run_events",
+      "sql": "CREATE TABLE run_events (\n\tid INTEGER NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\trun_id VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64), \n\tevent_type VARCHAR(32) NOT NULL, \n\tcategory VARCHAR(16) NOT NULL, \n\tcontent TEXT NOT NULL, \n\tcontent_sha256 VARCHAR(64), \n\tevent_metadata JSON NOT NULL, \n\tseq INTEGER NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_events_thread_seq UNIQUE (thread_id, seq)\n)"
+    },
+    {
+      "type": "table",
+      "name": "run_producer_policy",
+      "tbl_name": "run_producer_policy",
+      "sql": "CREATE TABLE run_producer_policy (\n\tid INTEGER NOT NULL, \n\tstrict BOOLEAN DEFAULT 0 NOT NULL, \n\tcutover_id VARCHAR(64), \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "runs",
+      "tbl_name": "runs",
+      "sql": "CREATE TABLE runs (\n\trun_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\tassistant_id VARCHAR(128), \n\tuser_id VARCHAR(64), \n\tstatus VARCHAR(20) NOT NULL, \n\toperation_kind VARCHAR(32) DEFAULT 'run' NOT NULL, \n\tidempotency_key VARCHAR(255), \n\tidempotency_request_json JSON, \n\tmodel_name VARCHAR(128), \n\tmultitask_strategy VARCHAR(20) NOT NULL, \n\tmetadata_json JSON NOT NULL, \n\tkwargs_json JSON NOT NULL, \n\trun_inputs_json JSON, \n\terror TEXT, \n\tstop_reason VARCHAR(50), \n\tgoal_verdict JSON, \n\tmessage_count INTEGER NOT NULL, \n\tfirst_human_message TEXT, \n\tlast_ai_message TEXT, \n\ttotal_input_tokens INTEGER NOT NULL, \n\ttotal_output_tokens INTEGER NOT NULL, \n\ttotal_tokens INTEGER NOT NULL, \n\tllm_call_count INTEGER NOT NULL, \n\tlead_agent_tokens INTEGER NOT NULL, \n\tsubagent_tokens INTEGER NOT NULL, \n\tmiddleware_tokens INTEGER NOT NULL, \n\ttoken_usage_by_model JSON DEFAULT '{}' NOT NULL, \n\tfollow_up_to_run_id VARCHAR(64), \n\towner_worker_id VARCHAR(128), \n\tlease_expires_at DATETIME, \n\trun_incarnation VARCHAR(64), \n\tproducer_epoch VARCHAR(64), \n\tproducer_state VARCHAR(16), \n\tcancel_action VARCHAR(20), \n\tcancel_requested_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tchange_seq BIGINT DEFAULT 0 NOT NULL, \n\tevidence_origin VARCHAR(32), \n\tevidence_agent_id VARCHAR(128), \n\tevidence_seal_state VARCHAR(16), \n\tevidence_seal_error VARCHAR(512), \n\tevidence_revision VARCHAR(64), \n\tevidence_upper_seq BIGINT, \n\tevidence_event_count BIGINT, \n\tevidence_retention_revision BIGINT DEFAULT 0 NOT NULL, \n\torigin_kind VARCHAR(32), \n\tPRIMARY KEY (run_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "scheduled_task_events",
+      "tbl_name": "scheduled_task_events",
+      "sql": "CREATE TABLE scheduled_task_events (\n\tid VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\ttask_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\toccurrence_id VARCHAR(64), \n\tanchor VARCHAR(96) NOT NULL, \n\tevent VARCHAR(32) NOT NULL, \n\treason_code VARCHAR(32) NOT NULL, \n\tafter_run_id VARCHAR(64), \n\tpayload_json JSON NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tCONSTRAINT pk_scheduled_task_events PRIMARY KEY (id), \n\tCONSTRAINT uq_scheduled_task_event UNIQUE (task_id, anchor, event)\n)"
+    },
+    {
+      "type": "table",
+      "name": "scheduled_task_runs",
+      "tbl_name": "scheduled_task_runs",
+      "sql": "CREATE TABLE scheduled_task_runs (\n\tid VARCHAR(64) NOT NULL, \n\ttask_id VARCHAR(64) NOT NULL, \n\toccurrence_seq BIGINT, \n\tlaunch_accounted BOOLEAN, \n\tthread_id VARCHAR(64) NOT NULL, \n\trun_id VARCHAR(64), \n\tscheduled_for DATETIME NOT NULL, \n\t\"trigger\" VARCHAR(16) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\terror TEXT, \n\tgoal_objective TEXT, \n\tgoal_verdict JSON, \n\tstop_requested_run_id VARCHAR(64), \n\tlease_owner VARCHAR(128), \n\tlease_expires_at DATETIME, \n\tattempt_count INTEGER DEFAULT '0' NOT NULL, \n\tstarted_at DATETIME, \n\tfinished_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "scheduled_tasks",
+      "tbl_name": "scheduled_tasks",
+      "sql": "CREATE TABLE scheduled_tasks (\n\tid VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64), \n\torigin_thread_id VARCHAR(64), \n\tgoal_objective TEXT, \n\tstop_condition TEXT, \n\tnotification_group_connection_id VARCHAR(64), \n\tmax_runs INTEGER, \n\tend_at DATETIME, \n\tstanding_notes JSON, \n\tcontext_mode VARCHAR(32) NOT NULL, \n\tassistant_id VARCHAR(128), \n\ttitle VARCHAR(255) NOT NULL, \n\tprompt TEXT NOT NULL, \n\tschedule_type VARCHAR(16) NOT NULL, \n\tschedule_spec JSON NOT NULL, \n\ttimezone VARCHAR(64) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\toverlap_policy VARCHAR(16) NOT NULL, \n\tnext_run_at DATETIME, \n\tlast_run_at DATETIME, \n\tlast_run_id VARCHAR(64), \n\tlast_thread_id VARCHAR(64), \n\tlast_error TEXT, \n\tlease_owner VARCHAR(128), \n\tlease_expires_at DATETIME, \n\trun_count INTEGER NOT NULL, \n\tlast_occurrence_seq BIGINT DEFAULT '0' NOT NULL, \n\tunmet_streak_after_seq BIGINT, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "share_artifacts",
+      "tbl_name": "share_artifacts",
+      "sql": "CREATE TABLE share_artifacts (\n\tshare_id VARCHAR(32) NOT NULL, \n\tpath VARCHAR(1024) NOT NULL, \n\tmime_type VARCHAR(128) NOT NULL, \n\tsha256 VARCHAR(64) NOT NULL, \n\tsize BIGINT NOT NULL, \n\tcontent BLOB NOT NULL, \n\tPRIMARY KEY (share_id, path), \n\tFOREIGN KEY(share_id) REFERENCES thread_shares (share_id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "skill_mutation_assets",
+      "tbl_name": "skill_mutation_assets",
+      "sql": "CREATE TABLE skill_mutation_assets (\n\ttarget_ref VARCHAR(32) NOT NULL, \n\towner_id VARCHAR(36) NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tincarnation_id VARCHAR(32) NOT NULL, \n\tmutation_seq INTEGER NOT NULL, \n\tcontent_digest VARCHAR(64) NOT NULL, \n\tenabled BOOLEAN NOT NULL, \n\tdeleted BOOLEAN NOT NULL, \n\tmutating BOOLEAN NOT NULL, \n\toperation_id VARCHAR(32), \n\tPRIMARY KEY (target_ref), \n\tCONSTRAINT uq_skill_asset_owner_name UNIQUE (owner_id, name), \n\tFOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "skill_mutation_operations",
+      "tbl_name": "skill_mutation_operations",
+      "sql": "CREATE TABLE skill_mutation_operations (\n\toperation_id VARCHAR(32) NOT NULL, \n\tplugin_id VARCHAR(128) NOT NULL, \n\towner_id VARCHAR(36) NOT NULL, \n\ttarget_ref VARCHAR(32) NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tmethod VARCHAR(16) NOT NULL, \n\tidempotency_key VARCHAR(128) NOT NULL, \n\trequest_hash VARCHAR(64) NOT NULL, \n\tproposal_id VARCHAR(32), \n\treverts_operation_id VARCHAR(32), \n\tbefore_operation_id VARCHAR(32), \n\tbefore_revision JSON NOT NULL, \n\tafter_revision JSON NOT NULL, \n\tbefore_blob BLOB, \n\tafter_blob BLOB, \n\tgeneration INTEGER NOT NULL, \n\tpublication VARCHAR(16) NOT NULL, \n\tviews VARCHAR(16) NOT NULL, \n\tsuperseded_by_generation INTEGER, \n\tcreated_at FLOAT NOT NULL, \n\trollback_expires_at FLOAT NOT NULL, \n\tassessment JSON, \n\terror_code VARCHAR(64), \n\tPRIMARY KEY (operation_id), \n\tCONSTRAINT uq_skill_operation_key UNIQUE (plugin_id, method, idempotency_key), \n\tFOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE CASCADE, \n\tUNIQUE (proposal_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "skill_mutation_owners",
+      "tbl_name": "skill_mutation_owners",
+      "sql": "CREATE TABLE skill_mutation_owners (\n\towner_id VARCHAR(36) NOT NULL, \n\tgeneration INTEGER NOT NULL, \n\tdeleting BOOLEAN NOT NULL, \n\tPRIMARY KEY (owner_id), \n\tFOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "skill_mutation_proposals",
+      "tbl_name": "skill_mutation_proposals",
+      "sql": "CREATE TABLE skill_mutation_proposals (\n\tproposal_id VARCHAR(32) NOT NULL, \n\tplugin_id VARCHAR(128) NOT NULL, \n\towner_id VARCHAR(36) NOT NULL, \n\ttarget_ref VARCHAR(32) NOT NULL, \n\tname VARCHAR(64) NOT NULL, \n\tbase_revision JSON NOT NULL, \n\tsources JSON NOT NULL, \n\tcandidate_hash VARCHAR(64) NOT NULL, \n\tpackage_blob BLOB, \n\tcandidate_blob BLOB, \n\tstate VARCHAR(16) NOT NULL, \n\texpires_at FLOAT NOT NULL, \n\tcheck_result JSON, \n\tidempotency_key VARCHAR(128) NOT NULL, \n\trequest_hash VARCHAR(64) NOT NULL, \n\toperation_id VARCHAR(32), \n\tPRIMARY KEY (proposal_id), \n\tCONSTRAINT uq_skill_proposal_key UNIQUE (plugin_id, idempotency_key), \n\tFOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "skill_mutation_scan_attempts",
+      "tbl_name": "skill_mutation_scan_attempts",
+      "sql": "CREATE TABLE skill_mutation_scan_attempts (\n\ttoken VARCHAR(32) NOT NULL, \n\tplugin_id VARCHAR(128) NOT NULL, \n\towner_id VARCHAR(36) NOT NULL, \n\tsubject VARCHAR(80) NOT NULL, \n\tstarted_at FLOAT NOT NULL, \n\tlease_until FLOAT NOT NULL, \n\tPRIMARY KEY (token), \n\tFOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "store",
+      "tbl_name": "store",
+      "sql": "CREATE TABLE store (\n    -- 'prefix' represents the doc's 'namespace'\n    prefix text NOT NULL,\n    key text NOT NULL,\n    value text NOT NULL,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, expires_at TIMESTAMP, ttl_minutes REAL,\n    PRIMARY KEY (prefix, key)\n)"
+    },
+    {
+      "type": "table",
+      "name": "store_migrations",
+      "tbl_name": "store_migrations",
+      "sql": "CREATE TABLE store_migrations (\n                    v INTEGER PRIMARY KEY\n                )"
+    },
+    {
+      "type": "table",
+      "name": "subagent_batch_dependencies",
+      "tbl_name": "subagent_batch_dependencies",
+      "sql": "CREATE TABLE subagent_batch_dependencies (\n\titem_id VARCHAR(64) NOT NULL, \n\tprerequisite_id VARCHAR(64) NOT NULL, \n\tPRIMARY KEY (item_id, prerequisite_id), \n\tFOREIGN KEY(item_id) REFERENCES subagent_batch_items (id) ON DELETE CASCADE, \n\tFOREIGN KEY(prerequisite_id) REFERENCES subagent_batch_items (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "subagent_batch_items",
+      "tbl_name": "subagent_batch_items",
+      "sql": "CREATE TABLE subagent_batch_items (\n\tid VARCHAR(64) NOT NULL, \n\tbatch_id VARCHAR(64) NOT NULL, \n\titem_key VARCHAR(128) NOT NULL, \n\tposition INTEGER NOT NULL, \n\tprompt TEXT NOT NULL, \n\tacceptance_criteria JSON, \n\tacceptance_verdict JSON, \n\tstatus VARCHAR(24) NOT NULL, \n\tattempt INTEGER NOT NULL, \n\tlease_owner VARCHAR(128), \n\tlease_expires_at DATETIME, \n\tcancel_requested_at DATETIME, \n\tmodel_name VARCHAR(128), \n\tresult TEXT, \n\tresult_artifact JSON, \n\tresult_preview TEXT, \n\tresult_truncated BOOLEAN NOT NULL, \n\terror TEXT, \n\tstop_reason VARCHAR(64), \n\ttoken_usage JSON, \n\tstarted_at DATETIME, \n\tcompleted_at DATETIME, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_subagent_batch_items_key UNIQUE (batch_id, item_key), \n\tCONSTRAINT uq_subagent_batch_items_position UNIQUE (batch_id, position), \n\tFOREIGN KEY(batch_id) REFERENCES subagent_batches (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "subagent_batches",
+      "tbl_name": "subagent_batches",
+      "sql": "CREATE TABLE subagent_batches (\n\tid VARCHAR(64) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\trun_id VARCHAR(64), \n\ttool_call_id VARCHAR(128), \n\tsubmission_key VARCHAR(256) NOT NULL, \n\ttitle VARCHAR(256) NOT NULL, \n\tsubagent_type VARCHAR(128) NOT NULL, \n\tstatus VARCHAR(24) NOT NULL, \n\ttotal_items INTEGER NOT NULL, \n\tmax_live_items INTEGER NOT NULL, \n\tmax_running_items INTEGER NOT NULL, \n\tmax_attempts INTEGER NOT NULL, \n\texecution_spec JSON NOT NULL, \n\tcontinuation_json JSON, \n\tcontinuation_status VARCHAR(24), \n\tcontinuation_run_id VARCHAR(64), \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tcompleted_at DATETIME, \n\tPRIMARY KEY (id), \n\tCONSTRAINT uq_subagent_batches_user_submission UNIQUE (user_id, submission_key)\n)"
+    },
+    {
+      "type": "table",
+      "name": "thread_read_markers",
+      "tbl_name": "thread_read_markers",
+      "sql": "CREATE TABLE thread_read_markers (\n\tuser_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\tseen_change_seq BIGINT DEFAULT 0 NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tCONSTRAINT pk_thread_read_markers PRIMARY KEY (user_id, thread_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "thread_read_versions",
+      "tbl_name": "thread_read_versions",
+      "sql": "CREATE TABLE thread_read_versions (\n\tuser_id VARCHAR(64) NOT NULL, \n\tversion BIGINT DEFAULT 0 NOT NULL, \n\tCONSTRAINT pk_thread_read_versions PRIMARY KEY (user_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "thread_shares",
+      "tbl_name": "thread_shares",
+      "sql": "CREATE TABLE thread_shares (\n\tshare_id VARCHAR(32) NOT NULL, \n\ttoken_hash VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\towner_id VARCHAR(64) NOT NULL, \n\tincarnation VARCHAR(32), \n\tcheckpoint_id VARCHAR(128) NOT NULL, \n\tseq BIGINT NOT NULL, \n\tsnapshot JSON NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\texpires_at DATETIME NOT NULL, \n\trevoked_at DATETIME, \n\tPRIMARY KEY (share_id), \n\tUNIQUE (token_hash), \n\tFOREIGN KEY(thread_id) REFERENCES threads_meta (thread_id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "threads_meta",
+      "tbl_name": "threads_meta",
+      "sql": "CREATE TABLE threads_meta (\n\tthread_id VARCHAR(64) NOT NULL, \n\tincarnation VARCHAR(32), \n\tassistant_id VARCHAR(128), \n\tuser_id VARCHAR(64), \n\tproject_id VARCHAR(64), \n\tdisplay_name VARCHAR(256), \n\tstatus VARCHAR(20) NOT NULL, \n\tmetadata_json JSON NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tPRIMARY KEY (thread_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "tool_approvals",
+      "tbl_name": "tool_approvals",
+      "sql": "CREATE TABLE tool_approvals (\n\trequest_id VARCHAR(96) NOT NULL, \n\tuser_id VARCHAR(64) NOT NULL, \n\tthread_id VARCHAR(64) NOT NULL, \n\tincarnation VARCHAR(64) NOT NULL, \n\trun_id VARCHAR(64) NOT NULL, \n\tfingerprint VARCHAR(64) NOT NULL, \n\tkind VARCHAR(16) NOT NULL, \n\tstatus VARCHAR(16) NOT NULL, \n\tdecision VARCHAR(24), \n\tpayload JSON NOT NULL, \n\tresponse JSON, \n\tcreated_at DOUBLE NOT NULL, \n\texpires_at DOUBLE, \n\tPRIMARY KEY (request_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "user_preferences",
+      "tbl_name": "user_preferences",
+      "sql": "CREATE TABLE user_preferences (\n\tuser_id VARCHAR(36) NOT NULL, \n\t\"key\" VARCHAR(40) NOT NULL, \n\tvalue JSON, \n\tPRIMARY KEY (user_id, \"key\"), \n\tFOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE\n)"
+    },
+    {
+      "type": "table",
+      "name": "users",
+      "tbl_name": "users",
+      "sql": "CREATE TABLE users (\n\tid VARCHAR(36) NOT NULL, \n\temail VARCHAR(320) NOT NULL, \n\tpassword_hash VARCHAR(128), \n\tsystem_role VARCHAR(16) NOT NULL, \n\tcreated_at DATETIME NOT NULL, \n\toauth_provider VARCHAR(32), \n\toauth_id VARCHAR(128), \n\tneeds_setup BOOLEAN NOT NULL, \n\ttoken_version INTEGER NOT NULL, \n\tdisabled BOOLEAN DEFAULT 0 NOT NULL, \n\tPRIMARY KEY (id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "webhook_deliveries",
+      "tbl_name": "webhook_deliveries",
+      "sql": "CREATE TABLE webhook_deliveries (\n\tchannel VARCHAR(64) NOT NULL, \n\tworkspace_id VARCHAR(512) NOT NULL, \n\tchat_id VARCHAR(512) NOT NULL, \n\tmessage_id VARCHAR(1024) NOT NULL, \n\tfirst_seen DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, \n\tCONSTRAINT pk_webhook_deliveries PRIMARY KEY (channel, workspace_id, chat_id, message_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "writes",
+      "tbl_name": "writes",
+      "sql": "CREATE TABLE writes (\n                    thread_id TEXT NOT NULL,\n                    checkpoint_ns TEXT NOT NULL DEFAULT '',\n                    checkpoint_id TEXT NOT NULL,\n                    task_id TEXT NOT NULL,\n                    task_path TEXT NOT NULL DEFAULT '',\n                    idx INTEGER NOT NULL,\n                    channel TEXT NOT NULL,\n                    type TEXT,\n                    value BLOB,\n                    PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)\n                )"
+    }
+  ],
+  "startup_rows": {
+    "agents": [],
+    "alembic_version": [
+      [
+        "0055_thread_shares"
+      ]
+    ],
+    "channel_connections": [],
+    "channel_conversations": [],
+    "channel_credentials": [],
+    "channel_leases": [],
+    "channel_oauth_states": [],
+    "channel_runtime_configs": [],
+    "channel_thread_bindings": [],
+    "checkpoints": [],
+    "completed_run_snapshots": [],
+    "extension_execution_leases": [],
+    "feedback": [],
+    "im_notification_preferences": [],
+    "login_throttle": [],
+    "managed_subagents": [],
+    "mcp_oauth_tokens": [],
+    "mcp_tasks": [],
+    "notification_deliveries": [],
+    "personal_access_tokens": [],
+    "project_documents": [],
+    "projects": [],
+    "run_change_clock": [],
+    "run_event_thread_seq": [],
+    "run_events": [],
+    "run_producer_policy": [],
+    "runs": [],
+    "scheduled_task_events": [],
+    "scheduled_task_runs": [],
+    "scheduled_tasks": [],
+    "share_artifacts": [],
+    "skill_mutation_assets": [],
+    "skill_mutation_operations": [],
+    "skill_mutation_owners": [],
+    "skill_mutation_proposals": [],
+    "skill_mutation_scan_attempts": [],
+    "store": [],
+    "store_migrations": [
+      [
+        0
+      ],
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ]
+    ],
+    "subagent_batch_dependencies": [],
+    "subagent_batch_items": [],
+    "subagent_batches": [],
+    "thread_read_markers": [],
+    "thread_read_versions": [],
+    "thread_shares": [],
+    "threads_meta": [],
+    "tool_approvals": [],
+    "user_preferences": [],
+    "users": [],
+    "webhook_deliveries": [],
+    "writes": []
+  },
+  "source_evidence": "evidence/v2/kernel/deerflow-l2-kernel-probe-20261124-south-a1/checkpoint-schema-baseline.json",
+  "source_sha256": "f3c4da8c87da3e153c8c62f28dc3ce7bc8edd1373d262f7ec5b19dd790369e15",
+  "review_note": "未经人工抽验"
+}

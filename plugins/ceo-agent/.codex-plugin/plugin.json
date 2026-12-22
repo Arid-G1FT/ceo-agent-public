@@ -1,0 +1,22 @@
+{
+  "name": "ceo-agent",
+  "version": "0.2.1",
+  "description": "在 Codex 中使用本地 CEO Agent Kernel 创建项目、规划任务、执行、附加证据并完成评审闭环。",
+  "license": "MIT",
+  "keywords": ["ceo-agent", "project-management", "mcp", "local"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "CEO Agent Kernel",
+    "shortDescription": "本地多任务规划、执行与可信交付",
+    "longDescription": "连接本机 Kernel。个人 Dot 可通过已连接电脑协调复杂项目，按需会诊，经独立审核后下发授权范围内的本地文本工单。",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "检查 Dot 根协调者与本机 Kernel 的连接，不建项，不读取历史对话。",
+      "为这次项目分析哪些问题值得会诊，暂不启动。",
+      "核对本次项目的会诊决策、独立审核结果和工单进度。"
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.webp binary
+*.png binary
+*.woff2 binary
+# The pinned DeerFlow schema is verified byte-for-byte, including mixed line endings.
+/deploy/deerflow-l2/checkpoint-schema-ec3f3d4.json -text whitespace=cr-at-eol

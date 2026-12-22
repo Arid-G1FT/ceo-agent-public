@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>交接记录核验 · CEO Agent</title>
+  <link rel="stylesheet" href="/assets/verify.css">
+  <script src="/assets/verify.js" defer></script>
+</head>
+<body>
+  <header><b><span class="mark" aria-hidden="true">≋</span> CEO Agent</b><span>离线核验</span></header>
+  <main>
+    <section class="title">
+      <div><h1>交接记录核验</h1><p>跨分支协作实测　2026 年 12 月 12 日</p></div>
+      <button id="reload">重新核对原件</button>
+    </section>
+    <div class="workbench">
+      <nav aria-label="核验文件">
+        <h2>交付清单 <span id="count"></span></h2>
+        <div id="files"></div>
+      </nav>
+      <section id="detail" aria-label="核验结果" aria-live="polite">
+        <div class="line"><span id="name"></span><strong id="state">正在读取</strong></div>
+        <div id="graphic" aria-hidden="true"></div>
+        <dl>
+          <dt>基准摘要 <span id="expectedSize"></span></dt><dd id="expected"></dd>
+          <dt id="source">当前文件</dt><dd id="actual"></dd>
+        </dl>
+        <div class="line"><span>SHA-256</span><button id="compare">选择副本核对</button></div>
+        <input hidden id="copy" type="file">
+      </section>
+    </div>
+    <p id="notice" role="status"></p>
+    <footer>按文件原始字节计算。只在本机核对，不保存副本。摘要匹配仅说明文件与留档一致，内容未经人工抽验。</footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "displayName": "CEO Agent Console",
+  "shortDescription": "Local CEO Agent access from DSH",
+  "longDescription": "Reuses the existing FastAPI, SQLite and React project for status checks, project management, controlled execution and usage feedback while preserving approval, budget, loopback-only and human-review boundaries.",
+  "developerName": "G1FT",
+  "tryPrompts": [
+    "Check the current CEO Agent status",
+    "Create a CEO Agent project and generate a minimal plan",
+    "Show pending decisions and trusted deliveries",
+    "Record an issue I encountered during real use"
+  ],
+  "skillOverrides": {
+    "ceo-agent": {
+      "displayName": "CEO Agent Console",
+      "description": "Local CEO Agent access from DSH"
+    }
+  }
+}

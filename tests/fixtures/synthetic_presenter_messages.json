@@ -1,0 +1,103 @@
+{
+  "has_more": false,
+  "data": [
+    {
+      "thread_id": "synthetic-thread",
+      "run_id": "synthetic-run",
+      "seq": 1,
+      "category": "message",
+      "event_type": "llm.ai.response",
+      "metadata": {
+        "caller": "lead_agent"
+      },
+      "content": {
+        "type": "ai",
+        "tool_calls": [
+          {
+            "id": "write-brief",
+            "name": "write_approved_file",
+            "args": {
+              "name": "brief.md",
+              "content": "# North sales\n\nNorth delivered 3 units.\n"
+            }
+          },
+          {
+            "id": "write-sales",
+            "name": "write_approved_file",
+            "args": {
+              "name": "sales.csv",
+              "content": "region,units\r\nNorth,3\r\n"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "thread_id": "synthetic-thread",
+      "run_id": "synthetic-run",
+      "seq": 2,
+      "category": "message",
+      "event_type": "llm.tool.result",
+      "content": {
+        "type": "tool",
+        "tool_call_id": "write-brief",
+        "name": "write_approved_file",
+        "status": "success",
+        "content": "Wrote brief.md"
+      }
+    },
+    {
+      "thread_id": "synthetic-thread",
+      "run_id": "synthetic-run",
+      "seq": 3,
+      "category": "message",
+      "event_type": "llm.tool.result",
+      "content": {
+        "type": "tool",
+        "tool_call_id": "write-sales",
+        "name": "write_approved_file",
+        "status": "success",
+        "content": "Wrote sales.csv"
+      }
+    },
+    {
+      "thread_id": "synthetic-thread",
+      "run_id": "synthetic-run",
+      "seq": 4,
+      "category": "message",
+      "event_type": "llm.ai.response",
+      "metadata": {
+        "caller": "lead_agent"
+      },
+      "content": {
+        "type": "ai",
+        "tool_calls": [
+          {
+            "id": "present",
+            "name": "present_files",
+            "args": {
+              "filepaths": [
+                "/mnt/user-data/outputs/brief.md",
+                "/mnt/user-data/outputs/sales.csv"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "thread_id": "synthetic-thread",
+      "run_id": "synthetic-run",
+      "seq": 5,
+      "category": "message",
+      "event_type": "llm.tool.result",
+      "content": {
+        "type": "tool",
+        "tool_call_id": "present",
+        "name": null,
+        "status": "success",
+        "content": "Successfully presented files"
+      }
+    }
+  ]
+}

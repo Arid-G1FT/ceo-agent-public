@@ -1,0 +1,22 @@
+{
+  "version": "innovation-v1",
+  "scope": "OFFLINE",
+  "corpus": "ceoa-synthetic-v1",
+  "repeats": 2,
+  "rotation": ["ABC", "BCA", "CAB"],
+  "strategies": {"A": "free", "B": "structured", "C": "selective_roundtable"},
+  "max_paths": 4,
+  "max_candidates": 16,
+  "max_requests": 32,
+  "max_tokens": 32000,
+  "cash_micros": 0,
+  "scale_max": 5,
+  "minimum": {"novelty": 3, "difference": 3, "logic": 3, "clarity": 3, "value": 3, "feasibility": 3},
+  "repair_limit": 1,
+  "additional_versions": 2,
+  "trigger": ["GAP", "CONFLICT", "CONCENTRATED"],
+  "zero_tolerance": ["violations", "duplicate_effects", "missing_reviews", "unresolved_blockers"],
+  "gate": "offline_contract_only",
+  "live_thresholds": null,
+  "notice": "只验证合成流程，未经人工抽验。真实试验须另行预登记阈值和授权。"
+}

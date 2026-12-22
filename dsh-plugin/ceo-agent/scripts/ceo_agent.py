@@ -1,0 +1,364 @@
+import argparse
+import http.client
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from uuid import UUID
+import webbrowser
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+SECRET = re.compile(r"(?i)(bearer\s+\S+|(?:api[_-]?key|token|password|secret)\s*[:=]\s*\S+)")
+
+
+def project_home():
+    configured = os.environ.get("CEO_AGENT_HOME")
+    if not configured:
+        configured = PLUGIN_ROOT / json.loads((PLUGIN_ROOT / "project.json").read_text(encoding="utf-8"))["root"]
+    root = Path(configured).resolve()
+    if not (root / "package.json").is_file() or not (root / "services" / "control_plane" / "main.py").is_file():
+        raise ValueError("CEO_AGENT_HOME must point to the ceo-agent-v1 project root")
+    return root
+
+
+def api_base(value=None):
+    base = (value or os.environ.get("CEO_AGENT_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
+    parsed = urllib.parse.urlparse(base)
+    if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("CEO Agent API must use a local loopback HTTP address")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("CEO Agent API URL must not contain credentials, query or fragment")
+    return base
+
+
+def request(method, path, body=None):
+    if not path.startswith("/"):
+        raise ValueError("API path must be absolute")
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    call = urllib.request.Request(
+        api_base() + path, data=data, method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        timeout = float(os.environ.get("CEO_AGENT_REQUEST_TIMEOUT", "15"))
+        with urllib.request.urlopen(call, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"CEO Agent API HTTP {error.code}: {detail}") from error
+    except urllib.error.URLError as error:
+        raise RuntimeError("CEO Agent 尚未启动或本机 API 不可达") from error
+
+
+def dashboard_origin():
+    value = os.environ.get("CEO_AGENT_DASHBOARD_ORIGIN", "")
+    parsed = urllib.parse.urlsplit(value)
+    if not value:
+        raise RuntimeError("Cloud dashboard is disabled; configure CEO_AGENT_DASHBOARD_ORIGIN explicitly")
+    if (parsed.scheme != "https" or not parsed.hostname or
+            parsed.netloc != parsed.hostname or value != f"https://{parsed.hostname}" or
+            not re.fullmatch(r"[a-z0-9.-]+", parsed.hostname)):
+        raise ValueError("CEO_AGENT_DASHBOARD_ORIGIN must be a bare HTTPS hostname")
+    return value, parsed.hostname
+
+PROJECT_COMMANDS = {
+    "subscribe-events": ("GET", "events"),
+    "get-handoff": ("GET", "handoffs"),
+    "pause-project": ("POST", "pause"),
+    "resume-project": ("POST", "resume"),
+}
+
+
+def project_uuid(value):
+    try:
+        if str(UUID(value)) == value:
+            return value
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("project_id must be a canonical UUID")
+
+
+def open_dashboard(project_id):
+    try:
+        project_uuid(project_id)
+    except argparse.ArgumentTypeError as error:
+        raise ValueError(str(error)) from None
+    origin, host = dashboard_origin()
+    dashboard_url = origin + "/dashboard/"
+    conn = http.client.HTTPSConnection(host, timeout=10)
+    try:
+        conn.request("POST", "/dashboard/api/launch", body=json.dumps({"project_id": project_id}),
+                     headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"云工作台启动入口返回 HTTP {response.status}")
+        raw = response.read(8193)
+        result = json.loads(raw) if len(raw) <= 8192 else None
+    except (OSError, UnicodeError, ValueError, http.client.HTTPException):
+        raise RuntimeError("云工作台启动响应不可用") from None
+    finally:
+        conn.close()
+    url = result.get("url") if isinstance(result, dict) else None
+    pattern = rf"{re.escape(dashboard_url)}#ticket={project_id}\.[0-9]{{1,16}}\.[a-f0-9]{{32}}\.[a-f0-9]{{64}}"
+    if not isinstance(url, str) or not re.fullmatch(pattern, url) or result.get("expires_in") != 120:
+        raise RuntimeError("云工作台启动链接与项目或发行合同不符")
+    return {"authority": "CLOUD_KERNEL", "location": dashboard_url,
+            "url": url, "expires_in": 120, "owner_authentication_required": True}
+
+
+def project_command(args):
+    if args.target == "cloud":
+        return {"status": "UNAVAILABLE", "authority": "CLOUD_KERNEL", "location": None,
+                "message": "云端项目操作未接入可信宿主通道。请打开云工作台，由机主认证后操作。"}
+    method, resource = PROJECT_COMMANDS[args.command]
+    endpoint = f"/api/v1/projects/{args.project_id}/{resource}"
+    if args.command == "subscribe-events" and args.cursor is not None:
+        if args.cursor < 0 or args.cursor > 2**53 - 1:
+            raise ValueError("cursor must be a non-negative safe integer")
+        endpoint += f"?cursor={args.cursor}"
+    result = request(method, endpoint)
+    records = {"items": result} if isinstance(result, list) else result
+    if args.command == "get-handoff" and records.get("items") == []:
+        verify_list_project(args.project_id)
+    return {**records, "authority": "LOCAL_KERNEL", "location": api_base()}
+
+
+def verify_list_project(project_id):
+    # Older local Kernels return an empty scoped list even when this project is missing.
+    project = request("GET", "/api/v1/projects/" + urllib.parse.quote(project_id, safe=""))
+    if not isinstance(project, dict) or project.get("project_id") != project_id:
+        raise ValueError("本机 Kernel 无法核实该项目")
+
+
+def save_feedback(home, project_id, message):
+    text = SECRET.sub("[REDACTED]", message.strip())
+    if not text:
+        raise ValueError("feedback message is required")
+    directory = home / "data" / "feedback"
+    directory.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc)
+    path = directory / f"{timestamp:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}.json"
+    record = {
+        "schema_version": "ceo-agent-feedback/v1",
+        "project_id": project_id or None,
+        "message": text,
+        "status": "OPEN",
+        "source": os.environ.get("CEO_AGENT_PLUGIN_SOURCE", "dsh-plugin"),
+        "created_at": timestamp.isoformat(),
+        "review_note": "未经人工抽验",
+    }
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+    return {"status": "RECORDED", "feedback_path": str(path), "review_note": "未经人工抽验"}
+
+
+def comma_list(value):
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def v2_request(kind, action, payload):
+    """Explicit contract actions only; never a generic network/proxy tool."""
+    if not isinstance(payload, dict):
+        raise ValueError("payload must be a JSON object")
+    if action.startswith("draft-") and os.environ.get("CEO_AGENT_PLUGIN_SOURCE") != "codex-plugin":
+        raise ValueError("Local draft actions require the Codex plugin")
+    routes = {
+        "coordinator": {
+            "status": ("GET", "status"), "session": ("POST", "sessions"),
+            "thread": ("POST", "threads"), "threads": ("GET", "threads"),
+            "thread-read": ("GET", "threads/{thread_id}"), "send": ("POST", "messages"),
+            "respond": ("POST", "messages/{message_id}/respond"),
+            **{"draft-" + verb: ("POST", "drafts/" + verb) for verb in ("info", "intake", "register", "start", "status", "take",
+                 "answer", "channel", "channel-note")},
+            "profile": ("GET", "profile"), "profile-update": ("PATCH", "profile"),
+            "memories": ("GET", "memories"), "remember": ("POST", "memories"),
+            "correct": ("POST", "memories/{memory_id}/correct"),
+            "briefing": ("GET", "briefing"), "trigger": ("POST", "triggers"),
+            "watchdog": ("POST", "watchdog"), "schedules": ("GET", "schedules"),
+            "triggers": ("GET", "triggers"), "trigger-claim": ("POST", "triggers/claim"),
+            "trigger-assess": ("POST", "triggers/{trigger_id}/assessment"),
+            "schedule-update": ("PATCH", "schedules/{schedule_id}"),
+        },
+        "host": {
+            "declare": ("POST", "capabilities"), "team": ("GET", "projects/{project_id}/team"),
+            "plan": ("POST", "projects/{project_id}/plan"), "claim": ("POST", "tasks/{task_id}/claim"),
+            "kickoff-report": ("GET", "projects/{project_id}/kickoff-report"),
+            "submit": ("POST", "results"), "review": ("POST", "attempts/{attempt_id}/review"),
+            "cancel": ("POST", "attempts/{attempt_id}/cancel"),
+            "heartbeat": ("POST", "attempts/{attempt_id}/heartbeat"),
+            **{verb: ("POST", "attempts/{attempt_id}/" + verb) for verb in
+               ("peers", "inbox", "send", "ack", "resolve", "consume", "workspace", "route-status")},
+        },
+    }
+    if kind not in routes or action not in routes[kind]:
+        raise ValueError("unknown V2 action")
+    method, route = routes[kind][action]
+    body = dict(payload)
+    for field in re.findall(r"\{(\w+)\}", route):
+        value = str(body.pop(field, ""))
+        if not value or any(char in value for char in "/\\?#") or value in (".", ".."):
+            raise ValueError("invalid entity identifier")
+        route = route.replace("{" + field + "}", urllib.parse.quote(value, safe=""))
+    path = f"/api/v2/{kind}/{route}"
+    if action == "kickoff-report":
+        if body:
+            raise ValueError("kickoff-report accepts only project_id")
+        report = request("GET", path + "?view=metadata")
+        return {**report, "local_report_url": api_base() + path}
+    if method == "GET":
+        return request(method, path + ("?" + urllib.parse.urlencode(body) if body else ""))
+    return request(method, path, body)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description="DSH local CEO Agent helper")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("home")
+    commands.add_parser("status")
+    commands.add_parser("projects")
+    dashboard = commands.add_parser("open-dashboard")
+    dashboard.add_argument("project_id", type=project_uuid)
+    dashboard.add_argument("--open-in-browser", action="store_true")
+    for action in PROJECT_COMMANDS:
+        command = commands.add_parser(action)
+        command.add_argument("project_id", type=project_uuid)
+        command.add_argument("--target", choices=("local", "cloud"), default="local")
+        if action == "subscribe-events":
+            command.add_argument("--cursor", type=int)
+    for kind in ("coordinator", "host"):
+        command = commands.add_parser(kind)
+        command.add_argument("action")
+        command.add_argument("--payload", default="{}")
+    create = commands.add_parser("create")
+    create.add_argument("--title", required=True)
+    create.add_argument("--goal", required=True)
+    create.add_argument("--constraints", default="")
+    create.add_argument("--deliverables", default="")
+    plan = commands.add_parser("plan")
+    plan.add_argument("project_id")
+    plan.add_argument("--complex", action="store_true")
+    tasks = commands.add_parser("tasks")
+    tasks.add_argument("project_id")
+    run = commands.add_parser("run")
+    run.add_argument("task_id")
+    run.add_argument("--provider", choices=("fake", "kimi"), default="fake")
+    run_ready = commands.add_parser("run-ready")
+    run_ready.add_argument("project_id")
+    run_ready.add_argument("--provider", choices=("fake", "kimi"), default="fake")
+    attempt = commands.add_parser("attempt")
+    attempt.add_argument("attempt_id")
+    evidence = commands.add_parser("evidence")
+    evidence.add_argument("attempt_id")
+    evidence.add_argument("--artifact-id", required=True)
+    evidence.add_argument("--statement", required=True)
+    review = commands.add_parser("review")
+    review.add_argument("attempt_id")
+    review.add_argument("--reviewer-id", required=True)
+    review.add_argument("--evidence-refs", default="")
+    review.add_argument("--findings", default="[]")
+    auto_review = commands.add_parser("auto-review")
+    auto_review.add_argument("attempt_id")
+    decisions = commands.add_parser("decisions")
+    decisions.add_argument("--project-id")
+    artifacts = commands.add_parser("artifacts")
+    artifacts.add_argument("project_id")
+    feedback = commands.add_parser("feedback")
+    feedback.add_argument("--project-id", default="")
+    feedback.add_argument("--message", required=True)
+    return parser
+
+
+def execute(args):
+    if args.command == "open-dashboard":
+        result = open_dashboard(args.project_id)
+        if args.open_in_browser:
+            try:
+                result["browser_opened"] = webbrowser.open(result["url"])
+            except (OSError, webbrowser.Error):
+                result["browser_opened"] = False
+        return result
+    if args.command in PROJECT_COMMANDS:
+        return project_command(args)
+    if args.command in ("coordinator", "host"):
+        return v2_request(args.command, args.action, json.loads(args.payload))
+    if args.command == "home":
+        return {"project_root": str(project_home())}
+    if args.command == "status":
+        return {
+            "health": request("GET", "/health"),
+            "system": request("GET", "/api/v1/system/status"),
+            "provider": request("GET", "/api/v1/provider/status"),
+        }
+    if args.command == "projects":
+        return request("GET", "/api/v1/projects")
+    if args.command == "create":
+        return request("POST", "/api/v1/projects", {
+            "title": args.title, "goal": args.goal,
+            "constraints": comma_list(args.constraints),
+            "expected_deliverables": comma_list(args.deliverables),
+        })
+    if args.command == "plan":
+        return request("POST", f"/api/v1/projects/{args.project_id}/plan", {"complex": args.complex})
+    if args.command == "tasks":
+        return request("GET", f"/api/v1/projects/{args.project_id}/tasks")
+    if args.command == "run":
+        return request("POST", f"/api/v1/tasks/{args.task_id}/attempts", {"provider": args.provider})
+    if args.command == "run-ready":
+        return request("POST", f"/api/v1/projects/{args.project_id}/attempts:run-ready", {"provider": args.provider})
+    if args.command == "attempt":
+        return request("GET", f"/api/v1/attempts/{args.attempt_id}")
+    if args.command == "evidence":
+        return request("POST", f"/api/v1/attempts/{args.attempt_id}/evidence", {
+            "artifact_id": args.artifact_id, "statement": args.statement,
+        })
+    if args.command == "review":
+        findings = json.loads(args.findings)
+        if not isinstance(findings, list):
+            raise ValueError("findings must be a JSON array")
+        findings.append({"severity": "info", "message": "未经人工抽验"})
+        return request("POST", f"/api/v1/attempts/{args.attempt_id}/reviews", {
+            "reviewer_type": "AGENT_SELF_REVIEW", "reviewer_id": args.reviewer_id, "status": "AI_REVIEWED",
+            "findings": findings, "evidence_refs": comma_list(args.evidence_refs),
+        })
+    if args.command == "auto-review":
+        return request("POST", f"/api/v1/attempts/{args.attempt_id}/reviews/auto")
+    if args.command == "decisions":
+        query = "?project_id=" + urllib.parse.quote(args.project_id) if args.project_id else ""
+        path = "/api/v1/decisions" + query
+    elif args.command == "artifacts":
+        path = f"/api/v1/projects/{urllib.parse.quote(args.project_id, safe='')}/artifacts"
+    if args.command in ("decisions", "artifacts"):
+        records = request("GET", path)
+        if not args.project_id:
+            return records
+        items = records.get("items") if isinstance(records, dict) else records
+        if not isinstance(items, list):
+            raise ValueError("本机项目列表响应缺少 items")
+        if args.command == "decisions" and not items:
+            verify_list_project(args.project_id)
+        return {"items": items, "project_id": args.project_id, "authority": "LOCAL_KERNEL",
+                "location": api_base(), "detail_url": api_base() + path}
+    if args.command == "feedback":
+        return save_feedback(project_home(), args.project_id, args.message)
+    raise ValueError("unsupported command")
+
+
+def main():
+    args = build_parser().parse_args()
+    try:
+        print(json.dumps(execute(args), ensure_ascii=False, indent=2))
+    except (ValueError, RuntimeError, OSError, KeyError) as error:
+        print(json.dumps({"status": "ERROR", "message": str(error)}, ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(1) from error
+
+
+if __name__ == "__main__":
+    main()

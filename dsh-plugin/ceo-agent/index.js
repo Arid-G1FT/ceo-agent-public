@@ -1,0 +1,208 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { runHelper } from './client.js'
+import { createCloudProjectClient } from './cloud-project.js'
+import { managedBranches, runtimeInvoker } from './routing.js'
+
+export const name = 'dsh-ceo-agent'
+export const inject = ['tools']
+
+const output = {
+  schema: { type: 'object', additionalProperties: true },
+  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+}
+
+function cardTitle(name, args) {
+  if (name === 'ceo_agent_host' && args.action === 'kickoff-report') return '审批请求'
+  if (name === 'ceo_agent_decisions') return '待决策'
+  if (name === 'ceo_agent_artifacts') return '交付产物'
+  if (name === 'ceo_agent_open_dashboard') return '云工作台'
+}
+
+function tool(name, description, parameters, command, timeoutMs = 25000, runCloud, branches) {
+  const longRunning = timeoutMs > 25000
+  const listMetadata = name === 'ceo_agent_decisions' || name === 'ceo_agent_artifacts' ? new WeakMap() : null
+  return defineTool({
+    name,
+    description,
+    parameters,
+    output: {
+      ...output,
+      presentationMeta(args, value) {
+        if (!cardTitle(name, args)) return null
+        if (name === 'ceo_agent_open_dashboard') return { url: value.url, opened: value.browser_opened === true }
+        const meta = { authority: 'LOCAL_KERNEL' }
+        if (name === 'ceo_agent_host') {
+          if (typeof value.local_report_url === 'string') meta.url = value.local_report_url
+          return meta
+        }
+        const { items } = value
+        const { authority, location, project_id, detail_url } = listMetadata?.get(args) ?? {}
+        if ((authority !== undefined && authority !== meta.authority)
+            || (project_id !== undefined && project_id !== args.project_id)
+            || !Array.isArray(items) || !items.every(item => item && typeof item === 'object' && !Array.isArray(item))) return meta
+        if (authority === meta.authority && project_id && typeof location === 'string' && typeof detail_url === 'string') {
+          Object.assign(meta, { location, project_id, detail_url })
+        }
+        return { ...meta, count: items.length, pending: items.filter(item => item.status === 'PENDING').length }
+      },
+    },
+    presentCall(args) {
+      const title = cardTitle(name, args)
+      if (title) return { card: 'generic', kind: 'read', title }
+    },
+    presentResult(args, result) {
+      const title = cardTitle(name, args)
+      if (!title) return
+      if (result.isError) return { card: 'generic', title: `🔴 ${title}读取失败` }
+      const meta = result.meta || {}
+      const scope = meta.authority === 'LOCAL_KERNEL' ? '\n来源：本机 Kernel' : ''
+      if (!meta.url && !Number.isSafeInteger(meta.count)) {
+        return { card: 'generic', title: `${title}详情不可用`, content: [{ type: 'text', text: scope.trim() }] }
+      }
+      const status = name === 'ceo_agent_decisions' && meta.pending ? '🟠' : '🔵'
+      const detail = meta.url ? `${meta.opened ? '已在浏览器打开' : '打开'}：${meta.url}`
+        : name === 'ceo_agent_decisions' ? `待处理 ${meta.pending} 项，共 ${meta.count} 项。`
+          : `已登记 ${meta.count} 项。验收状态以独立评审为准。`
+      const project = args.project_id ? `\n项目：${args.project_id}` : ''
+      const detailUrl = meta.detail_url ? `\n详情：${meta.detail_url}` : ''
+      return { card: 'generic', title: `${status} ${title}`, content: [{ type: 'text', text: detail + scope + project + detailUrl }] }
+    },
+    timeoutMs,
+    async execute(args, exec) {
+      if (name === 'ceo_agent_coordinator' && args.action.startsWith('draft-')) {
+        throw new Error('Local draft dispatch is Codex only')
+      }
+      if (runCloud && args.target === 'cloud') {
+        return await runCloud(args, { signal: exec.signal, session: exec.agent?.id })
+      }
+      if (name === 'ceo_agent_host') {
+        const payload = JSON.parse(args.payload || '{}')
+        if (args.action.startsWith('branch-')) {
+          if (!branches || !exec.agent?.id) throw new Error('managed DSH branch execution not enabled')
+          if (args.action === 'branch-order') return branches.order(exec.agent)
+          if (args.action === 'branch-start') {
+            const activation = await branches.start(exec.agent, payload, exec.signal)
+            return { child_id: activation.childId, message_id: activation.messageId, status: 'ADMITTED' }
+          }
+          if (args.action === 'branch-select') return branches.select(exec.agent, payload, exec.signal)
+          if (args.action === 'branch-status') return branches.status(exec.agent, payload)
+          if (args.action === 'branch-reattach') return branches.reattach(exec.agent, payload)
+          throw new Error('unknown managed branch action')
+        }
+        const nativeId = exec.agent?.id
+        const identity = typeof nativeId === 'string' && nativeId.length
+          ? { harness: 'dsh', provider_session_id: nativeId, agent_id: nativeId } : null
+        if (args.action === 'identity') {
+          if (!payload || Array.isArray(payload) || Object.keys(payload).length) throw new Error('identity takes no arguments')
+          return { status: identity ? 'OBSERVED' : 'UNAVAILABLE', identity,
+            source_ref: 'ToolRunContext.agent.id', identity_assurance: 'HOST_RUNTIME_OBSERVED_NOT_CRYPTOGRAPHIC',
+            review_note: '未经人工抽验' }
+        }
+        if (identity && payload.identity && Object.keys(identity).some(key => payload.identity[key] !== identity[key])) {
+          throw new Error('host identity must match current native Agent; each Worker/Reviewer must submit its own result')
+        }
+      }
+      const result = await runHelper(command(args), {
+        signal: exec.signal,
+        timeoutMs: longRunning ? 130000 : 20000,
+        env: longRunning ? { CEO_AGENT_REQUEST_TIMEOUT: '125' } : {},
+      })
+      if (!listMetadata) return result
+      const { items, authority, location, project_id, detail_url } = result ?? {}
+      if (!Array.isArray(items)) throw new Error('本机列表响应缺少 items')
+      // Native uses the same args for execution and presentation, but snapshots the result first.
+      listMetadata.set(args, { authority, location, project_id, detail_url })
+      return { items }
+    },
+  })
+}
+
+export function apply(ctx, config = {}) {
+  const legacy = config.legacy === true
+  const branches = config.managedRoutes === true ? managedBranches(ctx, runtimeInvoker(runHelper)) : null
+  if (branches) {
+    for (const { providers, adapter, offline = false } of config.managedAdapters ?? []) {
+      branches.register(providers, adapter, { offline })
+    }
+  }
+  const cloudProject = createCloudProjectClient('dsh')
+  ctx.tools.register(tool('ceo_agent_status', '查看本机 CEO Agent 服务、系统和 Provider 状态。', {}, () => ['status']))
+  ctx.tools.register(tool('ceo_agent_projects', '列出 CEO Agent 中的项目。', {}, () => ['projects']))
+  if (legacy) ctx.tools.register(tool('ceo_agent_create_project', '创建 CEO Agent 项目；只创建项目，不自动执行。', {
+    title: { type: 'string', required: true, description: '项目标题' },
+    goal: { type: 'string', required: true, description: '可验证的项目目标' },
+    constraints: { type: 'string', description: '约束，多个约束用英文逗号分隔' },
+    deliverables: { type: 'string', description: '预期交付物，多个交付物用英文逗号分隔' },
+  }, args => ['create', '--title', args.title, '--goal', args.goal, '--constraints', args.constraints || '', '--deliverables', args.deliverables || '']))
+  if (legacy) ctx.tools.register(tool('ceo_agent_plan', '为指定 CEO Agent 项目生成任务计划，不自动执行。', {
+    project_id: { type: 'string', required: true, description: '项目 ID' },
+    complex: { type: 'boolean', description: '是否使用复杂任务规划' },
+  }, args => ['plan', args.project_id, ...(args.complex ? ['--complex'] : [])]))
+  ctx.tools.register(tool('ceo_agent_tasks', '列出指定项目的任务、状态、依赖和执行记录 ID，用于核验 DONE 与下游解锁。', {
+    project_id: { type: 'string', required: true, description: '项目 ID' },
+  }, args => ['tasks', args.project_id]))
+  if (legacy) ctx.tools.register(tool('ceo_agent_run_task', '执行指定 CEO Agent 任务。默认使用 Fake，不消耗模型额度；只有显式指定 kimi 才允许真实调用。', {
+    task_id: { type: 'string', required: true, description: '任务 ID' },
+    provider: { type: 'string', enum: ['fake', 'kimi'], default: 'fake', description: '执行器：默认 fake；真实执行须显式选择 kimi' },
+  }, args => ['run', args.task_id, '--provider', args.provider || 'fake'], 135000))
+  if (legacy) ctx.tools.register(tool('ceo_agent_run_ready', '并发执行指定项目中所有当前 READY 且依赖已满足的任务；没有可执行任务时返回空集。默认使用 Fake。', {
+    project_id: { type: 'string', required: true, description: '项目 ID' },
+    provider: { type: 'string', enum: ['fake', 'kimi'], default: 'fake', description: '执行器：默认 fake；真实执行须显式选择 kimi' },
+  }, args => ['run-ready', args.project_id, '--provider', args.provider || 'fake'], 135000))
+  ctx.tools.register(tool('ceo_agent_attempt', '读取执行记录及其证据和最终评审详情，用于核验任务收口依据。', {
+    attempt_id: { type: 'string', required: true, description: '执行记录 ID' },
+  }, args => ['attempt', args.attempt_id]))
+  if (legacy) ctx.tools.register(tool('ceo_agent_add_evidence', '把指定交付物作为证据附加到任务执行记录；同一执行记录重复附加同一交付物会返回已有证据。', {
+    attempt_id: { type: 'string', required: true, description: '执行记录 ID' },
+    artifact_id: { type: 'string', required: true, description: '交付物 ID' },
+    statement: { type: 'string', required: true, description: '该证据支持的可核验结论' },
+  }, args => ['evidence', args.attempt_id, '--artifact-id', args.artifact_id, '--statement', args.statement]))
+  if (legacy) ctx.tools.register(tool('ceo_agent_submit_review', '提交不调用模型的 AGENT_SELF_REVIEW；每个执行记录只能最终评审一次，阻塞后须重新执行新 attempt。结论未经人工抽验。', {
+    attempt_id: { type: 'string', required: true, description: '执行记录 ID' },
+    reviewer_id: { type: 'string', required: true, description: '独立评审者标识' },
+    evidence_refs: { type: 'string', description: '评审引用的证据 ID，多个 ID 用英文逗号分隔' },
+    findings: { type: 'string', description: 'JSON 数组字符串；阻塞性发现可使用 severity=high 或 severity=blocker', default: '[]' },
+  }, args => ['review', args.attempt_id, '--reviewer-id', args.reviewer_id, '--evidence-refs', args.evidence_refs || '', '--findings', args.findings || '[]']))
+  if (legacy) ctx.tools.register(tool('ceo_agent_auto_review', '调用真实 Kimi 对指定执行记录进行独立评审，会消耗模型额度；调用前必须已有证据且尚未最终评审。', {
+    attempt_id: { type: 'string', required: true, description: '执行记录 ID' },
+  }, args => ['auto-review', args.attempt_id], 135000))
+  ctx.tools.register(tool('ceo_agent_decisions', '查询本机 Kernel 的待审批或历史决策；不会代替用户批准。', {
+    project_id: { type: 'string', description: '可选项目 ID，用于筛选' },
+  }, args => ['decisions', ...(args.project_id ? ['--project-id', args.project_id] : [])]))
+  ctx.tools.register(tool('ceo_agent_artifacts', '列出本机 Kernel 中指定项目的交付物。', {
+    project_id: { type: 'string', required: true, description: '项目 ID' },
+  }, args => ['artifacts', args.project_id]))
+  ctx.tools.register(tool('ceo_agent_feedback', '记录 CEO Agent 使用反馈；敏感字段会脱敏，状态保持 OPEN。', {
+    message: { type: 'string', required: true, description: '问题或改进反馈' },
+    project_id: { type: 'string', description: '可选的关联项目 ID' },
+  }, args => ['feedback', '--message', args.message, '--project-id', args.project_id || '']))
+  for (const kind of ['coordinator', 'host']) {
+    ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
+      ? 'V2 Personal Agent 持久对话与用户记忆；宿主模型生成回复，禁止隐式 Kimi 调用。'
+      : 'V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
+      action: { type: 'string', required: true, description: branches && kind === 'host'
+        ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
+        : '冻结 V2 合同中的动作名' },
+      payload: { type: 'string', default: '{}', description: 'V2 合同 JSON 对象字符串' },
+    }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches))
+  }
+  const projectId = { type: 'string', required: true, description: '项目 UUID' }
+  const target = { type: 'string', enum: ['local', 'cloud'], default: 'local',
+    description: '默认本机 Kernel。云端项目请选择 cloud，机主在云工作台确认。' }
+  ctx.tools.register(tool('ceo_agent_open_dashboard', '打开项目的短期云工作台链接。机主需在网页认证。', {
+    project_id: projectId,
+  }, args => ['open-dashboard', args.project_id, '--open-in-browser']))
+  for (const [name, action, description] of [
+    ['subscribe_events', 'subscribe-events', '按游标读取项目事件；调用者可用 next_cursor 继续。'],
+    ['get_handoff', 'get-handoff', '读取项目已有交接包。'],
+    ['pause_project', 'pause-project', '请求暂停指定项目。'],
+    ['resume_project', 'resume-project', '请求恢复指定项目。'],
+  ]) {
+    const params = { project_id: projectId, target,
+      request_id: { type: 'string', description: '云端请求编号，用于在机主确认后取回结果' } }
+    if (action === 'subscribe-events') params.cursor = { type: 'integer', description: '从上次 next_cursor 继续' }
+    ctx.tools.register(tool(`ceo_agent_${name}`, description, params, args => [action, args.project_id,
+      '--target', args.target || 'local', ...(args.cursor === undefined ? [] : ['--cursor', String(args.cursor)])],
+    undefined, ({ project_id, cursor, request_id }, options) => cloudProject({ project_id, action: name, cursor, request_id }, options)))
+  }
+}

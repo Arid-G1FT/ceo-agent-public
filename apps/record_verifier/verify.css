@@ -1,0 +1,55 @@
+* { box-sizing: border-box }
+:root { color: #172843; background: #f2f5fa; font: 16px/1.6 "Microsoft YaHei", "PingFang SC", sans-serif; --muted: #51627b; --blue: #005b76 }
+body, h1, h2, p, dd { margin: 0 }
+main, header { width: min(1050px, 92vw); margin: 0 auto }
+header, .title, .line, h2, nav button { display: flex; align-items: center; justify-content: space-between; gap: 15px }
+header { border-bottom: 1px solid #c5cfde; height: 78px; font-size: 14px }
+header b { display: flex; align-items: center; gap: 12px; font-size: 19px; font-family: "Segoe UI", sans-serif }
+.mark { color: white; width: 32px; background: var(--blue); border-radius: 50%; text-align: center; font-size: 20px }
+.title { margin: clamp(25px, 7vh, 85px) 0 35px }
+h1 { font-size: clamp(30px, 4vw, 46px); letter-spacing: -.04em }
+p, footer, .line:last-of-type, dt { color: var(--muted) }
+.title p { margin-top: 4px }
+button { font: inherit; font-size: 15px; cursor: pointer; color: var(--blue); background: white; border: 1px solid #a5bbcc; padding: 10px 20px; border-radius: 7px }
+button:hover { background: #e2eef5 }
+button:disabled { cursor: wait; opacity: .55 }
+button:focus-visible { outline: 3px solid #da7a15; outline-offset: 3px }
+.workbench { display: grid; grid-template-columns: 31% 1fr; background: white; border: 1px solid #c8d4df; border-radius: 15px; overflow: hidden }
+nav { background: #fbfcff; border-right: 1px solid #d7dfe9; padding: 28px 0 }
+h2 { padding: 0 24px 20px; font-size: 17px }
+h2 span, small, footer, #notice { font-size: 14px }
+h2 span { font-weight: normal; color: var(--muted) }
+nav button { border: 0; border-left: 4px solid transparent; background: none; color: #172843; border-radius: 0; width: 100%; padding: 20px; font-weight: bold; text-align: left; gap: 4px }
+nav button[aria-current=true] { background: #e2eff5; border-color: var(--blue) }
+nav button:focus-visible { outline-offset: -4px }
+small { color: var(--tone); font-weight: 500; flex-shrink: 0 }
+[data-status=MATCH] { --tone: #116044; --tint: #e3f5ee }
+[data-status=MISMATCH] { --tone: #ad2c43; --tint: #ffe9ec }
+[data-status=MISSING] { --tone: #51627b; --tint: #f2f5fa }
+#detail { min-width: 0; padding: clamp(22px, 4vw, 46px) }
+#name { font-size: 22px; font-weight: 600 }
+#state { color: var(--tone); background: var(--tint); border-radius: 6px; padding: 4px 15px; white-space: nowrap }
+#graphic { display: grid; grid-template-columns: repeat(32, 1fr); gap: 3px; margin: 28px 0 }
+i { height: 22px; border-radius: 3px; background: var(--blue) }
+i.changed { background: #bc2742 }
+.b0 { opacity: .16 }.b1 { opacity: .28 }.b2 { opacity: .4 }.b3 { opacity: .52 }
+.b4 { opacity: .64 }.b5 { opacity: .76 }.b6 { opacity: .88 }.empty { opacity: .07 }
+dl { margin-bottom: 26px }
+dt { font-size: 14px; margin: 17px 0 4px }
+dd { font: 15px/1.55 Consolas, monospace; overflow-wrap: anywhere }
+#actual { color: var(--tone) }
+#compare { background: var(--blue); color: white; border-color: transparent }
+#compare:hover { background: #00425a }
+#notice { padding: 20px 0; min-height: 65px }
+footer { padding: 18px 0; border-top: 1px solid #c5cfde }
+@media (max-width: 830px) {
+  .workbench { grid-template-columns: 1fr }
+  nav { border-right: none; border-bottom: 1px solid #d7dfe9; padding: 16px 0 0 }
+  h2 { padding-bottom: 10px }
+  nav button { padding: 12px 20px }
+  .title { flex-wrap: wrap; margin-bottom: 20px }
+  #name { font-size: 18px }
+  #state { font-size: 14px; padding: 4px 9px }
+  #graphic { margin: 18px 0; gap: 2px }
+  i { height: 14px }
+}

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+evidence/
+test-results/
+playwright-report/
+*.log

@@ -1,0 +1,44 @@
+# DSH CEO Agent
+
+## V2 原生模式
+
+DSH每个执行者/Reviewer先调用 `ceo_agent_host` 的 `action=identity,payload={}`。插件从当前 `ToolRunContext.agent.id` 返回原生会话标识；不要用 `lead` 等短名代替。各Agent自己declare/claim/submit/review；插件拒绝冒用其他Agent身份，主Agent不能代Reviewer传输Review。独立调用没有Agent上下文时明确返回UNAVAILABLE，不生成假UUID。身份观测不等于跨进程密码学认证。
+
+默认注册原有 9 项和下述 5 项工作台工具。原有 9 项包括 `ceo_agent_coordinator`、`ceo_agent_host`、状态、项目、任务、执行记录、审批记录、产物和反馈。`coordinator` 和 `host` 接收 action 与 payload（JSON 对象字符串）。旧的 `v2: true` 配置仍兼容，已无需设置。V2 失败直接报告错误，不回退到 Fake 或 Kimi。
+
+`ceo_agent_open_dashboard` 接收项目 UUID，在浏览器打开 120 秒内有效的云工作台链接。链接仍需机主在网页认证，插件不接收管理密钥。`ceo_agent_subscribe_events` 返回本机项目事件增量，用 `next_cursor` 继续。`ceo_agent_get_handoff`、`ceo_agent_pause_project` 和 `ceo_agent_resume_project` 分别读取现有交接、请求暂停和恢复。四个项目工具默认使用本机 Kernel，结果中标明 `authority` 和 `location`。云端项目选择 `target: cloud`。请在 DSH 的当前原生 Agent 会话发起请求。首次读取事件或交接时，机主在原工作台核对请求码、宿主、项目和动作，确认后同一项目的两种读取权限最长可复用 15 分钟。暂停和恢复每次分别确认。在原会话用同一工具、项目、游标和返回的 `request_id` 取回结果。只有 `OK` 附带完成结果。
+
+V2由当前DSH模型担任chief-of-staff，不使用下方V1 Fake/Kimi流程代替。先session映射实际宿主身份，threads/thread-read/profile/memories恢复上下文；send保存消息，宿主实际回答后respond，简单请求不建项目。复杂目标才project/host plan。原生Agent Teams物化节点，Worker各自declare→claim→宿主执行→submit，真正独立的只读Reviewer declare→review。AGENT_SELF_REVIEW不能作为V2独立验收。
+
+当前会话和各 Worker 的模型由 DSH 决定，Kernel 不选模型。`identity` 只观测原生 Agent 身份，不证明实际模型；有 DSH 运行回执才可确认，若不可得则标未验证。
+
+合同见工程 `docs/v2-contracts.md` 和 `packages/contracts/v2.py`。Codex插件Skill的V2流程同样适用于DSH，但填写实际harness=dsh及原生session/agent回执；不可编造、不可用Codex模型替代DSH产物。权限PARTIAL/NATIVE_UNGOVERNED；用量不可得UNAVAILABLE。503 UNCONFIGURED仍已保存消息，宿主自己respond，不回退独立Kimi。
+
+从源码树运行时，插件根据自身位置定位工程根。安装到宿主目录或其他仓外位置时，在启动 DSH 前设置 `CEO_AGENT_HOME` 指向完整工程根。可用 `CEO_AGENT_PYTHON` 指定 Python 解释器。
+
+在插件目录运行 `npm ci` 安装锁定的开发依赖，再运行 `npm test` 执行 Node 测试。
+
+刷新仅用宿主官方插件机制。工程源变更后须新会话核对V2工具。Cordis Native传输测试与真实DSH模型/团队验收分开记录。所有自动结论未经人工抽验。
+
+## V1 兼容流程（不作为V2宿主验收）
+
+只有显式设置 `config.legacy: true`（布尔值）才额外注册旧的项目创建、计划、执行和评审工具。不要在正常 DSH 会话启用。兼容模式不会替换 V2 入口，也不会为 V2 自动回退。
+
+运行前启动本机 CEO Agent 服务。默认 API 为 `http://127.0.0.1:8000`，仅允许回环地址。
+
+## 任务闭环
+
+1. 创建项目并生成计划。
+2. 用 `ceo_agent_run_task` 执行单个任务，或用 `ceo_agent_run_ready` 并发执行当前 READY 且依赖已满足的任务。
+3. 用 `ceo_agent_artifacts` 查询交付物，再通过 `ceo_agent_add_evidence` 把交付物附加为执行证据。
+4. 用 `ceo_agent_submit_review` 提交不调用模型的 `AGENT_SELF_REVIEW`；没有阻塞性发现时，任务转为 `DONE`，下游 join barrier 随即解除。
+5. 用 `ceo_agent_tasks` 和 `ceo_agent_attempt` 自查任务状态、证据与评审详情。全部任务完成且无待审批决策后，项目转为 `COMPLETED` 并记录一次 `PROJECT_COMPLETED` 事件。
+
+执行工具默认使用 Fake，不消耗模型额度；只有显式选择 `kimi` 才进行真实执行。`ceo_agent_auto_review` 会真实调用 Kimi 独立评审并消耗模型额度，调用前必须已有证据且尚未最终评审。每个 attempt 只能最终评审一次；阻塞后必须重新执行新 attempt，不能覆盖旧评审。重复附加同一交付物会返回已有证据；没有 READY 任务时返回空集。所有 AI 结论均附加“未经人工抽验”，不提供人工批准入口。业务审批仍须在 CEO Agent 控制台完成。
+
+## Versioned kickoff report (V2)
+
+After planning, call `ceo_agent_host` with action `kickoff-report` and
+payload `{"project_id":"<id>"}`. Present the local report URL and revision
+before dispatch. Nothing is approved, dispatched or charged by this call.
+Use the V2 host path for native DSH work; do not substitute Fake or Kimi.

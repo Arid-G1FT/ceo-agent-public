@@ -1,0 +1,9 @@
+{
+  "name": "ceo-agent-v1",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs"
+  }
+}

@@ -1,0 +1,90 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { apply, inject, name } from '../index.js'
+import { runHelper } from '../client.js'
+
+const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+
+function registry(config) {
+  const tools = []
+  apply({ tools: { register: tool => tools.push(tool) } }, config)
+  return tools
+}
+
+test('manifest is a DSH host plugin package', () => {
+  assert.equal(manifest.name, 'dsh-ceo-agent')
+  assert.equal(manifest.main, 'index.js')
+  assert.equal(manifest.type, 'module')
+  assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
+  assert.ok(manifest.engines.dsh.includes('0.2.2-rc.1'))
+  assert.ok(manifest.peerDependencies['@deepseek-ai/dsh-tools'])
+})
+
+test('patch loads the host package', async () => {
+  const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  assert.match(patch, /- insert:/)
+  assert.match(patch, /id: dsh-ceo-agent/)
+  assert.match(patch, /name: dsh-ceo-agent/)
+})
+
+test('default and installed profiles expose V2 without V1 mutation tools', () => {
+  const names = [
+    'ceo_agent_status', 'ceo_agent_projects', 'ceo_agent_tasks',
+    'ceo_agent_attempt', 'ceo_agent_decisions', 'ceo_agent_artifacts',
+    'ceo_agent_feedback', 'ceo_agent_coordinator', 'ceo_agent_host',
+    'ceo_agent_open_dashboard', 'ceo_agent_subscribe_events', 'ceo_agent_get_handoff',
+    'ceo_agent_pause_project', 'ceo_agent_resume_project',
+  ]
+  for (const config of [undefined, { v2: true }, { legacy: false }, { legacy: 'true' }]) {
+    assert.deepEqual(registry(config).map(tool => tool.name), names)
+  }
+})
+
+test('boolean legacy opt-in exposes the old tools alongside V2', () => {
+  const tools = registry({ legacy: true })
+  assert.equal(name, 'dsh-ceo-agent')
+  assert.deepEqual(inject, ['tools'])
+  assert.deepEqual(tools.map(tool => tool.name), [
+    'ceo_agent_status', 'ceo_agent_projects', 'ceo_agent_create_project',
+    'ceo_agent_plan', 'ceo_agent_tasks', 'ceo_agent_run_task', 'ceo_agent_run_ready',
+    'ceo_agent_attempt', 'ceo_agent_add_evidence', 'ceo_agent_submit_review', 'ceo_agent_auto_review',
+    'ceo_agent_decisions', 'ceo_agent_artifacts', 'ceo_agent_feedback',
+    'ceo_agent_coordinator', 'ceo_agent_host',
+    'ceo_agent_open_dashboard', 'ceo_agent_subscribe_events', 'ceo_agent_get_handoff',
+    'ceo_agent_pause_project', 'ceo_agent_resume_project',
+  ])
+  for (const tool of tools) assert.equal(typeof tool.execute, 'function')
+})
+
+test('task execution defaults to Fake and explicit Kimi is preserved', async () => {
+  const tool = registry({ legacy: true }).find(tool => tool.name === 'ceo_agent_run_task')
+  assert.equal(tool.parameters.properties.provider.default, 'fake')
+  assert.deepEqual(tool.parameters.properties.provider.enum, ['fake', 'kimi'])
+})
+
+test('helper rejects non-loopback API addresses', async () => {
+  assert.throws(
+    () => runHelper(['status'], { env: { CEO_AGENT_BASE_URL: 'https://example.com' } }),
+    /loopback/,
+  )
+})
+
+test('feedback remains OPEN and marked for manual sampling', async () => {
+  const helper = await readFile(new URL('../scripts/ceo_agent.py', import.meta.url), 'utf8')
+  assert.match(helper, /"status": "OPEN"/)
+  assert.match(helper, /"review_note": "未经人工抽验"/)
+  assert.match(helper, /SECRET\.sub\("\[REDACTED\]"/)
+})
+
+test('long-running calls outlive the 120 second provider contract', async () => {
+  const tools = registry({ legacy: true })
+  for (const name of ['ceo_agent_run_task', 'ceo_agent_run_ready', 'ceo_agent_auto_review']) {
+    assert.equal(tools.find(tool => tool.name === name).timeoutMs, 135000)
+  }
+  assert.equal(tools.find(tool => tool.name === 'ceo_agent_projects').timeoutMs, 25000)
+  const client = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+  const helper = await readFile(new URL('../scripts/ceo_agent.py', import.meta.url), 'utf8')
+  assert.match(client, /options\.timeoutMs \|\| 20000/)
+  assert.match(helper, /CEO_AGENT_REQUEST_TIMEOUT/)
+})

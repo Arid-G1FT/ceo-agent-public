@@ -1,0 +1,37 @@
+# 本机配置和运行状态
+.env
+.env.*
+!.env.example
+/.codex/
+/.tools/
+/.tmp/
+/data/
+/reports/
+evidence/
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.key
+*.pem
+*.pfx
+*.p12
+*.age
+*.tgz
+
+# 本地依赖、构建和测试输出
+.venv/
+node_modules/
+.pnpm-store/
+dist/
+build/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+pytest-*/
+*.tsbuildinfo
+test-results/
+playwright-report/
+launch-browser-*/
+/plugins/ceo-agent/test/home-*/
+.coverage

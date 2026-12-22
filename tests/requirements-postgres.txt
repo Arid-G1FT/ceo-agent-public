@@ -1,0 +1,2 @@
+-r ../services/control_plane/requirements-postgres.txt
+pgserver==0.1.4

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "ceo-agent": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server/index.js"],
+      "cwd": "${PLUGIN_ROOT}",
+      "env": {
+        "CEO_AGENT_PLUGIN_SOURCE": "codex-plugin",
+        "CEO_AGENT_V2": "1"
+      }
+    }
+  }
+}

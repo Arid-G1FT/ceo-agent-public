@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import App from './App';
+
+class EventSourceStub {
+  static latest: EventSourceStub;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  listeners = new Map<string, (event: MessageEvent) => void>();
+  constructor() { EventSourceStub.latest = this; }
+  addEventListener(name: string, listener: (event: MessageEvent) => void) { this.listeners.set(name, listener); }
+  close() {}
+}
+vi.stubGlobal('EventSource', EventSourceStub);
+
+const project = { project_id: 'p1', title: 'Demo', goal: 'Deliver a brief', status: 'ACTIVE' };
+const task = { task_id: 't1', project_id: 'p1', title: 'Write brief', description: 'One page', status: 'READY', attempt_ids: [] };
+const attempt = {
+  attempt_id: 'a1', task_id: 't1', execution_round_seq: 1, status: 'COMPLETED',
+  provider: 'kimi', model: 'kimi-code/k3', artifact_ids: ['f1'], evidence_ids: [] as string[], receipt_status: 'VALID',
+};
+
+function response(body: unknown) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+}
+
+function installMock(currentAttempt = attempt, currentTasks: unknown[] | null = null) {
+  const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/v1/projects') return response([project]);
+    if (url === '/api/v1/projects/p1/tasks') return response(currentTasks ?? [{ ...task, attempt_ids: ['a1'] }]);
+    if (url === '/api/v1/attempts/a1') return response(currentAttempt);
+    if (url === '/api/v1/provider/status') return response({ provider: 'Kimi Code CLI', mode: 'real' });
+    if (url === '/api/v1/projects/p1/events') return response({ items: [{ event_id: 'old-event', project_id: 'p1', event_type: 'PROJECT_CREATED', payload: {}, created_at: '2026-11-15T00:00:00Z' }] });
+    return response([]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function renderApp() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/briefing?project=p1']}><App /></MemoryRouter></QueryClientProvider>);
+}
+
+afterEach(cleanup);
+
+describe('task execution controls', () => {
+  it('requests a local multi-role DAG for a complex goal', async () => {
+    const fetchMock = installMock(attempt, []);
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '生成多角色计划' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/p1/plan', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/projects/p1/plan');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ complex: true });
+  });
+
+  it('submits a real provider selection to the backend', async () => {
+    const fetchMock = installMock();
+    renderApp();
+    const button = await screen.findByRole('button', { name: 'Kimi 真实执行' });
+    fireEvent.click(button);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/tasks/t1/attempts', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/tasks/t1/attempts');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
+  });
+
+  it('submits ready tasks for real parallel execution', async () => {
+    const fetchMock = installMock();
+    renderApp();
+    const button = await screen.findByRole('button', { name: '并行执行就绪任务' });
+    fireEvent.click(button);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/projects/p1/attempts:run-ready');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
+  });
+
+  it('binds local hash evidence to the latest attempt and artifact', async () => {
+    const fetchMock = installMock();
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '校验并附证据' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/attempts/a1/evidence');
+    expect(JSON.parse(String(call?.[1]?.body)).artifact_id).toBe('f1');
+  });
+
+  it('starts an independent Kimi review only when evidence exists', async () => {
+    const fetchMock = installMock({ ...attempt, evidence_ids: ['e1'] });
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '独立 Kimi 验收' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attempts/a1/reviews/auto', expect.objectContaining({ method: 'POST' })));
+  });
+
+  it('keeps fetched event history when a live event arrives', async () => {
+    installMock();
+    renderApp();
+    const eventCount = () => document.querySelector('.event-section .section-heading > span')?.textContent;
+    await waitFor(() => expect(eventCount()).toContain('1 条'));
+    EventSourceStub.latest.listeners.get('TASK_CREATED')?.(new MessageEvent('TASK_CREATED', {
+      data: JSON.stringify({ event_id: 'new-event', project_id: 'p1', event_type: 'TASK_CREATED', payload: {}, created_at: '2026-11-15T00:01:00Z' }),
+    }));
+    await waitFor(() => expect(eventCount()).toContain('2 条'));
+    expect(eventCount()).not.toContain('3 条');
+  });
+});

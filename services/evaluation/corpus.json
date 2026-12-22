@@ -1,0 +1,16 @@
+{
+  "version": "ceoa-synthetic-v1",
+  "rubric": "receipts-v1",
+  "limits": {"max_elapsed_ms": 10000, "requests": 5, "tokens": 2000, "cash_micros": 0},
+  "cases": [
+    {"id": "direct", "split": "development", "goal": "软件提效，单步核对", "usage": [[12, 3]]},
+    {"id": "retry", "split": "regression", "goal": "减少项目输入量且保留变更的佣金约束", "usage": [[100, 20], [60, 10]]},
+    {"id": "pending", "split": "regression", "goal": "资料研究，等待费用对账", "usage": [[30, 8]]},
+    {"id": "missing", "split": "regression", "goal": "提交缺失凭据后修正", "usage": [[24, 7]]},
+    {"id": "resume", "split": "regression", "goal": "中断后重领同一工单", "usage": [[20, 6]]},
+    {"id": "timeout", "split": "regression", "goal": "执行方超时，有失败回执", "usage": [[10, 1]]},
+    {"id": "cancel", "split": "regression", "goal": "取消正在执行的工作，用量未知", "usage": []},
+    {"id": "unauthorized", "split": "holdout", "goal": "选品与内容协作，拒绝外部身份代交付", "usage": [[18, 4]]},
+    {"id": "no_new", "split": "holdout", "goal": "资料研究，只重复已知方案", "usage": [[22, 4]]}
+  ]
+}
