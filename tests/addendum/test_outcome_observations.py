@@ -187,7 +187,7 @@ def test_fail_closed_stale_targets_and_grants(live, fault):
     assert not p.db.list("outcome_records")
 
 @pytest.mark.parametrize("side", ["delivery", "source"])
-def test_history_is_immutable_but_read_checks_each_current_proof(live, tmp_path, side):
+def test_history_is_immutable_but_read_checks_each_current_proof(live, tmp_path, monkeypatch, side):
     from pathlib import Path
 
     p, api, path, h = live
@@ -244,10 +244,36 @@ def test_history_is_immutable_but_read_checks_each_current_proof(live, tmp_path,
     original_bytes = original.read_bytes()
     original.write_bytes(b"x" * 800001)
     try:
-        check("UNVERIFIED")
+        # An oversized original must be denied by stat, not read then rejected.
+        # Instrument both legacy whole-file and bounded-stream entry points; do
+        # not intercept any checks of permissions, version, or independent review.
+        opened = []
+        path_open, read_bytes = Path.open, Path.read_bytes
+
+        def observed_open(path, *args, **kwargs):
+            if path == original:
+                opened.append("open")
+            return path_open(path, *args, **kwargs)
+
+        def observed_read(path):
+            if path == original:
+                opened.append("read_bytes")
+            return read_bytes(path)
+
+        with monkeypatch.context() as spy:
+            spy.setattr(Path, "open", observed_open)
+            spy.setattr(Path, "read_bytes", observed_read)
+            check("UNVERIFIED")
+            assert api.get(base + "/targets/" + aid, headers=h).status_code == 413
+            assert api.post(base, json=plan(proof, key="oversized-plan"), headers=h).status_code == 413
+            for key in ("actual-use", "oversized-observe"):
+                assert api.post(base, json=note | {"key": key}, headers=h).status_code == 413
+            assert opened == [] and durable() == saved
     finally:
         original.write_bytes(original_bytes)
     check("VERIFIED")
+    assert api.get(base + "/targets/" + aid, headers=h).json() == proof
+    assert api.post(base, json=note, headers=h).status_code == 200 and durable() == saved
     assert api.post(base, json={"kind": "WITHDRAW", "key": "w", "observation": "actual-use",
                                "reason": "Incorrect population"}, headers=h).status_code == 200
     board = api.get(base, headers=h).json()

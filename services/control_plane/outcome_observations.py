@@ -75,9 +75,9 @@ class Withdrawal(Form):
 Command = Annotated[Plan | Observation | Withdrawal, Field(discriminator="kind")]
 
 
-def _target(db, state, artifact_id, *, bounded=False):
+def _target(db, state, artifact_id):
     pid = state["project_id"]
-    task, item, _ = governance.reviewed(db, artifact_id, pid, max_bytes=MAX_ORIGINAL_BYTES if bounded else None)
+    task, item, _ = governance.reviewed(db, artifact_id, pid, max_bytes=MAX_ORIGINAL_BYTES)
     aid = item["attempt_id"]
     bound = state.get("bindings", {}).get(task["task_id"])
     require(bound and task["status"] == "DONE" and task["attempt_ids"][-1:] == [aid],
@@ -165,7 +165,7 @@ def _proof_status(db, state, pinned, cache):
     if len(cache) >= MAX_PROOF_CHECKS:
         return "UNVERIFIED"
     try:
-        current = _target(db, state, pinned["target"]["artifact_id"], bounded=True)
+        current = _target(db, state, pinned["target"]["artifact_id"])
         status = "VERIFIED" if current == pinned else "CONFLICT"
     except HTTPException as exc:
         if exc.status_code == 404:
