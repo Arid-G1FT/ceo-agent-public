@@ -146,16 +146,22 @@ def snapshot_records(connection, legacy=False):
     expected = set(TABLES) | set(SQLITE_V2_TABLES) | {"events"}
     schema = connection.execute("SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
     actual = {name for name, kind in schema if kind == "table"}
+    from .outcome_observations import check_snapshot
+    check_snapshot(connection, actual)
+    # An unused follow-up archive can be absent in older snapshots; do not relax
+    # any previous checks for partial planning schemas or missing native receipts.
+    schema_tables = actual - {"outcome_records"}
+    old_expected = expected - {"outcome_records"}
     previous = set(TABLES) | set(V2_TABLES) | {"events"}
-    before_terminals = expected - {"native_turn_terminals"}
+    before_terminals = old_expected - {"native_turn_terminals"}
     if "native_turn_terminals" not in actual and "events" in actual and connection.execute(
             "SELECT 1 FROM events WHERE json_extract(data,'$.event_type')='NATIVE_TURN_RECORDED' LIMIT 1").fetchone():
         raise HTTPException(409, "native turn archive missing")
     # An eagerly created but unused optional receipt table does not change the
     # predecessor format. Keep the exact table allow-list and reject all partial
     # planning schemas, orphan receipts and proof of previously used archives.
-    predecessor = actual == previous or actual == previous | {"native_turn_terminals"}
-    if (actual not in (expected, before_terminals) and not predecessor and not (legacy and actual == set(TABLES) | {"events"})) or any(kind in ("view", "trigger") for _, kind in schema):
+    predecessor = schema_tables == previous or schema_tables == previous | {"native_turn_terminals"}
+    if (schema_tables not in (old_expected, before_terminals) and not predecessor and not (legacy and schema_tables == set(TABLES) | {"events"})) or any(kind in ("view", "trigger") for _, kind in schema):
         raise HTTPException(422, "unsupported database schema")
     if predecessor and (connection.execute(
             "SELECT 1 FROM events WHERE json_extract(data,'$.event_type') GLOB 'PLANNING_*' "
