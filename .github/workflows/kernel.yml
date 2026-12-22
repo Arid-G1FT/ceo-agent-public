@@ -61,3 +61,10 @@ jobs:
       - name: TypeScript and release build
         working-directory: apps/web
         run: npm run build
+      - name: Cross-project directory against the isolated Kernel in Chromium
+        env:
+          CEO_DIRECTORY_BROWSER_TEST: '1'
+        run: |
+          node apps/web/node_modules/playwright/cli.js install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q tests/addendum/test_directory_browser.py
