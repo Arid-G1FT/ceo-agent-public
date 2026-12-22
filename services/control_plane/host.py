@@ -625,11 +625,19 @@ def submit_result(body: ExecutionResult):
         response.update(model_report)
         if work.get("native_runs"):
             response["native_receipts"] = work["native_runs"]
-        db.update("attempts", body.attempt_id, {**response, "cleanup_status": body.cleanup_status,
+        result_ref = fingerprint(data)
+        submitted = db.insert("host_results", {"dedupe_key": key, "fingerprint": result_ref, "result": data,
+                                               "response": response})
+        original_ref = {}
+        if case and "engineering" in case and body.status == "SUBMITTED":
+            from .submission_originals import stamp
+            original = stamp(task, attempt, artifacts, evidence, submitted["result_id"], result_ref)
+            db.update("host_work_orders", body.attempt_id, {"submission_originals": original})
+            original_ref["submission_originals_ref"] = fingerprint(original)
+        db.update("attempts", body.attempt_id, {**response, **original_ref, "cleanup_status": body.cleanup_status,
             "reconciliation_status": "PENDING" if costs_pending(work) else "RECONCILED",
             "trace_id": body.trace_id, "updated_at": now().isoformat()})
         db.update("tasks", task["task_id"], {"status": "UNVERIFIED" if body.status != "CANCELLED" else "CANCELLED"})
-        db.insert("host_results", {"dedupe_key": key, "fingerprint": fingerprint(data), "result": data, "response": response})
         for event in body.events:
             emit(db, task["project_id"], "HOST_EVENT", {"attempt_id": body.attempt_id, "event": event.model_dump(mode="json")})
         emit(db, task["project_id"], "HOST_RESULT_SUBMITTED", {"attempt_id": body.attempt_id,

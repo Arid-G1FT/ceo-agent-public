@@ -1,7 +1,7 @@
 """Read-only continuity preflight; never transfer an agent's seat or authorization."""
 import hashlib
 
-from services.control_plane import native_dispatch, native_parallel, planning, round_receipts, workbench_owner, workbench_roles
+from services.control_plane import native_dispatch, native_execution, native_parallel, planning, round_receipts, workbench_owner, workbench_roles
 from services.control_plane.host_common import get
 from services.control_plane.planning import delivery, require
 
@@ -62,6 +62,10 @@ def check(db, team, state, expected, task_id):
     require(order and not order["hold"] and not order["waiting_for"]
             and order["phase"] in ("DISPATCHED", "CLAIMED", "RUNNING", "SUBMITTED", "RETURNED", "REWORK_REQUESTED"),
             "order not on an active continuation path", 409)
+    actor, next_order, message = native_execution._scoped_turn(state, [order], task_id)
+    require(actor in team.actors and actor not in (state["spec"]["lead"], workbench_roles.OWNER),
+            "original order is waiting for its owner or coordinator", 409)
+    native_execution.check_capacity(db, state, next_order, actor)
     current_inputs(db, state, task, board)
     return {"status": "CURRENT_BINDING_VERIFIED", "project_id": team.pid, "task_id": task_id,
             "version": state["version"], "write_performed": False, "next": "USE_EXISTING_NATIVE_CONTROLS",

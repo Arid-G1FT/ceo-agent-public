@@ -135,6 +135,110 @@ def test_historical_acceptance_is_not_a_current_upstream_pass(ready, tmp_path, m
     assert ready.db.events(ready.pid)["latest_cursor"] == cursor
 
 
+@pytest.mark.parametrize("change", ["missing", "bytes", "evidence", "source_receipt", "legacy", "budget"])
+def test_submitted_selected_order_rechecks_before_review(ready, tmp_path, monkeypatch, tools, change):
+    from services.control_plane import round_receipts
+    from tests.addendum.test_native_execution import submit
+    take(ready, "developer", {"action":"claim", "start":True})
+    take(ready, "developer", submit("scope"))
+    run, _ = scope(ready, tmp_path, monkeypatch, tools)
+    def first():
+        return next(row for row in run("dsh-plugin")["orders"] if row["task_id"] == ready.first)
+    row = first()
+    assert row["steps"]["submission"]["status"] == "RECORDED" and probe(ready, row)["status"] == "CURRENT_BINDING_VERIFIED"
+    attempt = ready.db.get("attempts", row["attempt_id"])
+    art = ready.db.get("artifacts", attempt["artifact_ids"][0])
+    path = Path(art["storage_path"])
+    original = path.read_bytes()
+    evidence = ready.db.get("evidence", attempt["evidence_ids"][0])
+    order = ready.db.get("host_work_orders", row["attempt_id"])
+    if change == "missing":
+        path.rename(path.with_suffix(".offline"))
+    elif change == "bytes":
+        path.write_bytes(b"other synthetic bytes")
+    elif change == "budget":
+        monkeypatch.setattr(round_receipts, "read_budget", lambda focused=False: {"files": 0, "bytes": 0})
+    elif change == "source_receipt":
+        receipt = ready.db.get("host_results", order["submission_originals"]["result_id"])
+        ready.db.update("host_results", receipt["result_id"], {"result": {**receipt["result"], "summary":"changed"}})
+    elif change == "legacy":
+        ready.db.update("host_work_orders", row["attempt_id"], {"submission_originals": None})
+    else:
+        ready.db.update("evidence", evidence["evidence_id"], {"statement":"changed evidence"})
+    cursor = ready.db.events(ready.pid)["latest_cursor"]
+    changed = first()
+    assert changed["steps"]["claim"]["status"] == changed["steps"]["start"]["status"] == "RECORDED"
+    assert changed["steps"]["submission"]["status"] in ("CONFLICT", "UNVERIFIED")
+    assert changed["steps"]["independent_review"]["status"] == "MISSING" and changed["resume_ref"] is None
+    with pytest.raises(HTTPException):
+        probe(ready, row)
+    assert ready.db.events(ready.pid)["latest_cursor"] == cursor
+    if change == "budget":
+        return
+    if change == "missing":
+        path.with_suffix(".offline").rename(path)
+    elif change == "bytes":
+        path.write_bytes(original)
+    elif change == "source_receipt":
+        ready.db.update("host_results", receipt["result_id"], {"result":receipt["result"]})
+    elif change == "legacy":
+        ready.db.update("host_work_orders", row["attempt_id"], {"submission_originals":order["submission_originals"]})
+    else:
+        ready.db.update("evidence", evidence["evidence_id"], {"statement":evidence["statement"]})
+    assert first()["steps"]["submission"]["status"] == "RECORDED"
+    assert probe(ready, row)["status"] == "CURRENT_BINDING_VERIFIED"
+
+
+@pytest.mark.parametrize("used,available", [(1998,True),(1999,False)])
+def test_native_budget_limit_matches_original_next(ready, tmp_path, monkeypatch, tools, used, available):
+    take(ready, "developer", {"action":"claim", "start":True}, used=used)
+    run, _ = scope(ready, tmp_path, monkeypatch, tools)
+    row = next(row for row in run("dsh-plugin")["orders"] if row["task_id"] == ready.first)
+    cursor = ready.db.events(ready.pid)["latest_cursor"]
+    if available:
+        assert probe(ready,row)["status"] == "CURRENT_BINDING_VERIFIED"
+    else:
+        with pytest.raises(HTTPException, match="budget exhausted"):
+            probe(ready,row)
+        with pytest.raises(HTTPException, match="budget exhausted"):
+            command(ready.team, {"op":"next"})
+    assert ready.db.events(ready.pid)["latest_cursor"] == cursor
+
+
+def test_when_reviewer_is_next_worker_budget_does_not_block(ready, tmp_path, monkeypatch, tools):
+    from tests.addendum.test_native_execution import submit
+    take(ready, "developer", {"action":"claim", "start":True}, used=998)
+    take(ready, "developer", submit("check it"), used=1000)
+    run, _ = scope(ready, tmp_path, monkeypatch, tools)
+    row = next(row for row in run("codex-plugin")["orders"] if row["task_id"] == ready.first)
+    assert probe(ready,row)["status"] == "CURRENT_BINDING_VERIFIED"
+    assert take(ready, "judge", {"action":"review", "conclusion":"PASSED","reason":"ok"})["phase"] == "DONE"
+
+
+def test_exhausted_reviewer_not_replaced_by_funded_worker(ready, tmp_path, monkeypatch, tools):
+    from services.control_plane import native_execution, workbench_roles
+    from tests.addendum.test_native_execution import submit
+    take(ready,"developer",{"action":"claim","start":True})
+    take(ready,"developer", submit("manager"))
+    s = state(ready)
+    manager = next(o for o in workbench_roles.board(ready.db,ready.pid,s["spec"]["lead"])["orders"]
+                   if o["task_id"] == ready.first)
+    _, remaining = native_execution._capacity(ready.db,s,manager,s["spec"]["reviewer"])
+    assert take(ready,"judge",{"action":"review","conclusion":"PASSED","reason":"ok"},used=remaining-1)["phase"] == "DONE"
+    assert take(ready,"worker",{"action":"claim","start":True})["phase"] == "RUNNING"
+    take(ready,"worker",{"action":"files","write":[{"path":"site/report.txt","content":"example"}]})
+    assert take(ready,"worker",submit("worker"))["phase"] == "SUBMITTED"
+    run, _ = scope(ready,tmp_path,monkeypatch,tools)
+    row = next(o for o in run("dsh-plugin")["orders"] if o["task_id"] == ready.last)
+    calls, cursor = len(ready.called), ready.db.events(ready.pid)["latest_cursor"]
+    for _ in range(2):
+        with pytest.raises(HTTPException,match="budget exhausted"):
+            probe(ready,row)
+    with pytest.raises(HTTPException,match="budget exhausted"):
+        command(ready.team, {"op":"next"})
+    assert len(ready.called) == calls and ready.db.events(ready.pid)["latest_cursor"] == cursor
+
+
 def test_unknown_host_or_old_service_cannot_claim_anything(tools):
     lib, _ = tools
     pid = "6743e6a1-0c1a-4ee6-a1cc-1185ace58229"
