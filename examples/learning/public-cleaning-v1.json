@@ -1,0 +1,24 @@
+{
+  "format": "kernel-learning/v1",
+  "corpus": "public-cleaning/v1",
+  "steps": [
+    "require_name",
+    "trim_names",
+    "require_name",
+    "dedupe"
+  ],
+  "development_inputs": [
+    [
+      {
+        "name": null,
+        "row": 1
+      }
+    ],
+    [
+      {
+        "name": " Demo ",
+        "row": 2
+      }
+    ]
+  ]
+}
