@@ -87,6 +87,7 @@ def check_projection(trail, pid, row):
         else:
             assert evidence["status"] == "MISSING" and not evidence.get("ref")
     assert order["first_gap"] == (names[prefix] if prefix < len(names) else None)
+    return {"first_gap": order["first_gap"], "refs": {name: order["steps"][name]["ref"] for name in names}}
 
 
 def exercise(p, patch, record, browser, port):
@@ -126,11 +127,10 @@ def exercise(p, patch, record, browser, port):
             assert row["attempt_id"] == p.claims[task]
         if browser and task == p.first and phase in ("CLAIMED", "RUNNING", "SUBMITTED", "DONE"):
             observation["chromium"] = inspect_browser(port, p.pid, task, phase)
-        if "receipt_trail" not in board:
-            report["receipt_projection"] = "NOT_AVAILABLE"
-        elif phase != "DEPENDENCY":
-            check_projection(board["receipt_trail"], p.pid, row)
-            report["receipt_projection"] = "OBSERVED"
+        # The public Kernel now provides this projection: a missing endpoint field is a regression.
+        trail = board["receipt_trail"]
+        if phase != "DEPENDENCY":
+            observation["receipt_trail"] = check_projection(trail, p.pid, row)
         return row
 
     checkpoint(p.first, "DISPATCHED")
@@ -154,6 +154,27 @@ def exercise(p, patch, record, browser, port):
         accepted = run(p, "judge", "review", task, key="review", conclusion="PASSED",
                        reason="Read exact original learning item", digest=source["digest"])
         assert accepted["conclusion"] == "PASSED" and checkpoint(task, "DONE")["review_id"] == accepted["review_id"]
+    # A historical pass is not a current pass after evidence changes, even with the same IDs.
+    # Inject only in this disposable scenario after both original reviews and restore in finally.
+    evidence_id, = sent["evidence_ids"]
+    original_evidence = p.db.get("evidence", evidence_id)
+    try:
+        p.db.update("evidence", evidence_id, {"statement": "synthetic post-review change"})
+        snapshot = http(port, path)["board"]
+        altered, = [o for o in snapshot["receipt_trail"]["orders"] if o["task_id"] == task]
+        assert altered["attempt_id"] == sent["attempt_id"] and altered["historical_review_ref"] == accepted["review_id"]
+        assert altered["first_gap"] == "submission"
+        for step in ("submission", "independent_review"):
+            assert altered["steps"][step] == {"status": "CONFLICT", "ref": None, "reason": "REVIEWED_EVIDENCE_CHANGED"}
+        report["evidence_drift"] = {"observed_gap": altered["first_gap"], "retained_review": altered["historical_review_ref"],
+                                    "current_review_status": altered["steps"]["independent_review"]["status"]}
+    finally:
+        p.db.put("evidence", original_evidence)
+    restored = http(port, path)["board"]["receipt_trail"]
+    final, = [o for o in restored["orders"] if o["task_id"] == task]
+    assert final["first_gap"] is None and final["steps"]["independent_review"]["ref"] == accepted["review_id"]
+    assert final["steps"]["independent_review"]["status"] == "RECORDED"
+    report["evidence_drift"]["restored_review"] = final["steps"]["independent_review"]["ref"]
     event_page = http(port, f"/api/v1/projects/{p.pid}/events?limit=1000")
     assert event_page["next_cursor"] == event_page["latest_cursor"]
     for tid, aid in p.claims.items():
