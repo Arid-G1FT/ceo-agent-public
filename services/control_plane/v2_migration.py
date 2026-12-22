@@ -16,7 +16,7 @@ V2_TABLES = {
 # Existing PostgreSQL installations and their offsite manifests share V2_TABLES.
 SQLITE_V2_TABLES = V2_TABLES | {
     "planning_cases": "project_id", "planning_records": "record_id",
-    "native_turn_terminals": "terminal_id",
+    "native_turn_terminals": "terminal_id", "outcome_records": "record_id",
 }
 
 
