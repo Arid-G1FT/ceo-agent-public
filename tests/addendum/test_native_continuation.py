@@ -118,6 +118,7 @@ def test_historical_acceptance_is_not_a_current_upstream_pass(ready, tmp_path, m
     assert probe(ready, worker)["status"] == "CURRENT_BINDING_VERIFIED"
     artifact = ready.db.get("artifacts", manager["steps"]["submission"]["ref"])
     data = Path(artifact["storage_path"])
+    saved_bytes = data.read_bytes()
     if change == "read_budget":
         monkeypatch.setattr(round_receipts, "read_budget", lambda focused=False: {"files": 0, "bytes": 0})
     elif change == "unavailable":
@@ -127,12 +128,24 @@ def test_historical_acceptance_is_not_a_current_upstream_pass(ready, tmp_path, m
     cursor = ready.db.events(ready.pid)["latest_cursor"]
     checked = run("dsh-plugin")
     drift = next(o for o in checked["orders"] if o["task_id"] == ready.first)
-    assert drift["steps"]["independent_review"]["status"] in ("CONFLICT", "UNVERIFIED")
+    expected = "CONFLICT" if change == "changed" else "UNVERIFIED"
+    for stage in ("submission", "independent_review"):
+        assert drift["steps"][stage] == {"status": expected, "ref": None}
     assert not drift["resume_ref"] and "historical_review_ref" not in drift
     with pytest.raises(HTTPException) as error:
         probe(ready, worker)
     assert error.value.status_code == 409
     assert ready.db.events(ready.pid)["latest_cursor"] == cursor
+    if change != "read_budget":
+        if change == "unavailable":
+            data.with_suffix(".offline").rename(data)
+        else:
+            data.write_bytes(saved_bytes)
+        restored = next(o for o in run("codex-plugin")["orders"] if o["task_id"] == ready.first)
+        assert restored["steps"]["submission"] == manager["steps"]["submission"]
+        assert restored["steps"]["independent_review"] == manager["steps"]["independent_review"]
+        assert probe(ready, worker)["status"] == "CURRENT_BINDING_VERIFIED"
+        assert ready.db.events(ready.pid)["latest_cursor"] == cursor
 
 
 @pytest.mark.parametrize("change", ["missing", "bytes", "evidence", "source_receipt", "legacy", "budget"])
@@ -168,7 +181,8 @@ def test_submitted_selected_order_rechecks_before_review(ready, tmp_path, monkey
     cursor = ready.db.events(ready.pid)["latest_cursor"]
     changed = first()
     assert changed["steps"]["claim"]["status"] == changed["steps"]["start"]["status"] == "RECORDED"
-    assert changed["steps"]["submission"]["status"] in ("CONFLICT", "UNVERIFIED")
+    expected = "UNVERIFIED" if change in ("missing", "budget", "legacy") else "CONFLICT"
+    assert changed["steps"]["submission"] == {"status": expected, "ref": None}
     assert changed["steps"]["independent_review"]["status"] == "MISSING" and changed["resume_ref"] is None
     with pytest.raises(HTTPException):
         probe(ready, row)

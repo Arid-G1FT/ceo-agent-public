@@ -2,6 +2,8 @@
 from copy import deepcopy
 import json
 
+from tests.addendum.test_outcome_observations import live
+
 from services.control_plane.round_receipts import approval, order_trail
 from tests.addendum.test_owner_session import install, tab
 from tests.addendum.test_role_workbench import pilot, review, run, send_result, team
@@ -94,13 +96,27 @@ def test_compiled_workbench_over_loopback(team):
             url = f"http://127.0.0.1:{sock.getsockname()[1]}/briefing?project={p.pid}"
             subprocess.run(["node", "e2e/round-trail-smoke.mjs", url], cwd=web, check=True, timeout=30)
             assert p.db.events(p.pid)["latest_cursor"] == baseline
+            run(p, "developer", "start")
+            record = send_result(p)
+            review(p)
+            cursor = p.db.events(p.pid)["latest_cursor"]
+            primary = Path(p.db.get("artifacts", record["artifact_ids"][0])["storage_path"])
+            backup = primary.with_suffix(".offstage")
+            primary.rename(backup)
+            try:
+                subprocess.run(["node", "e2e/round-trail-smoke.mjs", url, "missing"], cwd=web, check=True, timeout=30)
+                primary.write_bytes(b"changed synthetic browser sample")
+                subprocess.run(["node", "e2e/round-trail-smoke.mjs", url, "changed"], cwd=web, check=True, timeout=30)
+                assert p.db.events(p.pid)["latest_cursor"] == cursor
+            finally:
+                backup.replace(primary)
         finally:
             server.should_exit = True
             thread.join(8)
 
-def test_reviewed_evidence_is_reverified_on_each_http_read(team, tmp_path):
+def test_reviewed_evidence_is_reverified_on_each_http_read(live, monkeypatch):
     from pathlib import Path
-    p = team
+    p, client, url, headers = live
     run(p, "developer", "claim", key="reviewed-version")
     run(p, "developer", "start")
     sent = send_result(p)
@@ -108,16 +124,17 @@ def test_reviewed_evidence_is_reverified_on_each_http_read(team, tmp_path):
     aid, eid = sent["artifact_ids"][0], sent["evidence_ids"][0]
     original_evidence = p.db.get("evidence", eid)
     original = Path(p.db.get("artifacts", aid)["storage_path"])
-    client = install(tmp_path, p.instance)
-    url = "/api/v1/workbench/projects/" + p.pid
+    receipt = p.db.get("host_reviews", result["review_id"])
     original_events = p.db.events(p.pid)["latest_cursor"]
 
     def read(extra=""):
-        response = client.get(url + extra, headers=tab())
+        response = client.get(url + extra, headers=headers)
         assert response.status_code == 200
         trail = response.json()["board"]["receipt_trail"]
         row = next(o for o in trail["orders"] if o["task_id"] == p.first)
+        assert str(original) not in response.text and "storage_path" not in json.dumps(trail)
         assert row["historical_review_ref"] == result["review_id"]
+        assert p.db.get("host_reviews", result["review_id"]) == receipt
         assert original_events == p.db.events(p.pid)["latest_cursor"]
         return row
 
@@ -131,20 +148,40 @@ def test_reviewed_evidence_is_reverified_on_each_http_read(team, tmp_path):
     p.db.put("evidence", original_evidence)
     assert read()["steps"]["independent_review"]["status"] == "RECORDED"
 
+    def blocked(status, reason):
+        for suffix in ("", "?verify_order=" + p.first):
+            row = read(suffix)
+            assert row["first_gap"] == "submission"
+            for stage in ("submission", "independent_review"):
+                assert row["steps"][stage] == {"status": status, "reason": reason, "ref": None}
+
+    content = original.read_bytes()
+    original.write_bytes(b"same receipt; different content")
+    try:
+        blocked("CONFLICT", "ORIGINAL_DIGEST_MISMATCH")
+    finally:
+        original.write_bytes(content)
     moved = original.with_suffix(".held-for-test")
     original.rename(moved)
     try:
-        unavailable = read("?verify_order=" + p.first)
-        assert unavailable["first_gap"] == "submission"
-        assert unavailable["steps"]["submission"]["reason"] == "ORIGINAL_CHANGED_OR_UNAVAILABLE"
-        assert unavailable["steps"]["independent_review"]["status"] != "RECORDED"
+        blocked("UNVERIFIED", "ORIGINAL_MISSING")
     finally:
         moved.rename(original)
+    # Filesystem can deny an open, or the original can vanish after stat.
+    for error, reason in ((PermissionError, "ORIGINAL_UNAVAILABLE"), (FileNotFoundError, "ORIGINAL_MISSING")):
+        with monkeypatch.context() as patch:
+            opener = Path.open
+            def unavailable(path, *args, **kwargs):
+                if path == original:
+                    raise error(str(original))
+                return opener(path, *args, **kwargs)
+            patch.setattr(Path, "open", unavailable)
+            blocked("UNVERIFIED", reason)
     restored = read()
     assert restored["first_gap"] is None
     assert restored["steps"]["submission"]["ref"] == aid
     assert restored["steps"]["independent_review"]["ref"] == result["review_id"]
-    assert client.get(url + "?verify_order=not-a-bound-order", headers=tab()).status_code == 404
+    assert client.get(url + "?verify_order=not-a-bound-order", headers=headers).status_code == 404
 
 
 def test_budget_is_unknown_and_focused_read_uses_the_same_gate(team, tmp_path, monkeypatch):

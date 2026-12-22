@@ -167,11 +167,14 @@ def _proof_status(db, state, pinned, cache):
     try:
         current = _target(db, state, pinned["target"]["artifact_id"])
         status = "VERIFIED" if current == pinned else "CONFLICT"
+    except governance.OriginalProofError as exc:
+        # The ledger describes a known original, not a not-yet-started step.
+        status = "MISSING" if exc.reason == "ORIGINAL_MISSING" else exc.proof_status
     except HTTPException as exc:
         if exc.status_code == 404:
             status = "MISSING"
         elif exc.status_code == 409 and exc.detail in (
-                "artifact digest mismatch", "accepted evidence no longer covers the submission",
+                "accepted evidence no longer covers the submission",
                 "superseded delivery", "not the current accepted project delivery",
                 "independent acceptance required"):
             status = "CONFLICT"

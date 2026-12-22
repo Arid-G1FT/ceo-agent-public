@@ -9,6 +9,8 @@ const reasons:Record<string,string>={NO_SCOPE_RECEIPT:'无当前范围批准回�
   SCOPE_NOT_ACTIVE:'授权当前不生效',NO_CLAIM:'没有本工单的领取回执',NO_START_RECEIPT:'没有明确开工回执',
   NO_SUBMISSION:'尚无实物提交',NO_INDEPENDENT_REVIEW:'尚无独立评审',ORDER_MISMATCH:'工单不属于本项目',
   CLAIM_MISMATCH:'领取人与当前工单记录不匹配',ARTIFACT_EVIDENCE_MISMATCH:'实物与证据不匹配',REVIEWED_EVIDENCE_CHANGED:'当前证据与独审时的版本不同',ORIGINAL_CHANGED_OR_UNAVAILABLE:'原件已改变、归属不符或无法读取',
+  ORIGINAL_DIGEST_MISMATCH:'当前原件内容与提交时不同',ORIGINAL_BINDING_MISMATCH:'当前文件与提交记录的归属或位置不符',
+  ORIGINAL_MISSING:'原件已不在登记位置，不能核实当前内容',ORIGINAL_UNAVAILABLE:'原件暂时无法读取，不能判断内容是否改变',
   VERIFICATION_BUDGET:'本次快照的核对容量已用完',REVIEW_STAMPS_UNAVAILABLE:'缺少可验证的原件或证据版本记录',
   REVIEW_NO_LONGER_VERIFIABLE:'当前无法确认该次独审仍适用',REVIEW_MISMATCH:'评审对象不匹配',
   NO_INDEPENDENT_PASS:'没有可核实的独审通过结论',NO_INTENT:'尚无本轮目标',NO_USER_ACCEPTANCE_SOURCE:'本视图没有用户验收凭据'};

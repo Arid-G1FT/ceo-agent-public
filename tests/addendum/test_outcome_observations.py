@@ -242,6 +242,24 @@ def test_history_is_immutable_but_read_checks_each_current_proof(live, tmp_path,
         aside.rename(original)
     check("VERIFIED")
     original_bytes = original.read_bytes()
+    original.write_bytes(b"changed bytes under the same archived review")
+    try:
+        check("CONFLICT")
+    finally:
+        original.write_bytes(original_bytes)
+    with monkeypatch.context() as spy:
+        path_open = Path.open
+        def unreadable(path, *args, **kwargs):
+            if path == original:
+                raise PermissionError(str(path))
+            return path_open(path, *args, **kwargs)
+        spy.setattr(Path, "open", unreadable)
+        check("UNVERIFIED")
+        denied = api.get(base + "/targets/" + aid, headers=h)
+        assert denied.status_code == 503 and denied.json() == {"detail": "original is not readable"}
+        assert api.post(base, json=plan(proof, key="unreadable-plan"), headers=h).status_code == 503
+        assert durable() == saved
+    check("VERIFIED")
     original.write_bytes(b"x" * 800001)
     try:
         # An oversized original must be denied by stat, not read then rejected.
