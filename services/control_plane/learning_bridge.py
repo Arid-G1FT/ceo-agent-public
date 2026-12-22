@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
-from services.control_plane import governance, learning as gate
+from services.control_plane import governance, learning as gate, learning_families
 from services.control_plane.host_common import get, locked
 from services.control_plane.store import Store
 
@@ -277,7 +277,10 @@ def observe(project_id, candidate_id, review_id):
 def main(argv=None):
     cmd = argparse.ArgumentParser(description=__doc__)
     sub = cmd.add_subparsers(dest="action", required=True)
-    sub.add_parser("score").add_argument("proposal", type=Path)
+    scoring = sub.add_parser("score")
+    scoring.add_argument("proposal", type=Path)
+    scoring.add_argument("--family-file", type=Path)
+    scoring.add_argument("--family-sha256")
     promote_cmd = sub.add_parser("promote")
     promote_cmd.add_argument("project")
     promote_cmd.add_argument("proposal", type=Path)
@@ -291,7 +294,13 @@ def main(argv=None):
     args = cmd.parse_args(argv)
     try:
         if args.action == "score":
-            result = score(load_json(args.proposal), gate.STABLE_STEPS)
+            proposal = learning_families.read_json_file(args.proposal)
+            if isinstance(proposal, dict) and proposal.get("format") == learning_families.FORMAT:
+                result = learning_families.score_family(proposal, args.family_file, args.family_sha256)
+            elif args.family_file is not None or args.family_sha256 is not None:
+                reject("external families require typed offline candidate format")
+            else:
+                result = score(proposal, gate.STABLE_STEPS)
         elif args.action == "promote":
             result = promote(args.project, load_json(args.proposal), args.reviews)
         elif args.action == "apply":

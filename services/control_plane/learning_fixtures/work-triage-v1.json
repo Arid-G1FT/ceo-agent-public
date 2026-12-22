@@ -1,0 +1,88 @@
+{
+  "format": "kernel-eval-family/v1",
+  "id": "work-triage/v1",
+  "adapter": "ordered-enum-rules/v1",
+  "features": {
+    "kind": [
+      "question",
+      "incident",
+      "change",
+      "release"
+    ],
+    "urgency": [
+      "routine",
+      "urgent"
+    ]
+  },
+  "labels": [
+    "queue",
+    "attention",
+    "review"
+  ],
+  "group_by": [
+    "kind"
+  ],
+  "baseline": {
+    "rules": [
+      {
+        "when": {
+          "urgency": "urgent"
+        },
+        "then": "attention"
+      }
+    ],
+    "otherwise": "queue"
+  },
+  "development": [
+    {
+      "id": "question-normal",
+      "inputs": {
+        "kind": "question",
+        "urgency": "routine"
+      },
+      "expected": "queue"
+    },
+    {
+      "id": "incident-urgent",
+      "inputs": {
+        "kind": "incident",
+        "urgency": "urgent"
+      },
+      "expected": "attention"
+    }
+  ],
+  "holdout": [
+    {
+      "id": "change-routine",
+      "inputs": {
+        "kind": "change",
+        "urgency": "routine"
+      },
+      "expected": "queue"
+    },
+    {
+      "id": "change-urgent",
+      "inputs": {
+        "kind": "change",
+        "urgency": "urgent"
+      },
+      "expected": "attention"
+    },
+    {
+      "id": "release-routine",
+      "inputs": {
+        "kind": "release",
+        "urgency": "routine"
+      },
+      "expected": "review"
+    },
+    {
+      "id": "release-urgent",
+      "inputs": {
+        "kind": "release",
+        "urgency": "urgent"
+      },
+      "expected": "attention"
+    }
+  ]
+}
