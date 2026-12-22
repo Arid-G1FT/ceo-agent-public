@@ -209,7 +209,7 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
         return engineering.register(Store(), **body.model_dump())
 
     @app.get("/api/v1/workbench/projects/{pid}")
-    def project(pid: str, request: Request):
+    def project(pid: str, request: Request, verify_order: str | None = None):
         from services.control_plane.planning import denial
         db = Store()
         with db.transaction():
@@ -276,6 +276,8 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
             if not state["revoked"] and "execution" in state["engineering"]:
                 from .project_brief import measure
                 board["measurement"] = measure(state["engineering"]["execution"], board["orders"])
+            from .round_receipts import project_trail
+            board["receipt_trail"] = project_trail(db, current, result, board, instance, focus=verify_order)
             result["board"] = board
             return result
 

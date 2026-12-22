@@ -345,10 +345,12 @@ def host_artifact_bytes(item, attempt, task, *, max_bytes=None):
     if max_bytes is None:
         data = path.read_bytes()
     else:
+        if path.stat().st_size > max_bytes:
+            raise HTTPException(413, "artifact exceeds verification budget")
         with path.open("rb") as stream:
             data = stream.read(max_bytes + 1)
         if len(data) > max_bytes:
-            raise HTTPException(413, "original exceeds this read budget")
+            raise HTTPException(413, "artifact exceeds verification budget")
     if hashlib.sha256(data).hexdigest() != item["sha256"]:
         raise HTTPException(409, "artifact digest mismatch")
     return data
@@ -377,8 +379,7 @@ def reviewed(db, artifact_id, project_id=None, *, max_bytes=None):
             or any(e["task_id"] != task["task_id"] or e["attempt_id"] != attempt["attempt_id"] for e in evidence)
             or {e["artifact_id"] for e in evidence} != set(attempt["artifact_ids"])):
         raise HTTPException(409, "accepted evidence no longer covers the submission")
-    return task, item, (host_artifact_bytes(item, attempt, task) if max_bytes is None
-                        else host_artifact_bytes(item, attempt, task, max_bytes=max_bytes))
+    return task, item, host_artifact_bytes(item, attempt, task, max_bytes=max_bytes)
 
 
 def release_action(item):
