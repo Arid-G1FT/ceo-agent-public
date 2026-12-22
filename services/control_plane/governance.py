@@ -331,6 +331,11 @@ def host_artifact_bytes(item, attempt, task, *, max_bytes=None):
     root = Path(os.environ.get("CEO_AGENT_ARTIFACTS", "data/artifacts")).resolve()
     path = Path(item["storage_path"])
     aid = item["artifact_id"]
+    if max_bytes is not None and path.parent == root and path.name in (aid, aid + ".txt"):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            raise HTTPException(404, "accepted original is missing") from None
     # Isolated backup restoration uses the bare ID instead of the live .txt suffix.
     if (item["attempt_id"] != attempt["attempt_id"] or aid not in attempt["artifact_ids"]
             or item.get("project_id") != task["project_id"] or item.get("host_identity") != attempt["host_identity"]

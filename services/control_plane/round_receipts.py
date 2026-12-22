@@ -39,7 +39,7 @@ def current_review(db, pid, aid, rid, artifacts, evidence, budget, receipt):
             return step("UNVERIFIED", "VERIFICATION_BUDGET")
         if exc.detail == "accepted evidence no longer covers the submission":
             return step("CONFLICT", "REVIEWED_EVIDENCE_CHANGED")
-        if exc.detail in ("artifact digest mismatch", "file or owner differs from host submission"):
+        if exc.detail in ("artifact digest mismatch", "file or owner differs from host submission", "accepted original is missing"):
             if exc.detail == "artifact digest mismatch":
                 budget["bytes"] = 0  # full read failed; exact cost is not available
             return step("CONFLICT", "ORIGINAL_CHANGED_OR_UNAVAILABLE")
