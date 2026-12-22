@@ -29,7 +29,7 @@ try {
   assert.equal(rows.length, 1);
   assert.equal(rows[0].phase, phase);
   const section = page.getByRole('region',{name:'项目简报'});
-  const details = section.locator('details');
+  const details = section.locator('details').filter({has:page.getByText('工单、用量与可追溯事件',{exact:true})});
   await details.locator('summary').click();
   const line = details.locator('p').filter({hasText:task});
   await expect(line).toHaveCount(1);
