@@ -1,0 +1,18 @@
+.ceo-display-page{min-height:100dvh;background:#090b12;color:#e6edf5;display:flex;flex-direction:column;font:500 13px system-ui,sans-serif;gap:0}
+.ceo-display-page *{box-sizing:border-box}
+.ceo-display-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:9px 14px;background:#151522;border-bottom:1px solid #ff5cae}
+.ceo-display-toolbar a,.ceo-display-dialog a{color:#89e7ef;text-decoration:underline}
+.ceo-display-toolbar button,.ceo-display-toolbar select,.ceo-display-dialog button,.ceo-display-accessible button{background:#171d28;border:1px solid #4d5068;color:#e5e7ee;padding:7px 10px;border-radius:3px;cursor:pointer}
+.ceo-display-toolbar button[aria-pressed=true]{color:#071219;background:#89e7ef;border-color:#89e7ef;font-weight:700}
+.ceo-display-toolbar button:disabled{opacity:.45;cursor:not-allowed}
+.ceo-display-toolbar select{max-width:min(240px,55vw)}
+.ceo-display-source{margin-left:auto;font-weight:700;color:#ffdb8a}
+.ceo-display-source.fresh{color:#6ae3ad}.ceo-display-source.stale,.ceo-display-source.denied{color:#ffad95}
+.ceo-display-frame{width:100%;min-height:620px;height:calc(100dvh - 100px);border:0;display:block;background:#0b0c12;flex:1 0 auto}
+.ceo-display-footer{padding:6px 14px;background:#141722;color:#aab5c5;font-size:11px}
+.ceo-display-accessible{padding:10px 14px}.ceo-display-accessible summary{cursor:pointer;color:#90e5ec}
+.ceo-display-accessible h2,.ceo-display-dialog h2{font-size:16px}
+.ceo-display-accessible button,.ceo-display-dialog button:not(.ceo-display-close){display:block;margin:6px 0;text-align:left}
+.ceo-display-dialog{border:1px solid #ff5cae;background:#171b26;color:#e8edf5;width:min(620px,95vw);max-height:85dvh;overflow:auto;padding:24px}
+.ceo-display-dialog::backdrop{background:#000a}.ceo-display-close{float:right}.ceo-display-dialog h1{font-size:20px;overflow-wrap:anywhere}
+@media(max-width:700px){.ceo-display-toolbar{padding:8px}.ceo-display-source{margin:0;width:100%}.ceo-display-frame{height:65dvh;min-height:400px}.ceo-display-footer{font-size:10px}}
