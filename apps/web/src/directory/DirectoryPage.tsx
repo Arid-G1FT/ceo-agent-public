@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, type Project, type Decision, type Artifact } from '../api';
 import type { Draft } from '../Engineering';
-import { directoryPath, href, needsOwner, pendingDecision, token, validBoard } from './model';
+import { assetProof, directoryPath, href, needsOwner, pendingDecision, token, validBoard } from './model';
 
 const sections = { projects:'项目', inbox:'待我处理', team:'团队', assets:'交付证据' } as const;
 type Section = keyof typeof sections;
@@ -12,7 +12,7 @@ function list<T>(v: T[] | {items:T[]}): T[] {
   if (!Array.isArray(a)) throw new Error('数据结构无法核对');
   return a;
 }
-type Read = {board?:Draft; decisions?:Decision[]; assets?:Artifact[]};
+type Read = {board?:Draft; decisions?:Decision[]; assets?:Artifact[]; unverified?:number};
 async function records(p: Project, view: Section, signal: AbortSignal): Promise<Read> {
   const id=encodeURIComponent(p.project_id), opt={signal,cache:'no-store' as const};
   if(view==='assets' && !p.metadata?.engineering) {
@@ -26,9 +26,10 @@ async function records(p: Project, view: Section, signal: AbortSignal): Promise<
     if(!validBoard(d,p.project_id)) throw new Error('无法核对项目或轮次');
     if(view==='assets' && !d.revoked) {
       const assets=list(await api<Artifact[]|{items:Artifact[]}>(`/api/v1/projects/${id}/artifacts`,opt));
-      const attempts = new Set(d.board!.orders.map(o=>o.attempt_id).filter(Boolean));
+      const deliveries = new Set(d.board!.orders.flatMap(o=>o.deliveries));
       if(assets.some(a=>!a?.artifact_id || !a.name || !a.attempt_id)) throw new Error('无法核对交付身份');
-      return {board:d, assets:assets.filter(a=>attempts.has(a.attempt_id) && d.board!.orders.some(o=>o.attempt_id===a.attempt_id && o.deliveries.includes(a.artifact_id)))};
+      const current=assets.filter(a=>!!assetProof(d,a.artifact_id,a.attempt_id));
+      return {board:d,assets:current,unverified:[...deliveries].filter(id=>!current.some(a=>a.artifact_id===id)).length};
     }
     return {board:d};
   }
@@ -50,7 +51,7 @@ function ProjectRows({p,view,online}:{p:Project;view:Section;online:boolean}) {
   if(unavailable) content=<p role="status">{error} <button type="button" onClick={()=>void q.refetch()} disabled={!online || q.isFetching}>重新核对</button></p>;
   else if(d?.revoked) content=<p>授权已撤回，只读；不提供处理入口。</p>;
   else if(view==='projects') content=<><p>{p.goal}</p><p>登记状态：{p.status}。状态不等于已经开工。</p><Link to={link('/briefing')}>本项目简报与原始回执</Link></>;
-  else if(view==='assets') content=q.data?.assets?.length?<ul>{q.data.assets.map(a=><li key={a.artifact_id}><Link to={href(id,'asset',a.artifact_id,d?token(d):'')}>{a.name}</Link> · v{a.version} · {a.review_status||'未核验'}</li>)}</ul>:<p>本项目暂无交付证据记录。</p>;
+  else if(view==='assets') content=<>{!!q.data?.unverified && <p role="status">有 {q.data.unverified} 项交付的当前证据待核对，不提供文件入口。 <Link to={link('/briefing')}>核对本轮回执</Link></p>}{q.data?.assets?.length?<ul>{q.data.assets.map(a=><li key={a.artifact_id}><Link to={href(id,'asset',a.artifact_id,d?token(d):'')}>{a.name}</Link> · v{a.version} · {d ? assetProof(d,a.artifact_id,a.attempt_id)?.reviewed?'当前独立复核有回执':'提交有回执，独立复核待核对' : a.review_status||'未核验'}</li>)}</ul>:!q.data?.unverified && <p>本项目暂无交付证据记录。</p>}</>;
   else if(view==='team' && d && b) {
     const participants=Object.entries(b.roles).filter(([k])=>k!=='OWNER');
     content=participants.length?<ul>{participants.map(([key,name])=><li key={key}>{b.project_status==='COMPLETED'?name:

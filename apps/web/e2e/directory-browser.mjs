@@ -34,9 +34,16 @@ try {
   await inbox(); await expect(row(f.a).getByText(/本轮未查到/)).toBeVisible();
   await expect(row(f.b).getByRole('link',{name:/答复原问题/})).toBeVisible();
   await page.getByRole('link',{name:'交付证据',exact:true}).click();
+  await expect(row(f.stale).getByText(/当前证据待核对/)).toBeVisible();
+  await expect(row(f.stale).getByRole('link',{name:'record.md'})).toHaveCount(0);
+  const old='/delivery?'+new URLSearchParams({project:f.stale,focus:'asset',id:f.old,round:JSON.stringify([null,f.stale_receipt])});
+  await page.goto(url(old)); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
+  await expect(page.getByRole('link',{name:/下载/})).toHaveCount(0);
+  await page.goto(url(listing+'?view=assets'));
   const artifact=row(f.a).getByRole('link',{name:'record.md'});
   const art=await artifact.getAttribute('href');
   await artifact.click(); await expect(page.getByRole('heading',{name:'record.md'})).toBeVisible();
+  await expect(page.getByText(/不等于用户验收/)).toBeVisible(); await expect(page.getByRole('link',{name:/下载/})).toHaveCount(0);
   const wrongAsset=new URL(art,f.url); wrongAsset.searchParams.set('project',f.b);
   await page.goto(wrongAsset.href); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
   await inbox(); await row(f.a).getByText(/可能需要跟进的工单/).click();

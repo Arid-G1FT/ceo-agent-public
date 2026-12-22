@@ -12,7 +12,7 @@ import pytest
 
 from tests.addendum import test_reviewed_dispatch as dispatch_fixture
 from tests.addendum.test_reviewed_dispatch import approve, pilot, reviewed, view
-from tests.addendum.test_role_workbench import run, send_result, team
+from tests.addendum.test_role_workbench import review, run, send_result, team
 
 
 @pytest.fixture(autouse=True)
@@ -38,6 +38,20 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
     approve(q, view(q))
     q.first, q.last = [t["task_id"] for t in q.db.get("planning_cases", q.pid)["activation"]["tasks"]]
     q.claims = {}
+    # Third engineering case: the IDs and historical pass survive, but the evidence has changed.
+    r = copy.copy(p)
+    r.pid = engineering.register(r.db, key="stale-fixture", goal="Directory stale evidence")["project_id"]
+    engineering.revise(r.db, r.pid, 1, "Offline evidence calibration")
+    reviewed(r)
+    approve(r, view(r))
+    r.first, r.last = [t["task_id"] for t in r.db.get("planning_cases", r.pid)["activation"]["tasks"]]
+    r.claims = {}
+    run(r, "developer", "claim", key="fixture-review")
+    run(r, "developer", "start")
+    signed = send_result(r)
+    review(r)
+    r.db.update("evidence",signed["evidence_ids"][0],{"statement":"Synthetic change after the review"})
+    stale_receipt = r.db.get("planning_cases",r.pid)["engineering"]["receipt"]["digest"]
     run(p, "developer", "claim", key="fixture-claim")
     run(p, "developer", "start")
     submission = send_result(p)
@@ -71,7 +85,7 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
             assert server.started
             env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","TEMP","TMP","LOCALAPPDATA","USERPROFILE","PLAYWRIGHT_BROWSERS_PATH") if k in os.environ}
             import json
-            env.update(DIRECTORY_FIXTURE=json.dumps(dict(url=f"http://127.0.0.1:{port}",a=p.pid,b=q.pid,ma=a["id"],mb=b["id"],asset=submission["artifact_ids"][0],order=p.first,manager=p.ids["developer"],x=x,dx=dx,y=y,dy=dy)))
+            env.update(DIRECTORY_FIXTURE=json.dumps(dict(url=f"http://127.0.0.1:{port}",a=p.pid,b=q.pid,stale=r.pid,old=signed["artifact_ids"][0],stale_receipt=stale_receipt,ma=a["id"],mb=b["id"],asset=submission["artifact_ids"][0],order=p.first,manager=p.ids["developer"],x=x,dx=dx,y=y,dy=dy)))
             subprocess.run(["node","e2e/directory-browser.mjs"],cwd=root,env=env,timeout=120,check=True)
         finally:
             server.should_exit=True

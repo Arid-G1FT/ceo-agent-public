@@ -5,7 +5,7 @@ import { api, asList, errorMessage } from './api';
 import type { Artifact, Attempt, Decision, EventRecord, Project, ProviderStatus, Task } from './api';
 import WorkspacePage from './WorkspacePage';
 import { DirectoryPage } from './directory/DirectoryPage';
-import { directoryPath, pendingDecision, readFocus, available as validDirectoryFocus, type Focus } from './directory/model';
+import { directoryPath, pendingDecision, readFocus, assetProof, available as validDirectoryFocus, type Focus } from './directory/model';
 import { Unavailable, useOnline } from './directory/State';
 import { PersonalAgentPage } from './personal/PersonalAgentPage';
 import { Engineering, RegisterProject, type Draft } from './Engineering';
@@ -483,6 +483,16 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
     },
   });
   if (focus && (focus.kind!=='asset' || focus.project!==projectId || (engineering && (!scope.data || scope.error || !scope.isFetchedAfterMount || !validDirectoryFocus(scope.data,focus))) || !online || !artifactsQuery.isFetchedAfterMount || artifactsQuery.error || !selected)) return <Unavailable />;
+  if (focus && engineering && scope.data && selected) {
+    const proof=assetProof(scope.data, selected.artifact_id, selected.attempt_id);
+    if (!proof) return <Unavailable />;
+    return <section className="panel" aria-label="本轮交付回执">
+      <h1>{selected.name}</h1><p>项目 {projectId} · 工单 {proof.task}</p>
+      <p>本轮尝试 {proof.attempt} · 提交有回执</p>
+      <p>{proof.reviewed?'当前独立复核有回执':'当前独立复核待核对'}；这不等于用户验收。</p>
+      <NavLink to={'/briefing?'+new URLSearchParams({project:projectId})}>回原项目查看证据与已授权操作</NavLink>
+    </section>;
+  }
   return <div className="page delivery-page">
     <PageHeading index="04" eyebrow="VERIFIABLE DELIVERY" title="可信交付" description="不只看文件，也看来源、哈希、证据和验收记录。AI 评审不等于人工抽验。" action={<button className="button secondary" disabled={exportAudit.isPending} onClick={() => exportAudit.mutate()}>{exportAudit.isPending ? '正在导出…' : '导出审计包'}<span aria-hidden="true">↓</span></button>} />
     <div className="trust-note"><span aria-hidden="true">⌾</span><p><strong>交付可信度来自证据链。</strong>绿色仅用于验证通过；未验证与 AI_REVIEWED 不会被包装成人工验收。</p></div>
