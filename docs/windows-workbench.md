@@ -2,6 +2,33 @@
 
 Run from a clean checkout at the exact release commit. The release uses the same ASGI process for the existing local helper port (8000) and workbench port (7100), both IPv4 loopback. It does not mount these routes in the cloud dashboard. Do not start the Vite development pair in parallel.
 
+## First local instance (no previous project)
+
+Use this only for a genuinely new local project. For an existing project, retain its UUID, database, evidence and approval history. Use the migration or recovery instructions below; do not register it a second time. No sample roles, receipts or work orders are imported on first use.
+
+Install only the Python and frontend dependencies from the repository README in a clean checkout. Do not start its development servers. Use a trusted, local NTFS parent directory controlled by the machine owner. The new directory must not exist and must be outside the checkout. From the release root in a fresh PowerShell session:
+
+```powershell
+$build = (git rev-parse HEAD).Trim()
+$env:VITE_KERNEL_BUILD = $build
+npm --prefix apps/web run build
+if ($LASTEXITCODE) { throw "Workbench build failed" }
+$dir = Join-Path $env:LOCALAPPDATA ("CEOAgent-Alpha-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$goal = Read-Host "First project's real, non-secret goal"
+$first = .\.venv\Scripts\python.exe -m scripts.local_kernel init --directory "$dir" --goal "$goal" --build $build
+if ($LASTEXITCODE) { throw "Initial registration failed; do not reuse an existing directory" }
+$r = $first | ConvertFrom-Json
+$env:CEO_AGENT_ARTIFACTS = Join-Path $dir "artifacts"
+$env:CEO_AGENT_BACKUPS = Join-Path $dir "backups"
+$env:CEO_AGENT_WORKSPACES = Join-Path $dir "workspaces"
+$env:CEO_AGENT_LEDGER = Join-Path $dir "ledger.json"
+.\.venv\Scripts\python.exe -m scripts.local_kernel serve --db $r.database --project $r.project --instance $r.instance --build $build
+```
+
+Open `http://127.0.0.1:7100/` and select the registered project. The project starts in **SCOPING**, with no execution rights. Do not run the development pair on the same ports. Initialization neither enrolls the owner nor verifies an executor; use the genuine, separately verified native controls below for real file work. A missing control, owner verification, or real seat is a blocker, not an invitation to use example identities. Preserve the IDs and database together. If interrupted, inspect the directory: never remove an earlier instance or overwrite evidence to retry. This command requires a local filesystem supporting hard links.
+
+## Migrate an existing registration (not first use)
+
 1. Run the Windows PR checks. Set `VITE_KERNEL_BUILD` to the full release SHA and run the locked web build in `apps/web`. The production browser compares that SHA, the page's instance marker and the JSON readiness response before mounting.
 2. Stop new submissions, settle in-flight work, capture the active build and launch settings, and make a consistent SQLite backup plus matching workspace, artifact and ledger backups. Verify a restore into a new directory before switching. Keep the old instance and the standalone registration read-only after cutover.
 3. Use `python -m scripts.local_kernel stage --base PREVIOUS.db --registration REGISTRATION.db --output NEW.db --project UUID`. This one-time command reads only from both inputs, copies the previous database, imports one untouched native registration and assigns no grants. It validates a private copy before publishing the new file. An existing output or SQLite sidecar is never overwritten. If validation fails, correct the inputs and retry the same unused output path. Keep the returned instance id. Never point the new service directly at the old standalone engineering directory.
