@@ -24,8 +24,9 @@ try {
   assert.equal(board.orders.find(x=>x.task_id===tid).phase,stage);
   const brief=page.getByRole('region',{name:'项目简报'});
   await expect(brief).toBeVisible();
-  await brief.locator('details summary').click();
-  const line=brief.locator('details p').filter({hasText:tid});
+  const orderSummary=brief.getByText('工单、用量与可追溯事件',{exact:true});
+  await orderSummary.click();
+  const line=orderSummary.locator('..').locator('p').filter({hasText:tid});
   // Check the same formal board phase rather than inferring work from a lease.
   await expect(line).toContainText(briefLabel);
   await page.goto(origin+'/workspace/display?project='+pid);
