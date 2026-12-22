@@ -15,8 +15,17 @@ try {
     console.error('UI did not expose the trail:', (await page.locator('main').allTextContents()).join(' ').slice(0,1600), errors);
     throw err;
   }
-  await page.getByText('第一处待核对：实际开工',{exact:true}).waitFor();
-  await page.getByText('第一处待核对：实际开工',{exact:true}).locator('..').getByText(/没有明确开工回执/).waitFor();
+  const phase=process.argv[3];
+  if (phase==='missing' || phase==='changed') {
+    const section=page.getByText('第一处待核对：提交实物',{exact:true}).locator('..');
+    const label=phase==='missing' ? '未核实：原件已不在登记位置，不能核实当前内容' : '记录不一致：当前原件内容与提交时不同';
+    await section.getByText('提交实物：'+label,{exact:true}).waitFor();
+    await section.getByText('独立评审：'+label,{exact:true}).waitFor();
+    await section.getByText(/历史独审回执/).waitFor();
+  } else {
+    await page.getByText('第一处待核对：实际开工',{exact:true}).waitFor();
+    await page.getByText('第一处待核对：实际开工',{exact:true}).locator('..').getByText(/没有明确开工回执/).waitFor();
+  }
   assert.ok(await page.getByText(/没有用户验收凭据/).isVisible());
   assert.deepEqual(writes,[]); assert.deepEqual(errors,[]);
 } finally { await browser.close(); }
