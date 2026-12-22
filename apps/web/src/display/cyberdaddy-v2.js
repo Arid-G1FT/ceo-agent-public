@@ -790,7 +790,7 @@ if (CEO_LIVE) {
     feedEl.replaceChildren(); agentsEl.replaceChildren();
     if(ceoFresh()){
       d.events.slice(0,40).forEach(ev=>{const li=ceoEl('li');li.append(ceoEl('span',ev.time,'n'),ceoEl('span',ev.type,'vb'),ceoEl('span',ev.title,'d'));ceoClick(li,'event',ev.id);feedEl.append(li);});
-      d.agents.forEach((a,i)=>{const li=ceoEl('li',null,a.active?'busy':'idle');li.append(ceoEl('span',String(i+1),'n'),ceoEl('span',a.active?'CLAIMED':'SEAT','r'));li.style.gridTemplateColumns='1.7em 4.7em minmax(0,1fr)';const box=ceoEl('span',null,'b'),bar=ceoEl('b'),mark=ceoEl('i');mark.style.width=(a.tasks.length?a.tasks.filter(t=>t.accepted).length/a.tasks.length*100:0)+'%';bar.append(mark);box.append(ceoEl('strong',a.title),bar,ceoEl('small',a.status));li.append(box);ceoClick(li,'agent',a.id);agentsEl.append(li);});
+      d.agents.forEach((a,i)=>{const li=ceoEl('li',null,a.active?'busy':'idle');li.append(ceoEl('span',String(i+1),'n'),ceoEl('span',a.workPhase==='RUNNING'?'RUNNING':a.active?'CLAIMED':'SEAT','r'));li.style.gridTemplateColumns='1.7em 4.7em minmax(0,1fr)';const box=ceoEl('span',null,'b'),bar=ceoEl('b'),mark=ceoEl('i');mark.style.width=(a.tasks.length?a.tasks.filter(t=>t.accepted).length/a.tasks.length*100:0)+'%';bar.append(mark);box.append(ceoEl('strong',a.title),bar,ceoEl('small',a.status));li.append(box);ceoClick(li,'agent',a.id);agentsEl.append(li);});
     } else {feedEl.append(ceoEl('li',ceoStatus())); agentsEl.append(ceoEl('li',ceoStatus()));}
     if(ceoFresh()&&!d.events.length)feedEl.append(ceoEl('li','No recorded events'));
     if(ceoFresh()&&!d.agents.length)agentsEl.append(ceoEl('li','No verified responsibility nodes'));
@@ -2422,7 +2422,7 @@ if (CEO_LIVE) {
       el.style.setProperty('--c',slot.col);
       const head=ceoEl('div',null,'c1'),av=ceoEl('img',null,'av'),nm=ceoEl('div',null,'nm');
       av.src=avatarURL(slot);av.alt='';nm.append(ceoEl('b',a.title),ceoEl('span',a.profile));
-      head.append(av,nm,ceoEl('em',a.active?'CLAIMED':'SEAT','tg'));
+      head.append(av,nm,ceoEl('em',a.workPhase==='RUNNING'?'RUNNING':a.active?'CLAIMED':'SEAT','tg'));
       const row=ceoEl('div',null,'c3');row.append(ceoEl('span',a.status,'k'),ceoEl('span',a.tasks.length+' orders','v'));
       const tail=ceoEl('div',null,'c4');tail.append(ceoEl('span',a.tasks[0]?.title||'未绑定工单','q'),ceoEl('span','Kernel','st'));
       const bar=ceoEl('div',null,'bar'),mark=ceoEl('i');mark.style.width=(a.tasks.length?100*a.tasks.filter(t=>t.accepted).length/a.tasks.length:0)+'%';bar.append(mark);

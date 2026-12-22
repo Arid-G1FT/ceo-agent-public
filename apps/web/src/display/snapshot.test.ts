@@ -70,3 +70,42 @@ it('fails safe for an unverified observation time, impossible future claim, or c
     expect(projectDisplay(file).counts?.active).toBe(0);
   }
 });
+
+
+function boardFile(phase: string, lease: unknown='2026-12-22T12:00:00Z') {
+  const file=claimedFile(lease);
+  const task=file.tasks[0];
+  const order={task_id:task.task_id,title:task.title,version:1,receiver:'role-a',phase,
+    attempt_id:task.currentRun!.attempt_id,waiting_for:[],deliveries:[],questions:0};
+  file.project.engineering=true;
+  file.draft={project_id:'p1',stage:'ACTIVE',board:{project_status:'ACTIVE',orders:[order],
+    roles:{'role-a':'Worker'},requests:[],messages:[]}} as unknown as FileData['draft'];
+  task.order=order;
+  if(phase==='DONE'){task.status='DONE';task.verifiedAcceptance=true;task.currentRun!.status='COMPLETED';}
+  return file;
+}
+
+it.each([
+  ['CLAIMED','已领取 / 待开工',true,false],
+  ['RUNNING','执行中 / 工单状态',true,false],
+  ['SUBMITTED','待独立复核',false,false],
+  ['DONE','已验收',false,true],
+] as const)('shows trusted board %s distinctly, without inferring model work', (phase,label,active,accepted)=>{
+  const result=projectDisplay(boardFile(phase));
+  expect(result.tasks[0]).toMatchObject({status:label,active,accepted});
+  expect(result.counts?.active).toBe(active?1:0);
+  expect(result.counts?.accepted).toBe(accepted?1:0);
+  if(active)expect(result.agents[0].status).toBe(label);
+});
+
+it('never infers formal start without a verified board; expired and mismatched claims stay nonactive',()=>{
+  const file=claimedFile('2026-12-22T12:00:00Z');
+  expect(projectDisplay(file).tasks[0].status).toBe('已领取 / 租约有效');
+  for(const phase of ['CLAIMED','RUNNING']){
+    const expired=projectDisplay(boardFile(phase,'2026-12-22T10:55:00Z'));
+    expect(expired.tasks[0]).toMatchObject({active:false,status:'领单记录 / 当前执行未核实'});
+  }
+  const mismatch=boardFile('RUNNING');
+  mismatch.tasks[0].order={...mismatch.tasks[0].order!,attempt_id:'other'};
+  expect(projectDisplay(mismatch).tasks[0]).toMatchObject({active:false,status:'领单记录 / 当前执行未核实'});
+});

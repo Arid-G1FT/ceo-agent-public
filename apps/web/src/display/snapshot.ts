@@ -2,8 +2,9 @@ import { accepted, agentLabel, claimOf, ticketStage, type FileData } from '../of
 import { eventName } from '../recordLabels';
 
 export type DisplayState = 'fresh' | 'stale' | 'denied' | 'empty' | 'loading';
-export type DisplayTask = { id: string; title: string; status: string; active: boolean; accepted: boolean; review?: string; node?: string };
-export type DisplayAgent = { id: string; title: string; profile: string; parent?: string | null; active: boolean; status: string; tasks: DisplayTask[] };
+type WorkPhase = 'CLAIMED' | 'RUNNING';
+export type DisplayTask = { id: string; title: string; status: string; active: boolean; accepted: boolean; review?: string; node?: string; workPhase?: WorkPhase };
+export type DisplayAgent = { id: string; title: string; profile: string; parent?: string | null; active: boolean; status: string; tasks: DisplayTask[]; workPhase?: WorkPhase };
 export type DisplayEvent = { id: string; type: string; time: string; title: string; at: string; node?: string };
 export type DisplaySnapshot = {
   state: DisplayState; project: string; checked: string | null;
@@ -33,6 +34,8 @@ function timestamp(raw: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 const integer = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const activeLabel = (phase?: WorkPhase) => phase === 'RUNNING' ? '执行中 / 工单状态'
+  : phase === 'CLAIMED' ? '已领取 / 待开工' : '已领取 / 租约有效';
 
 // A bounded, explicit projection. Never pass host identities, provider-session identifiers,
 // credentials, raw event payloads, grant tokens, prompts, comments or artifacts to the iframe.
@@ -40,30 +43,45 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
   const visible = file.tasks.filter(t => !t.archived);
   const nodes = file.nodes.filter(n => !n.proposedActor);
   const liveProject = file.project.status === 'ACTIVE' && !file.draft?.revoked
-    && file.draft?.reason !== 'NATIVE_DISCONNECTED';
+    && file.draft?.reason !== 'NATIVE_DISCONNECTED'
+    && (!file.draft?.native || ['CONNECTED','BUSY'].includes(file.draft.native.status));
+  const board=file.draft?.board;
   const checkedAt = timestamp(file.checked);
   const tasks = visible.map(t => {
     const stage = ticketStage(file, t);
     const claim = claimOf(file, t.currentRun);
     const claimedAt = timestamp(claim?.created_at);
     const expiresAt = timestamp(t.currentRun?.lease_expires_at);
+    // A live host lease proves a claim, not start. Only the current engineering
+    // board's uniquely bound order (same receiver/attempt/phase) supplies the
+    // formal start fact; never infer a board phase from a bare RUNNING attempt.
+    const rows=board?.orders.filter(o=>o.task_id===t.task_id);
+    const row=rows?.length===1?rows[0]:undefined;
+    const boardMatches=!!row&&!!t.order&&!!row.attempt_id&&!!row.receiver
+      && board?.project_status===file.project.status&&file.draft?.project_id===file.project.project_id
+      && row.attempt_id===t.currentRun?.attempt_id&&row.attempt_id===t.order.attempt_id
+      && row.receiver===t.order.receiver&&row.phase===t.order.phase&&Object.hasOwn(board.roles,row.receiver);
+    const formalPhase:WorkPhase|undefined=boardMatches&&(row.phase==='CLAIMED'||row.phase==='RUNNING')
+      ?row.phase:undefined;
     const active = liveProject && stage.tone === 'taken' && !!claim
       && t.currentRun?.status === 'RUNNING' && checkedAt !== undefined
       && claimedAt !== undefined && claimedAt <= checkedAt
-      && expiresAt !== undefined && expiresAt > checkedAt;
+      && expiresAt !== undefined && expiresAt > checkedAt
+      && ((!board&&!t.order)||formalPhase!==undefined);
     const review = t.currentRun?.review;
-    return { id: t.task_id, title: clean(t.title), status: active ? '已领取 / 租约有效' : stage.tone === 'taken'
+    return { id: t.task_id, title: clean(t.title), status: active ? activeLabel(formalPhase) : stage.tone === 'taken'
       ? '领单记录 / 当前执行未核实' : stage.label,
-      active, accepted: accepted(t), node: t.node_id,
+      active, accepted: accepted(t), node: t.node_id, workPhase:active?formalPhase:undefined,
       review: accepted(t) ? '已验收' : review ? '有复核记录 / 待核验' : undefined,
     };
   });
   const agents = nodes.map(n => {
     const bound = tasks.filter(t => t.node === n.node_id);
+    const workPhase:WorkPhase|undefined=bound.some(t=>t.workPhase==='RUNNING')?'RUNNING':bound.some(t=>t.workPhase==='CLAIMED')?'CLAIMED':undefined;
     return { id: n.node_id, title: clean(agentLabel(n.title) || '职责节点'), profile: clean(n.runtime_profile),
       parent: n.parent_node_id, active: bound.some(t => t.active),
-      status: bound.some(t => t.active) ? '已领取 / 租约有效' : bound.length ? '当前无执行回执' : '已登记 / 无工单',
-      tasks: bound,
+      status: bound.some(t => t.active) ? activeLabel(workPhase) : bound.length ? '当前无执行回执' : '已登记 / 无工单',
+      tasks: bound,workPhase,
     };
   });
   const taskByAttempt = new Map(visible.flatMap(t => t.runs.map(r => [r.attempt_id, t] as const)));
