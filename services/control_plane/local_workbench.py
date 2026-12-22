@@ -397,6 +397,9 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
                 require(grant(key, current) is access, "verify the project window", 403)
                 return workbench_roles.message(db, pid, workbench_roles.OWNER, body)
 
+    from . import outcome_observations
+    outcome_observations.install(app, window, grant, connected)
+
     from .planning import staffing_evidence
 
     @app.post("/api/v1/workbench/projects/{pid}/staffing-preview")
