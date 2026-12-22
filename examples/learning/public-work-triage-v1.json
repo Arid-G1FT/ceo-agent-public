@@ -1,0 +1,20 @@
+{
+  "format": "kernel-rule-candidate/v1",
+  "family": "work-triage/v1",
+  "family_sha256": "4442b63d243c347377305c8ba10f4afc9ed479c3af9401a7905c691edf39b6d5",
+  "development_cases": [
+    "question-normal",
+    "incident-urgent"
+  ],
+  "program": {
+    "rules": [
+      {
+        "when": {
+          "urgency": "urgent"
+        },
+        "then": "attention"
+      }
+    ],
+    "otherwise": "queue"
+  }
+}
