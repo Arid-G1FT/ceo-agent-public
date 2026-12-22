@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { runHelper as dsh } from '../client.js'
-import { runHelper as codex } from '../../../plugins/ceo-agent/server/client.js'
+import { runHelper as dsh } from '../../../dsh-plugin/ceo-agent/client.js'
+import { runHelper as codex } from '../server/client.js'
 
 test('two native launchers invoke separate local helpers; unknown address never grants execution', async () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
