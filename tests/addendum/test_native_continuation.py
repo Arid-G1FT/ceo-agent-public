@@ -8,7 +8,7 @@ from fastapi import HTTPException
 import pytest
 
 from services.control_plane.native_planning import command
-from tests.addendum.test_native_execution import ready, state, take
+from tests.addendum.test_native_execution import finish_manager, ready, state, take
 from tests.addendum.test_owner_session import install
 from tests.addendum.test_reviewed_dispatch import pilot
 
@@ -104,6 +104,35 @@ def test_wrong_or_unsettled_binding_cannot_resume(ready, tmp_path, monkeypatch, 
         probe(ready, row, pid="different-project" if bad == "project" else None,
               tid=ready.last if bad == "task" else None)
     assert not ready.db.list("attempts") and not ready.called
+
+
+@pytest.mark.parametrize("change", ["unavailable", "changed", "read_budget"])
+def test_historical_acceptance_is_not_a_current_upstream_pass(ready, tmp_path, monkeypatch, tools, change):
+    from services.control_plane import round_receipts
+    finish_manager(ready)
+    run, _ = scope(ready, tmp_path, monkeypatch, tools)
+    original = run("codex-plugin")
+    manager = next(o for o in original["orders"] if o["task_id"] == ready.first)
+    assert manager["steps"]["independent_review"]["status"] == "RECORDED"
+    worker = next(o for o in original["orders"] if o["task_id"] == ready.last)
+    assert probe(ready, worker)["status"] == "CURRENT_BINDING_VERIFIED"
+    artifact = ready.db.get("artifacts", manager["steps"]["submission"]["ref"])
+    data = Path(artifact["storage_path"])
+    if change == "read_budget":
+        monkeypatch.setattr(round_receipts, "read_budget", lambda focused=False: {"files": 0, "bytes": 0})
+    elif change == "unavailable":
+        data.rename(data.with_suffix(".offline"))
+    else:
+        data.write_text("changed synthetic submission", encoding="utf-8")
+    cursor = ready.db.events(ready.pid)["latest_cursor"]
+    checked = run("dsh-plugin")
+    drift = next(o for o in checked["orders"] if o["task_id"] == ready.first)
+    assert drift["steps"]["independent_review"]["status"] in ("CONFLICT", "UNVERIFIED")
+    assert not drift["resume_ref"] and "historical_review_ref" not in drift
+    with pytest.raises(HTTPException) as error:
+        probe(ready, worker)
+    assert error.value.status_code == 409
+    assert ready.db.events(ready.pid)["latest_cursor"] == cursor
 
 
 def test_unknown_host_or_old_service_cannot_claim_anything(tools):

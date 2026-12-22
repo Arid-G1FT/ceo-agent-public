@@ -1,9 +1,35 @@
 """Read-only continuity preflight; never transfer an agent's seat or authorization."""
 import hashlib
 
-from services.control_plane import native_dispatch, native_parallel, planning, workbench_owner, workbench_roles
+from services.control_plane import native_dispatch, native_parallel, planning, round_receipts, workbench_owner, workbench_roles
 from services.control_plane.host_common import get
 from services.control_plane.planning import delivery, require
+
+
+def current_inputs(db, state, task, board):
+    """Recheck only the selected order and its upstream graph, sharing one finite read budget."""
+    pid = state["project_id"]
+    rows = {row["task_id"]: row for row in board}
+    budget = round_receipts.read_budget(focused=True)
+    todo, seen = [task["task_id"]], set()
+    while todo:
+        tid = todo.pop()
+        if tid in seen:
+            continue
+        require(len(seen) < 128 and tid in rows and tid in state["bindings"],
+                "order dependencies not fully verifiable", 409)
+        seen.add(tid)
+        original = get(db, "tasks", tid)
+        require(original["project_id"] == pid, "dependency belongs to another project", 409)
+        trail = round_receipts.order_trail(db, pid, state["engineering"], rows[tid], state["bindings"][tid], budget)
+        steps = trail["steps"]
+        require(steps["dispatch"]["status"] == "RECORDED" and
+                all(s["status"] in ("RECORDED", "MISSING") for s in steps.values()),
+                "current evidence unverified; inspect original order", 409)
+        if tid != task["task_id"]:
+            require(original["status"] == "DONE" and steps["independent_review"]["status"] == "RECORDED",
+                    "upstream pass is not currently verified", 409)
+        todo.extend(original["dependencies"])
 
 
 def check(db, team, state, expected, task_id):
@@ -31,11 +57,12 @@ def check(db, team, state, expected, task_id):
     native_dispatch.verify_approval(db, state)
     binding = state["bindings"][task_id]
     delivery.authority(db, task, binding["handoff"]["receiver"])
-    order = next((o for o in workbench_roles.board(db, team.pid, state["spec"]["lead"])["orders"]
-                  if o["task_id"] == task_id), None)
+    board = workbench_roles.board(db, team.pid, state["spec"]["lead"])["orders"]
+    order = next((o for o in board if o["task_id"] == task_id), None)
     require(order and not order["hold"] and not order["waiting_for"]
             and order["phase"] in ("DISPATCHED", "CLAIMED", "RUNNING", "SUBMITTED", "RETURNED", "REWORK_REQUESTED"),
             "order not on an active continuation path", 409)
+    current_inputs(db, state, task, board)
     return {"status": "CURRENT_BINDING_VERIFIED", "project_id": team.pid, "task_id": task_id,
             "version": state["version"], "write_performed": False, "next": "USE_EXISTING_NATIVE_CONTROLS",
             # Only the already-bound private coordinator sees the original task context.

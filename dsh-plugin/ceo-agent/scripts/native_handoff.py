@@ -88,7 +88,7 @@ def preview(payload, adapter, base, read=None):
         for row in orders:
             row["resume_ref"] = (hashlib.sha256(f"{snapshot}:{row['task_id']}:{row['attempt_id'] or ''}".encode()).hexdigest()
                                  if snapshot and row["steps"]["dispatch"]["status"] == "RECORDED" and
-                                 all(step["status"] not in ("CONFLICT", "UNKNOWN") for step in row["steps"].values()) else None)
+                                 all(step["status"] in ("RECORDED", "MISSING") for step in row["steps"].values()) else None)
         return {**out, "status": "PREVIEW", "version": version,
                 "iteration_id": iteration, "intent": {"status": _step(trail.get("intent"))["status"],
                 "ref": iteration or _step(trail.get("intent"))["ref"]},
