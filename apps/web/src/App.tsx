@@ -52,9 +52,9 @@ function StatePanel({ loading, error, empty, children, onRetry }: { loading?: bo
   return children;
 }
 
-function useProjects() {
-  return useQuery({ queryKey: ['projects'], queryFn: async () => {
-    const data = await api<Project[] | { items: Project[] }>('/api/v1/projects');
+function useProjects(verifyOnEntry = false) {
+  return useQuery({ queryKey: ['projects'], refetchOnMount:verifyOnEntry ? 'always' : true, queryFn: async ({signal}) => {
+    const data = await api<Project[] | { items: Project[] }>('/api/v1/projects',{signal,cache:'no-store'});
     const rows = Array.isArray(data) ? data : data?.items;
     if (!Array.isArray(rows) || rows.some(row => !row?.project_id || !row.title || !row.status))
       throw new Error('项目列表结构异常，请核对 Kernel 版本。');
@@ -528,6 +528,27 @@ export default function App() {
   return <Console />;
 }
 
+// A directory URL identifies a requested object, never its authority or project type.
+function DirectoryDestination({focus, surface}: {focus:Focus; surface:'decision'|'delivery'}) {
+  const registry=useProjects(true);
+  const online=useOnline();
+  if (!online || registry.isError || !focus.project || !focus.id) return <Unavailable />;
+  if (!registry.isSuccess || !registry.isFetchedAfterMount) return <p role="status">正在核对原项目与入口类型，请稍候。</p>;
+  const rows=registry.data.filter(p=>p.project_id===focus.project);
+  if (rows.length!==1) return <Unavailable />;
+  const project=rows[0], meta=project.metadata;
+  // Real ordinary project records have a metadata object without the engineering key.
+  // Missing/malformed metadata is unknown, not a downgrade to an ordinary project.
+  if (!meta || typeof meta!=='object' || Array.isArray(meta)) return <Unavailable />;
+  const engineering=Object.prototype.hasOwnProperty.call(meta,'engineering');
+  if (engineering && (!meta.engineering || typeof meta.engineering!=='object' || Array.isArray(meta.engineering))) return <Unavailable />;
+  if (surface==='delivery') return focus.kind==='asset' && (engineering || !focus.round)
+    ? <DeliveryPage projectId={project.project_id} focus={focus} engineering={engineering}/> : <Unavailable />;
+  if (engineering) return ['role','message','order','approval'].includes(focus.kind)
+    ? <Engineering project={project} focus={focus}/> : <Unavailable />;
+  return focus.kind==='decision' && !focus.round ? <DecisionsPage projectId={project.project_id} focus={focus}/> : <Unavailable />;
+}
+
 function Console() {
   const { projectsQuery, projects, projectId, setProjectId, params } = useProjectSelection();
   const focus=readFocus(params);
@@ -556,8 +577,8 @@ function Console() {
         <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} projectsLoading={projectsQuery.isLoading} />} />
         <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage projectId={projectId} project={project} events={events} connection={connection} />} />
         <Route path={directoryPath} element={<DirectoryPage projects={projects} loading={projectsQuery.isLoading} />} />
-        <Route path="/decisions" element={focus && project?.metadata?.engineering ? <Engineering key={JSON.stringify(focus)} project={project} focus={focus}/> : engineering || <DecisionsPage key={projectId} projectId={projectId} focus={focus} />} />
-        <Route path="/delivery" element={<DeliveryPage key={projectId} projectId={projectId} focus={focus} engineering={!!project?.metadata?.engineering} />} />
+        <Route path="/decisions" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="decision"/> : engineering || <DecisionsPage key={projectId} projectId={projectId}/>} />
+        <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId}/>} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />
         <Route path="/workspace/:section" element={<WorkspacePage />} />
         <Route path="*" element={<Navigate to="/briefing" replace />} />

@@ -61,6 +61,10 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
         pid = p.lab.post("/api/v1/projects", {"title": title, "goal": "Synthetic decision"})["project_id"]
         refusal = p.lab.post("/api/v1/decisions", {"project_id": pid,"requested_action": {"title":"Local choice"}})
         return pid, refusal["decision_id"]
+    ordinary = p.lab.project(dict(key="ordinary-evidence"))
+    host = p.lab.cap("directory-ordinary-worker")
+    claimed = p.lab.claim(ordinary.tasks["ordinary-evidence"],host)
+    ordinary_asset = p.lab.submit(claimed, name="ordinary-record.md")["artifact_ids"][0]
     x, dx = normal("Decision project A")
     y, dy = normal("Decision project B")
     app = create_app()
@@ -85,7 +89,7 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
             assert server.started
             env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","TEMP","TMP","LOCALAPPDATA","USERPROFILE","PLAYWRIGHT_BROWSERS_PATH") if k in os.environ}
             import json
-            env.update(DIRECTORY_FIXTURE=json.dumps(dict(url=f"http://127.0.0.1:{port}",a=p.pid,b=q.pid,stale=r.pid,old=signed["artifact_ids"][0],stale_receipt=stale_receipt,ma=a["id"],mb=b["id"],asset=submission["artifact_ids"][0],order=p.first,manager=p.ids["developer"],x=x,dx=dx,y=y,dy=dy)))
+            env.update(DIRECTORY_FIXTURE=json.dumps(dict(url=f"http://127.0.0.1:{port}",a=p.pid,b=q.pid,stale=r.pid,old=signed["artifact_ids"][0],stale_receipt=stale_receipt,ma=a["id"],mb=b["id"],asset=submission["artifact_ids"][0],order=p.first,manager=p.ids["developer"],ordinary=ordinary.id,ordinary_asset=ordinary_asset,x=x,dx=dx,y=y,dy=dy)))
             subprocess.run(["node","e2e/directory-browser.mjs"],cwd=root,env=env,timeout=120,check=True)
         finally:
             server.should_exit=True

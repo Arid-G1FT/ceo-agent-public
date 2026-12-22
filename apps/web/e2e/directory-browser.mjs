@@ -37,6 +37,42 @@ try {
   await expect(row(f.stale).getByText(/当前证据待核对/)).toBeVisible();
   await expect(row(f.stale).getByRole('link',{name:'record.md'})).toHaveCount(0);
   const old='/delivery?'+new URLSearchParams({project:f.stale,focus:'asset',id:f.old,round:JSON.stringify([null,f.stale_receipt])});
+  // Cold deep link: delay ONLY the genuine registry response. The real artifact API
+  // can already return the stale row. Nothing may mount the ordinary download in between.
+  const race=await c.newPage(), registry='**/api/v1/projects';
+  let held, release;
+  const observed=new Promise(r=>held=r), barrier=new Promise(r=>release=r);
+  await race.addInitScript(()=>{
+    window.observedDownloads=[];
+    const record=node=>{
+      if (node instanceof Element && (node.matches('a[download]') || node.querySelector('a[download]'))) window.observedDownloads.push(true);
+    };
+    new MutationObserver(ms=>ms.forEach(m=>{if(m.type==='attributes') record(m.target); else m.addedNodes.forEach(record);})).
+      observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['download']});
+  });
+  await race.route(registry,async route=>{const response=await route.fetch();held();await barrier;await route.fulfill({response});});
+  await race.goto(url(old)); await observed;
+  try {
+    const found=await race.evaluate(async ({project,id})=>{
+      const r=await fetch('/api/v1/projects/'+encodeURIComponent(project)+'/artifacts');
+      const body=await r.json(); return r.ok && body.some(a=>a.artifact_id===id);
+    },{project:f.stale,id:f.old}); assert.equal(found,true);
+    await expect(race.getByText(/正在核对原项目与入口类型/)).toBeVisible();
+    await expect(race.locator('main a[download],main form,main .decision-actions,main #project-questions')).toHaveCount(0);
+    assert.deepEqual(await race.evaluate(()=>window.observedDownloads),[]);
+  } finally {release();}
+  await expect(race.getByText(/无法确认这是本项目本轮/)).toBeVisible();
+  assert.deepEqual(await race.evaluate(()=>window.observedDownloads),[]);
+  await race.unroute(registry);
+  await race.route(registry,r=>r.fulfill({status:403,contentType:'application/json',body:'{"detail":"denied"}'}));
+  await race.reload(); await expect(race.locator('.global-alert')).toBeVisible();
+  await expect(race.locator('main a[download],main form,main .decision-actions,main #project-questions')).toHaveCount(0);
+  await race.unroute(registry); await race.locator('.global-alert button').click();
+  await expect(race.getByText(/无法确认这是本项目本轮/)).toBeVisible(); assert.deepEqual(await race.evaluate(()=>window.observedDownloads),[]);
+  await race.close();
+  const generic='/delivery?'+new URLSearchParams({project:f.ordinary,focus:'asset',id:f.ordinary_asset,round:''});
+  await page.goto(url(generic)); await expect(page.getByRole('heading',{name:'ordinary-record.md'})).toBeVisible();
+  await expect(page.locator('a[download]')).toHaveCount(1); // Existing ordinary route; never click it.
   await page.goto(url(old)); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
   await expect(page.getByRole('link',{name:/下载/})).toHaveCount(0);
   await page.goto(url(listing+'?view=assets'));
