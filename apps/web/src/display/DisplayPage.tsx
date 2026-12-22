@@ -1,0 +1,155 @@
+import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams, NavLink } from 'react-router-dom';
+import { inaccessible, readFile, readProjects, type FileData } from '../office/records';
+import { emptyDisplay, projectDisplay, type DisplaySnapshot } from './snapshot';
+import vendor from './cyberdaddy-v2.html?raw';
+import scriptUrl from './cyberdaddy-v2.js?url';
+import './display.css';
+
+type Detail = { kind: 'task' | 'agent' | 'event'; id: string };
+const readOnly = { networkMode:'always', retry:false, gcTime:0, refetchOnWindowFocus:false, refetchOnReconnect:false } as const;
+// The real Kernel forbids inline JavaScript. Reuse its existing same-origin CSP;
+// the opaque child permits exactly the built static display script, no fetches.
+const frameHtml = (live:boolean) => {
+  const url=new URL(scriptUrl,window.location.origin).href;
+  return vendor.replace('CEO_SCRIPT_URL',url).replace('CEO_SCRIPT_POLICY',url)
+    .replace('CEO_RUNTIME_MODE',live?'kernel':'demo');
+};
+
+export default function DisplayPage(){
+  const [params,setParams] = useSearchParams();
+  const queryClient=useQueryClient();
+  const [demo,setDemo]=useState(false);
+  const [rechecking,setRechecking]=useState(false);
+  const [detail,setDetail]=useState<Detail|null>(null);
+  const [detailOpen,setDetailOpen]=useState(false);
+  const frame=useRef<HTMLIFrameElement>(null);
+  const latest=useRef<DisplaySnapshot>(emptyDisplay());
+  const invalidatedFile=useRef<FileData|null>(null);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const requestedId=params.get('project')||'';
+  const list=useQuery({...readOnly,queryKey:['display','projects'],queryFn:({signal})=>readProjects(signal),
+    // A file query owns normal polling. If no file can run, recover a transient
+    // list failure/empty roster at low frequency; do not automatically retry denial.
+    refetchInterval:q=>demo||inaccessible(q.state.error)?false:
+      q.state.error||!q.state.data?.some(p=>!requestedId||p.project_id===requestedId)?15000:false,
+  });
+  const rosterDenied=inaccessible(list.error);
+  const projects=rosterDenied?[]:list.data||[];
+  const id=rosterDenied?'':requestedId||projects[0]?.project_id||'';
+  const project=projects.find(p=>p.project_id===id);
+  const file=useQuery({...readOnly,queryKey:['display','file',id],queryFn:async({signal})=>{
+      // The roster query owns both results AND errors. A background roster denial
+      // must immediately clear names in the picker, not just the selected file.
+      // A successful just-completed roster read may be shared for at most one second.
+      const freshProjects=await queryClient.fetchQuery({...readOnly,queryKey:['display','projects'],
+        queryFn:({signal:rosterSignal})=>readProjects(rosterSignal),staleTime:1000});
+      if(signal.aborted)throw signal.reason;
+      const current=freshProjects.find(p=>p.project_id===id);
+      if(!current)throw new Error('Project no longer listed');
+      return readFile(current,signal);
+    },
+    enabled:!demo&&!!project&&!list.error, refetchInterval:q=>inaccessible(q.state.error)?false:15000});
+  const failure=list.error||file.error;
+  // Keep a healthy last-checked snapshot while a normal poll is in flight.
+  // A failed authorization/data read, however, invalidates precisely that prior
+  // snapshot until a new complete read succeeds (not just roster recovery).
+  if(failure&&file.data)invalidatedFile.current=file.data;
+  const needsNewFile=!!file.data&&invalidatedFile.current===file.data;
+  // A denied or wrong-project response immediately clears the projection; a network
+  // failure displays only the age of the last verified snapshot, never its active counts.
+  const snapshot:DisplaySnapshot= inaccessible(failure) || (!project&&!!id&&list.isSuccess)
+    ? emptyDisplay('denied')
+    : failure || rechecking || needsNewFile ? emptyDisplay('stale',file.data?.checked||null)
+    : !project ? emptyDisplay(list.isSuccess?'empty':'loading')
+    : file.data?.project.project_id===id ? projectDisplay(file.data)
+    : emptyDisplay();
+  latest.current=snapshot;
+  function send(){
+    if(!demo) frame.current?.contentWindow?.postMessage({type:'ceo-display-snapshot',snapshot:latest.current},'*');
+  }
+  useEffect(()=>{
+    send();
+    if(snapshot.state!=='fresh'){setDetail(null);setDetailOpen(false);return;}
+    if(detail&&!(detail.kind==='agent'?snapshot.agents.some(a=>a.id===detail.id)
+      :detail.kind==='task'?snapshot.tasks.some(t=>t.id===detail.id)
+      :snapshot.events.some(e=>e.id===detail.id))){
+      setDetail(null);setDetailOpen(false);
+    }
+  },[snapshot.state,snapshot.checked,id,demo]);
+  useEffect(()=>{setDetail(null);setDetailOpen(false);},[id,demo]);
+  useEffect(()=>{
+    function receive(e:MessageEvent){
+      if(e.source!==frame.current?.contentWindow||e.origin!=='null'||demo) return;
+      if(e.data?.type==='ceo-display-ready'){send();return;}
+      const d=e.data as Partial<Detail>&{type?:string};
+      const s=latest.current;
+      if(d.type!=='ceo-display-select'||s.state!=='fresh'||typeof d.id!=='string')return;
+      if((d.kind==='agent'&&s.agents.some(a=>a.id===d.id))
+        ||(d.kind==='task'&&s.tasks.some(t=>t.id===d.id))
+        ||(d.kind==='event'&&s.events.some(x=>x.id===d.id))){
+        setDetail({kind:d.kind,id:d.id});setDetailOpen(true);
+      }
+    }
+    window.addEventListener('message',receive); return ()=>window.removeEventListener('message',receive);
+  },[demo,id]);
+  useEffect(()=>{
+    if(detailOpen&&!dialog.current?.open)dialog.current?.showModal();
+    else if(!detailOpen&&dialog.current?.open)dialog.current.close();
+  },[detailOpen]);
+  function pick(value:string){setParams(value?{project:value}:{});setDetailOpen(false);}
+  async function refresh(){
+    setRechecking(true);
+    try {
+      const current=await list.refetch();
+      if(current.isSuccess&&current.data.some(p=>p.project_id===id)&&!demo)await file.refetch();
+    } finally {setRechecking(false);}
+  }
+  const a=detail?.kind==='agent'?snapshot.agents.find(x=>x.id===detail.id):undefined;
+  const t=detail?.kind==='task'?snapshot.tasks.find(x=>x.id===detail.id):undefined;
+  const e=detail?.kind==='event'?snapshot.events.find(x=>x.id===detail.id):undefined;
+  const base=id?'?project='+encodeURIComponent(id):'';
+  const status=demo?'DEMO · 模拟数据，不是 Kernel 状态':snapshot.state==='fresh'
+    ? 'Kernel 只读快照 · 核实 '+new Date(snapshot.checked!).toLocaleTimeString('zh-CN',{hour12:false})
+    : snapshot.state==='stale'?'状态陈旧 / 连接失败，最后核实 '+(snapshot.checked?new Date(snapshot.checked).toLocaleTimeString():'—')
+    : snapshot.state==='denied'?'项目不可访问 / 权限未核实':snapshot.state==='empty'?'暂无项目':'正在核实 Kernel 状态';
+  return <main className="ceo-display-page">
+    <header className="ceo-display-toolbar">
+      <NavLink to={'/briefing'+base}>← 返回工作台</NavLink>
+      <label>项目 <select aria-label="大屏项目" value={id} onChange={e=>pick(e.target.value)} disabled={demo||inaccessible(list.error)}>
+        {!project&&<option value={id}>{id?'当前项目不可用':'暂无项目'}</option>}
+        {projects.map(p=><option value={p.project_id} key={p.project_id}>{p.title}</option>)}
+      </select></label>
+      <div role="group" aria-label="大屏数据模式">
+        <button type="button" aria-pressed={!demo} onClick={()=>setDemo(false)}>Kernel</button>
+        <button type="button" aria-pressed={demo} onClick={()=>setDemo(true)}>原版 DEMO</button>
+      </div>
+      <button type="button" onClick={()=>void refresh()} disabled={demo||list.isFetching||file.isFetching}>重新核实</button>
+      <button type="button" onClick={()=>{setDetail(null);setDetailOpen(true);}} disabled={demo||snapshot.state!=='fresh'}>全部记录</button>
+      <output className={'ceo-display-source '+snapshot.state} role={snapshot.state==='denied'||snapshot.state==='stale'?'alert':'status'}>{status}</output>
+    </header>
+    <iframe key={(demo?'demo':'kernel')+id+(snapshot.state==='denied'?'/denied':'')} ref={frame} title={demo?'Cyber Daddy v2 original simulation':'Cyber Daddy v2 Kernel read-only display'}
+      srcDoc={frameHtml(!demo)} sandbox="allow-scripts" allowFullScreen onLoad={send} className="ceo-display-frame"/>
+    <footer className="ceo-display-footer">Visual design: Cyber Daddy / 赛博老爸 · MIT v2.0.0 · CEO Agent 数据适配 ·
+      {demo?' 模拟演示':' 所有实际数据取自 Kernel；未知指标不估算；动画暂停不暂停项目'}
+    </footer>
+    {snapshot.state==='fresh'&&!demo&&<details className="ceo-display-accessible"><summary>可访问记录列表 · {snapshot.tasks.length} 个工单 / {snapshot.agents.length} 个职责</summary>
+      <div><h2>职责</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'agent',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status}</button>)}</div>
+      <div><h2>工单</h2>{snapshot.tasks.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'task',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status}</button>)}</div>
+      {!snapshot.tasks.length&&<p>无正式工单</p>}
+    </details>}
+    <dialog ref={dialog} className="ceo-display-dialog" aria-label="Kernel 真实记录" onClose={()=>setDetailOpen(false)}>
+      <button type="button" className="ceo-display-close" onClick={()=>setDetailOpen(false)}>关闭</button>
+      <h1>{a?.title||t?.title||e?.type||'Kernel 真实记录'}</h1>
+      {a&&<><p>{a.profile} · {a.status}</p><h2>绑定工单</h2>{!a.tasks.length&&<p>无正式工单</p>}
+        {a.tasks.map(x=><button key={x.id} onClick={()=>setDetail({kind:'task',id:x.id})}>{x.title} · {x.status}</button>)}</>}
+      {t&&<><p>工单编号：{t.id}</p><p>状态：{t.status}</p><p>验收：{t.accepted?'已验收':t.review||'尚未验证'}</p></>}
+      {e&&<><p>事件编号：{e.id}</p><p>时间：{e.at}</p><p>{e.title}</p></>}
+      {!a&&!t&&!e&&<><h2>职责</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>setDetail({kind:'agent',id:x.id})}>{x.title}</button>)}
+        <h2>工单</h2>{snapshot.tasks.map(x=><button key={x.id} onClick={()=>setDetail({kind:'task',id:x.id})}>{x.title} · {x.status}</button>)}
+        <h2>事件</h2>{snapshot.events.map(x=><button key={x.id} onClick={()=>setDetail({kind:'event',id:x.id})}>{x.time} · {x.type}</button>)}</>}
+      <p><NavLink to={'/workspace/office'+base+(base?'&':'?')+'page=project'}>查看完整项目及工单</NavLink> · <NavLink to={'/decisions'+base}>前往原授权入口</NavLink></p>
+    </dialog>
+  </main>
+}
