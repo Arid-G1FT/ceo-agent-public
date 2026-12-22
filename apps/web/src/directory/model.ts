@@ -25,8 +25,8 @@ export function pendingDecision(d: Decision, project: string) {
 }
 export function validBoard(d: Draft, project: string) {
   const b=d?.board;
-  const trail=(b as (typeof b & {receipt_trail?:{schema:number;project_id:string;iteration_id:string|null}}))?.receipt_trail;
-  if (trail && (trail.schema!==1 || trail.project_id!==project || trail.iteration_id!==(d.iteration?.id ?? null))) return false;
+  const trail=(b as (typeof b & {receipt_trail?:{schema:number;project_id:string;iteration_id:string|null;approval?:{status:string}}}))?.receipt_trail;
+  if (trail && (trail.schema!==1 || trail.project_id!==project || trail.iteration_id!==(d.iteration?.id ?? null) || trail.approval?.status==='CONFLICT')) return false;
   return d?.project_id===project && Number.isSafeInteger(d.version) && typeof d.revoked==='boolean' &&
     !!b && !!b.roles && typeof b.roles==='object' && !Array.isArray(b.roles) && Object.values(b.roles).every(s=>typeof s==='string') &&
     typeof b.project_status==='string' && Array.isArray(b.messages) && b.messages.every(m=>!!m && !!m.id && typeof m.sender==='string' && typeof m.target==='string' && !!m.status) &&

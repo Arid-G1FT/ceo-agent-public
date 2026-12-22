@@ -58,11 +58,13 @@ function ProjectRows({p,view,online}:{p:Project;view:Section;online:boolean}) {
   } else if(view==='team') content=<p>无工程角色通讯录。<Link to={link('/workspace/organization')}>查看本项目组织</Link></p>;
   else if(d && b) {
     const rows=b.messages.filter(needsOwner), approval=d.approval;
+    const followUps=b.orders.filter(o=>!['DONE','CANCELLED'].includes(o.phase) && (o.hold ||
+      ['DISPATCHED','RETURNED','REWORK_REQUESTED','SUBMITTED'].includes(o.phase)));
     content=<>{!rows.length && !approval && <p>本轮未查到待你处理的问答或批准项，不代表项目已完成。</p>}
       <ul>{approval && <li><Link to={href(id,'approval',approval.digest,token(d))}>核对本轮批准范围</Link></li>}
       {rows.map(m=><li key={m.id}><Link to={href(id,'message',m.id,token(d))}>{m.sender==='OWNER'?'确认答复':'答复原问题'} · {b.roles[m.sender==='OWNER'?m.target:m.sender]||'原成员'} · {m.id.slice(0,8)}</Link></li>)}</ul>
-      {b.orders.some(o=>o.hold || o.phase==='REWORK_REQUESTED' || o.phase==='SUBMITTED') && <details><summary>可能需要跟进的工单（不计为待批准）</summary><ul>
-        {b.orders.filter(o=>(o.hold || o.phase==='REWORK_REQUESTED' || o.phase==='SUBMITTED')&&!['DONE','CANCELLED'].includes(o.phase)).map(o=><li key={o.task_id}><Link to={href(id,'order',o.task_id,token(d))}>{o.title}</Link> · {b.roles[o.receiver]||'负责人待核对'} · {o.phase}</li>)}</ul></details>}</>;
+      {followUps.length>0 && <details><summary>可能需要跟进的工单（不计为待批准）</summary><ul>
+        {followUps.map(o=><li key={o.task_id}><Link to={href(id,'order',o.task_id,token(d))}>{o.title}</Link> · {b.roles[o.receiver]||'负责人待核对'} · {o.phase}</li>)}</ul></details>}</>;
   } else {
     const rows=(q.data?.decisions||[]).filter(x=>pendingDecision(x,id));
     content=rows.length?<ul>{rows.map(x=><li key={x.decision_id}><Link to={href(id,'decision',x.decision_id)}>{String(x.requested_action?.title||x.reason||x.decision_type)} · {x.decision_id.slice(0,8)}</Link></li>)}</ul>:<p>本项目暂无未处理决策，不代表项目已完成。</p>;

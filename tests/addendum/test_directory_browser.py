@@ -87,6 +87,8 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
     assert p.db.get("decisions",dy)["status"] == "PENDING"
     assert originals[0] == p.db.get("planning_cases",p.pid)["authorization"]
     assert p.db.get("planning_cases",q.pid)["revoked"]
+    assert p.db.get("planning_cases",q.pid)["engineering"]["requests"][q.first]["status"] == "CLAIM_REQUESTED"
+    assert not p.db.get("tasks",q.first)["attempt_ids"]
     assert len(p.db.list("tasks")) == before_tasks
     case=p.db.get("planning_cases",p.pid)
     assert case["engineering"]["returns"][submission["attempt_id"]]["text"]=="Isolated correction"

@@ -55,7 +55,12 @@ try {
   await page.getByRole('button',{name:'提交问题'}).click();
   await expect(page.getByText('Question for B only',{exact:true})).toBeVisible();
   await inbox();
-  const choice=await row(f.x).getByRole('link',{name:/Local choice/}).getAttribute('href');
+  await row(f.b).getByText(/可能需要跟进的工单/).click();
+  await row(f.b).locator('a[href*="focus=order"]').first().click();
+  await unlock.click();
+  const remind=page.getByRole('button',{name:'提醒本人领单'});
+  await remind.click(); await expect(remind).toBeDisabled();
+  await inbox(); const choice=await row(f.x).getByRole('link',{name:/Local choice/}).getAttribute('href');
   await row(f.x).getByRole('link',{name:/Local choice/}).click();
   await page.getByRole('button',{name:'拒绝',exact:true}).click();
   await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
@@ -73,6 +78,6 @@ try {
   await page.goto(cross.href); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
   await inbox(); await expect(row(f.b).getByText(/授权已撤回/)).toBeVisible();
   await c.setOffline(true); await expect(page.getByText(/离线，无法核对各项目/)).toBeVisible();
-  assert.equal(writes.filter(p=>p.endsWith('/messages')).length,3);
+  assert.equal(writes.filter(p=>p.endsWith('/messages')).length,4);
   assert.equal(writes.filter(p=>p.endsWith('/reject')).length,1);
 } finally {await ctx.close();}
