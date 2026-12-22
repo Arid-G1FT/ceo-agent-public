@@ -176,9 +176,12 @@ def evaluate_steps(steps, cases):
 
 @router.post("/learning/candidates", status_code=201)
 def create_candidate(body: CandidateInput):
+    return _create_candidate(Store(), body)
+
+
+def _create_candidate(db, body):
     if body.asset_type != "playbook" or body.risk not in ("read_only", "approval_required"):
         raise HTTPException(422, "only versioned playbook candidates are supported")
-    db = Store()
     if contains_secret(body.model_dump()) or any(step not in STABLE_STEPS + ["drop_names"] for step in body.proposed_steps):
         raise HTTPException(422, "unsupported or sensitive learning input")
     scope = scope_for(db, body.project_id, body.asset_key, body.owner_id)
@@ -198,12 +201,15 @@ def create_candidate(body: CandidateInput):
 
 @router.post("/evaluation-suites", status_code=201)
 def create_suite(body: SuiteInput):
+    return _create_suite(Store(), body)
+
+
+def _create_suite(db, body):
     kinds = {case.get("kind") for case in body.cases}
     if not {"typical", "failure", "boundary", "security", "missing"}.issubset(kinds):
         raise HTTPException(422, "suite requires typical, failure, boundary, security and missing cases")
     if contains_secret(body.model_dump()) or any(not isinstance(case.get("input"), list) or not ("expected" in case or "expected_error" in case) for case in body.cases):
         raise HTTPException(422, "malformed or sensitive evaluation cases")
-    db = Store()
     value = {**body.model_dump(), "suite_id": new_id(), "version": 1, "schema_version": "evaluation-suite/v2",
              "cases": body.cases + GUARD_CASES, "guard_version": "customer-cleaning/v1",
              "scope": scope_for(db, body.project_id, body.asset_key, body.owner_id)}
