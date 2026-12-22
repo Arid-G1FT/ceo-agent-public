@@ -61,6 +61,7 @@ export async function loadCloudProjectClient() {
 
 export function runHelper(args, options = {}) {
   const env = { ...process.env, ...options.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+  if (args[0] === 'host' && args[1] === 'continuation-preview') env.CEO_AGENT_PLUGIN_SOURCE = 'codex-plugin'
   validateApi(env)
   const home = projectHome(env)
   const script = path.join(home, 'dsh-plugin', 'ceo-agent', 'scripts', 'ceo_agent.py')

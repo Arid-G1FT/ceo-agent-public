@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { api, errorMessage } from './api';
 
+import type { Focus } from './directory/model';
+
 type Order = {
   task_id: string; title: string; version: number; receiver: string; phase: string;
   attempt_id?: string; waiting_for: string[]; deliveries: string[]; questions: number;
@@ -58,13 +60,14 @@ export function nativeFailureLabel(code?: string | null) {
 }
 
 export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil, available, headers, refresh,
-  communication, onEnded, disconnected = false, readOnly = false }: {
+  communication, onEnded, focus, disconnected = false, readOnly = false }: {
+  focus?: Focus;
   disconnected?: boolean; readOnly?: boolean; communication?: Communication; onEnded: () => void;
   data: Board; url: string; unlocked: boolean; unlockedUntil?: string | null;
   available: boolean; headers: Record<string,string>; refresh: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Record<string,string>>({});
-  const [target, setTarget] = useState('');
+  const [target, setTarget] = useState(focus?.kind==='role' ? focus.id : '');
   const [notice, setNotice] = useState('');
   const pending = useRef(new Map<string,string>());
   const act = useMutation({
@@ -94,9 +97,11 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
     maxLength={2000} onChange={e => setDraft({...draft, [name]: e.target.value})} />;
   const participants = Object.entries(data.roles).filter(([key]) => key !== 'OWNER');
   const ledger = data.execution;
+  const orders=focus ? data.orders.filter(o=>focus.kind==='order' && o.task_id===focus.id):data.orders;
+  const messages=focus ? data.messages.filter(m=>focus.kind==='message' ? m.id===focus.id : focus.kind==='role' && ((m.sender===focus.id && m.target==='OWNER') || (m.sender==='OWNER' && m.target===focus.id))) :data.messages;
   const issue = nativeFailureLabel(ledger?.failure);
   return <>
-    {!readOnly && ledger && <>
+    {!focus && !readOnly && ledger && <>
       <p>原生执行已请求 {ledger.requests} 次 · 已计入预算 {ledger.charged} tokens，其中 {ledger.unmeasured} 按缺测预留计入</p>
       {(ledger.isolated_reviews ?? (ledger.isolated_review ? [ledger.isolated_review] : [])).map(r =>
         <p key={r.task}>已隔离中断的独审 · 工单 {r.task} · 用量未知，保留 {r.reserved} 预留量。该次请求无有效结论。</p>)}
@@ -111,9 +116,9 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
         : ledger.blocked ? <p role="alert">执行预算不足，已停在当前工单。需核对预算与用量。</p>
         : ledger.status === 'REJECTED' && <p role="alert">{data.roles[ledger.actor] ?? '原执行人 ' + ledger.actor.slice(0, 12)} 最近一次操作未通过校验，须核对当前状态后继续。</p>}
     </>}
-    {!!data.orders.length && <>
+    {!!orders.length && <>
       <h2>{readOnly ? '只读工单进度' : '正式工单'} · 验收通过 {data.orders.filter(o => o.phase === 'DONE').length} / {data.orders.length}</h2>
-      <ol>{data.orders.map(o => <li key={o.task_id}>
+      <ol>{orders.map(o => <li key={o.task_id}>
         <strong>{o.title} · {data.roles[o.receiver] ?? (o.phase === 'DONE' ? '原执行人 ' + o.receiver.slice(0, 12) : '执行人待核对')} · v{o.version}</strong> <span>{phase[o.phase] || o.phase}</span>
         {!!o.waiting_for.length && <p>等待 {o.waiting_for.map(id => data.orders.find(t => t.task_id === id)?.title || id).join('、')}</p>}
         {o.hold && <p role="alert">暂停执行 · 复议 {o.hold}</p>}
@@ -144,7 +149,7 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
         {communication === 'VERIFIED' && <button className="button secondary" disabled={busy}
           onClick={() => act.mutate({action:'lock'})}>结束本窗口沟通</button>}</p>}
       {disconnected && !completed && <p>原生通道未连接，接续前暂停新提问、答复、确认、退回和领单提醒。</p>}
-      {unlocked && !!data.archived_messages?.length && <details>
+      {!focus && unlocked && !!data.archived_messages?.length && <details>
         <summary>原团队问答 · 只读留档 {data.archived_messages.length} 条</summary>
         <p>原席位已更换，记录保留原状态。未解决的问题请向当前人员重新提问。</p>
         <ol>{data.archived_messages.map(m => <li key={m.id}>
@@ -160,14 +165,14 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
             onClick={() => act.mutate({action:'unlock'})}>{communication ? '恢复本人身份' : '本人验证并解锁沟通'}</button>
         </>}
       </p> :
-        !completed && !disconnected && <form onSubmit={e => { e.preventDefault(); act.mutate({action:'ask', target, text:draft.ask}); }}>
-          <label>提问对象　<select value={target} onChange={e => setTarget(e.target.value)}>
+        (!focus || focus.kind==='role') && !completed && !disconnected && <form onSubmit={e => { e.preventDefault(); act.mutate({action:'ask', target, text:draft.ask}); }}>
+          <label>提问对象　<select value={target} disabled={focus?.kind==='role'} onChange={e => setTarget(e.target.value)}>
             <option value="">选择角色</option>{participants.map(([id,name]) => <option key={id} value={id}>{name}</option>)}
           </select></label>{editor('ask','要问的问题')}
           <button className="button primary" disabled={!target || busy || !draft.ask?.trim()}>提交问题</button>
         </form>}
       {unlocked && notice && <p role="status">{notice}</p>}
-      {unlocked && <ol>{[...data.messages].sort((a, b) => messagePriority(a) - messagePriority(b)).map(m => {
+      {unlocked && <ol>{[...messages].sort((a, b) => messagePriority(a) - messagePriority(b)).map(m => {
         const ref = {message_id: m.id, task_id: m.task_id};
         return <li key={m.id}>
           <strong>{data.roles[m.sender]} → {data.roles[m.target]} · {messageState[m.status]}</strong>

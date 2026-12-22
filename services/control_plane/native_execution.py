@@ -65,6 +65,12 @@ def _capacity(db, state, row, actor):
     return node, remaining
 
 
+def check_capacity(db, state, row, actor):
+    node, remaining = _capacity(db, state, row, actor)
+    require(remaining is None or remaining > 0, "approved execution budget exhausted", 403)
+    return node, remaining
+
+
 def _pending(entry):
     return (entry["status"] in ("OVER_LIMIT", "RESERVED", "RECONCILE") or entry.get("conflict", False)
             or ("dispatch" in entry and entry.get("failure") == "USAGE_AMBIGUOUS"))
@@ -126,8 +132,7 @@ def _book(db, state, actor, order, prompt, *, dispatch=None, wave=None):
         from .native_parallel import booking_allowed
         require(booking_allowed(state, actor, order, dispatch, wave),
                 "pending native usage or execution ceiling reached", 403)
-        node, remaining = _capacity(db, state, order, actor)
-        require(remaining is None or remaining > 0, "approved execution budget exhausted", 403)
+        node, remaining = check_capacity(db, state, order, actor)
         if wave and remaining is not None:
             remaining = min(remaining, state["spec"]["budget"]["max_call_tokens"])
         prompt["tokens_left"] = remaining

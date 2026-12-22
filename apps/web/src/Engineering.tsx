@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from './api';
 import type { EventRecord, Project } from './api';
+import { available as validFocus, type Focus } from './directory/model';
+import { Unavailable, useOnline } from './directory/State';
 import { ProjectBrief } from './ProjectBrief';
 import { nativeFailureLabel, OrderBoard, type Board, type Communication } from './OrderBoard';
 import { TeamIteration, type Iteration } from './TeamIteration';
@@ -468,7 +470,8 @@ function useValidWindow(expiresAt?: string | null) {
   return expiration !== expired && expiration > Date.now();
 }
 
-export function Engineering({ project, brief }: { project: Project; brief?: {events:EventRecord[]; live:boolean} }) {
+export function Engineering({ project, brief, focus }: { project: Project; brief?: {events:EventRecord[]; live:boolean}; focus?:Focus }) {
+  const online=useOnline();
   const key = ['workbench', project.project_id];
   const url = base + '/' + encodeURIComponent(project.project_id);
   const query = useQueryClient();
@@ -521,6 +524,16 @@ export function Engineering({ project, brief }: { project: Project; brief?: {eve
       board: concealed(current.board),
     });
   };
+  const orderBoard=data.board && <OrderBoard key={url + '/' + (data.communication && windowValid ? data.unlocked_until : '')}
+      data={data.board} focus={focus} url={url} unlocked={!!data.unlocked && windowValid} readOnly={revoked}
+      unlockedUntil={data.unlocked_until} communication={data.communication} onEnded={endSession}
+      disconnected={!!data.native && !['CONNECTED', 'BUSY'].includes(data.native.status)}
+      headers={windowHeaders} available={!!data.owner_available} refresh={() => query.invalidateQueries({ queryKey: key })} />;
+  if (focus) {
+    if (!online || !isFetchedAfterMount || error || revoked || focus.project!==project.project_id || !validFocus(data,focus)) return <Unavailable />;
+    return <section className="panel engineering" aria-label="目录原项"><h1>{project.title}</h1><p>项目 {project.project_id} · {focus.kind==='role' ? data.board!.roles[focus.id] : focus.id}</p>
+      {focus.kind==='approval' ? <ScopeReview key={focus.id} approval={data.approval} available={!!data.owner_available} url={url} refresh={()=>query.invalidateQueries({queryKey:key})}/> : orderBoard}</section>;
+  }
   return <section className="panel engineering" aria-label="工程工作台">
     <span className="eyebrow">工程项目 · {project.project_id} · v{data.version}</span>
     <h1>{project.title}</h1>
@@ -558,11 +571,7 @@ export function Engineering({ project, brief }: { project: Project; brief?: {eve
       data={implementation} url={url} available={!!data.owner_available} onRevoked={markRevoked}
       refresh={() => query.invalidateQueries({queryKey: key})} /> :
       data.receipt && <p>机主批准回执 · {data.receipt.digest.slice(0, 12)} · {new Date(data.receipt.verified_at).toLocaleString()}</p>}
-    {data.board && <OrderBoard key={url + '/' + (data.communication && windowValid ? data.unlocked_until : '')}
-      data={data.board} url={url} unlocked={!!data.unlocked && windowValid} readOnly={revoked}
-      unlockedUntil={data.unlocked_until} communication={data.communication} onEnded={endSession}
-      disconnected={!!data.native && !['CONNECTED', 'BUSY'].includes(data.native.status)}
-      headers={windowHeaders} available={!!data.owner_available} refresh={() => query.invalidateQueries({ queryKey: key })} />}
+    {orderBoard}
     {revoked ? <p role="alert">已撤销，禁止继续执行。</p> : data.stage === 'SCOPING' && <>
       <p className="inline-alert neutral">已登记 · 规划草案 · 尚未授予执行权限</p>
       <form onSubmit={e => { e.preventDefault(); save.mutate(); }}>
