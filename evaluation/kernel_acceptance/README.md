@@ -1,0 +1,16 @@
+# Kernel acceptance protocol v1
+
+This is a development evaluation, not a benchmark claim. Input, rubric, fault classes, human metrics, comparison conditions and split are frozen in `protocol-v1.json`. The public learning pack consists of two offline artifacts: an index and a companion note; each must be inspected against its own original by someone other than the submitter. A successful technical check never means that an owner accepted the deliverable.
+
+| Layer | What is observable | Boundary |
+| --- | --- | --- |
+| Deterministic contracts | Scope, participant/vote handling, state transitions, isolation and idempotency in disposable stores | Synthetic roles, replies and clocks where fixtures provide them |
+| Isolated integration | Run a fresh Kernel, read the same work order over real loopback HTTP and, when enabled, its compiled workbench in Chromium; compare phases to original actions | Fixture-backed actions, not a real owner or host hierarchy |
+| Faults | Denied sandbox capability, interrupted model, lost lead, expired lease, duplicate action, stale and cross-project evidence | Mark cross-host recovery unknown unless actually witnessed; do not relabel a fixture as a model interruption in production |
+| Real host and production | Watch a real host dispatch root → lead → at least two workers; inspect actual original artifacts and independent review. In a separate consented production trial, compare with manually coordinated Codex conversations | Not run by CI. Never credit a web page produced outside the Kernel |
+
+**Freeze and compare.** Before opening either arm, record an independent task ID, material/rubric digests, revision, OS, host/build, settings, budget, clock policy, stop rule and allowed actions. Keep participants' workspaces separate. The public case is disclosed development data, not held out. An independent steward must commit the digest of *unseen* inputs and rubric before candidate selection, keep the cases out of the development repo, and reveal only once. A published hash without independent custody or timing establishes neither. Do not erase failed, missing or inconclusive attempts. If the implementation changes, keep the original result and use a fresh holdout.
+
+**Human comparison.** The baseline is a person using separate Codex conversations, copying handoffs and checking status themselves. Compare against a Kernel team on the same task/settings; do not compare competing ADEs. Measure explicit launch to bound start, actual manual confirmations, active owner minutes (union of recorded intervals), repeat explanations, manual pastes/context switches and progress queries. Pair first/final quality, skipped work, rework and recovery with real provider cost. No proxy minutes, assumed zeros or token-based time savings. Include the denominator for state agreement. A knowledge system, paper or software project counts in the production tier only with its own scoped end-to-end Kernel evidence and consent; none of these projects is included as public input.
+
+**Compatibility.** `scripts/check_trial_evidence.py` remains the existing offline three-arm evidence checker. Its A/B/C labels and schema do **not** describe this two-arm human baseline; never relabel a run to make it fit. Use it unchanged for compatible archived inputs; even matching metadata is not authenticated production proof.

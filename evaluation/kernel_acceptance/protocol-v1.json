@@ -1,0 +1,67 @@
+{
+  "protocol": 1,
+  "split": "public_development",
+  "scenario": "two-artifacts",
+  "task": "Create a short public index and a separately reviewed companion note for an offline learning pack.",
+  "artifacts": [
+    "offline index",
+    "offline companion note"
+  ],
+  "arms": [
+    "manual_multi_codex_handoffs",
+    "kernel_root_lead_workers"
+  ],
+  "required_stages": [
+    "registered",
+    "scope_approved_once",
+    "dispatched",
+    "claimed",
+    "started",
+    "submitted",
+    "independently_reviewed",
+    "owner_accepted"
+  ],
+  "faults": [
+    "sandbox_denied",
+    "model_interrupted",
+    "lease_expired",
+    "lead_disconnected",
+    "duplicate_order",
+    "stale_evidence",
+    "cross_project",
+    "cross_host"
+  ],
+  "metrics": {
+    "launch_seconds": "first explicit project request to first worker START; require linked timestamped source events",
+    "active_owner_minutes": "observed non-overlapping active human intervals; wallpaper, model time and page-open time excluded",
+    "manual_confirmations": "distinct actual owner confirmations (not a simulated verifier)",
+    "repeat_explanations": "observed duplicate explanations of an unchanged decision",
+    "progress_queries": "owner-initiated progress checks",
+    "manual_pastes": "observed user transfers of context",
+    "context_switches": "observed user switches between task surfaces",
+    "state_mismatch": "number of comparable UI/receipt stages disagreeing; report denominator",
+    "recovery": "time and outcome from injected interruption until same authorized work resumes",
+    "quality": "first and final artifact rubric, independent inspection, remaining omissions and rework",
+    "cost": "observed input/output tokens and cash by arm; missing is not zero"
+  },
+  "controls": [
+    "same frozen task/materials and rubric",
+    "record host, software revisions, model, reasoning, tools, permissions, limits and environment before both arms",
+    "one scheduled round/arm; counterbalance order across independent tasks",
+    "do not share solutions/workspace; freeze stop budget/start/stop conditions; preserve all failures and partials",
+    "no comparison to other ADE products"
+  ],
+  "acceptance": [
+    "project id persists from registration through delivery",
+    "distinct root and lead; at least two distinct workers and separate reviewer for real-host acceptance",
+    "dispatch, claim, actual start, artifact submission and independent review have separately bound receipts",
+    "one scope confirmation for unchanged scope; return/rework, independent review and final owner acceptance remain distinct",
+    "out-of-scope, stale and cross-project evidence never apply; replay never duplicates work",
+    "real human effort requires observed, consented human activity and comparable quality across arms"
+  ],
+  "holdout": {
+    "policy": "independent steward freezes fresh unseen task inputs, acceptance rubric and scoring environment before implementation is selected; store commitment only; one reveal and one scored run per arm",
+    "status": "NOT_RUN",
+    "retest": "Do not tune against or silently rerun a revealed holdout. Record failure, move case to development, register a fresh held-out case."
+  }
+}
