@@ -24,6 +24,7 @@ function validateApi(env) {
 
 export function runHelper(args, options = {}) {
   const env = { ...process.env, ...options.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+  if (args[0] === 'host' && args[1] === 'continuation-preview') env.CEO_AGENT_PLUGIN_SOURCE = 'dsh-plugin'
   delete env.CEO_AGENT_DSH_HOST_PROOF
   validateApi(env)
   const home = projectHome(env)

@@ -124,6 +124,11 @@ def order_trail(db, pid, work, order, binding, budget=None):
         else:
             stages["submission"] = step("CONFLICT", "ARTIFACT_EVIDENCE_MISMATCH")
     rid = order.get("review_id")
+    if not rid and stages["submission"]["status"] == "RECORDED":
+        from .submission_originals import check
+        status, reason = check(db, task, attempt, claim, asset_rows, evidence_rows,
+                               budget if budget is not None else read_budget())
+        stages["submission"] = step(status, reason, artifacts[0] if status == "RECORDED" else None)
     if rid:
         receipt = record(db, "host_reviews", rid)
         if historical_pass(receipt, aid, rid):

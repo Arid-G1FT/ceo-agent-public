@@ -168,6 +168,9 @@ def v2_request(kind, action, payload):
     """Explicit contract actions only; never a generic network/proxy tool."""
     if not isinstance(payload, dict):
         raise ValueError("payload must be a JSON object")
+    if kind == "host" and action == "continuation-preview":
+        from native_handoff import preview
+        return preview(payload, os.environ.get("CEO_AGENT_PLUGIN_SOURCE"), api_base())
     if action.startswith("draft-") and os.environ.get("CEO_AGENT_PLUGIN_SOURCE") != "codex-plugin":
         raise ValueError("Local draft actions require the Codex plugin")
     routes = {
