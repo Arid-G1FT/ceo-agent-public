@@ -42,3 +42,7 @@ A person who did not author or tune the candidate holds the undisclosed inputs a
 3. `reveal --dir <dir> --seal-sha <original-seal-digest> --candidate-sha <candidate-receipt-digest> --inputs <file> --rubric <file>` in the unchanged clean checkout. A mismatch or interrupted reveal is retained, never rewritten; do not copy or delete the directory to try again. A successful digest match permits independent scoring; **it is not itself a trial or a score**. Only then run each pre-registered arm once and retain original measurements, failures and the independent verdict outside the repository.
 
 This utility records bytes and chronology, not the identity of the custodian, a trustworthy wall clock, a legally signed attestation, or whether someone copied a directory. Independently retained commitments and a separate reviewer are required. No holdout contents, production use or owner-effort results ship with this repository.
+
+### Concrete development denominator
+
+The receipt starts with all **16** HTTP-only (or **17** browser-enabled) concrete pytest node IDs, including all six stale-evidence cases, individually unverified. An empty collection, deselection, skipped phase, missing result, duplicate collection/phase or unregistered case cannot turn the gate green. Fixture observations alone are insufficient. The unselected browser layer is recorded as NOT_RUN. A case rename or a new parameter requires an explicit reviewed inventory change; a green pytest exit code is not a replacement for matching the frozen set.

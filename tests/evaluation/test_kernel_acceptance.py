@@ -249,3 +249,70 @@ def test_independent_custody_keeps_failures_and_refuses_changed_candidate(tmp_pa
     assert len(holdout.reveal(other, pin, lock, a, b)) == 64
     stored = (other / "reveal.json").read_text()
     assert "DIGEST_MATCHED_NOT_SCORED" in stored and "public fixture only" not in stored and str(a) not in stored
+
+def test_frozen_browser_and_http_inventory_and_duplicate_reports():
+    from types import SimpleNamespace
+    from evaluation.kernel_acceptance.run import inventory, summarize, Capture, STALE_KEYS
+    assert len(STALE_KEYS) == 6
+    for browser, denominator in ((True, 17), (False, 16)):
+        _, groups = inventory(browser)
+        capture = Capture()
+        rows, counts = summarize(groups, capture)
+        assert counts["expected_count"] == len(counts["missing_reports"]) == denominator
+        assert list(rows["stale_evidence"]["cases"].values()) == ["NOT_VERIFIED"] * 6
+        assert rows["chromium"]["status"] == ("NOT_VERIFIED" if browser else "NOT_RUN")
+        for node in [n for nodes in groups.values() for n in nodes]:
+            capture.collected.append(node)
+            for phase in ("setup", "call", "teardown"):
+                capture.pytest_runtest_logreport(SimpleNamespace(
+                    nodeid=node, when=phase, outcome="passed", user_properties=[]))
+        first = groups["stale_evidence"][0]
+        capture.pytest_runtest_logreport(SimpleNamespace(nodeid=first, when="call",
+                                                       outcome="passed", user_properties=[]))
+        capture.collected.extend(["never-in-v1", first])
+        rows, counts = summarize(groups, capture)
+        assert counts["unexpected"] == ["never-in-v1"] and counts["duplicates"] == [first]
+        assert rows["stale_evidence"]["cases"][first] == "NOT_VERIFIED"
+        for repeated in ("failed", "passed"):
+            capture.pytest_runtest_logreport(SimpleNamespace(nodeid=first, when="call",
+                                                           outcome=repeated, user_properties=[]))
+        assert summarize(groups, capture)[0]["stale_evidence"]["cases"][first] == "FAIL"
+
+
+@pytest.mark.parametrize("mode", ["one-deselected", "none-collected", "one-skipped"])
+def test_cli_retains_all_expected_cases_on_deselection_or_skip(tmp_path, mode):
+    import sys
+    from evaluation.kernel_acceptance.run import CASES
+    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("PYTEST_CURRENT_TEST", None)
+    if mode == "one-deselected":
+        env["PYTEST_ADDOPTS"] = '-k "not turn_charge"'
+    elif mode == "none-collected":
+        env["PYTEST_ADDOPTS"] = "-k no_such_frozen_kernel_case"
+    else:
+        # Normal pytest skip, no test override and no model or production process.
+        plugin = tmp_path / "skip_one.py"
+        plugin.write_text("import pytest\ndef pytest_collection_modifyitems(items):\n"
+                          "    for item in items:\n"
+                          "        if item.nodeid.endswith('[turn_charge]'):\n"
+                          "            item.add_marker(pytest.mark.skip(reason='injected skip'))\n", encoding="utf-8")
+        env["PYTHONPATH"] = os.pathsep.join([str(tmp_path), env.get("PYTHONPATH", "")])
+        env["PYTEST_ADDOPTS"] = "-p skip_one"
+    output = tmp_path / "report.json"
+    completed = subprocess.run([sys.executable, "-B", "-m", "evaluation.kernel_acceptance.run", "--out", str(output)],
+                               cwd=ROOT, env=env, capture_output=True, timeout=100)
+    assert completed.returncode == 1, completed.stdout[-512:]
+    report = json.loads(output.read_bytes())
+    info = report["inventory"]
+    assert report["status"] == "NOT_VERIFIED" and info["expected_count"] == 16
+    assert report["checks"]["chromium"]["status"] == "NOT_RUN"
+    stale = report["checks"]["stale_evidence"]
+    dropped = CASES["stale_evidence"] + "[turn_charge]"
+    assert stale["status"] == "NOT_VERIFIED" and len(stale["cases"]) == 6
+    assert stale["cases"][dropped] == "NOT_VERIFIED"
+    if mode == "one-deselected":
+        assert info["deselected"] == info["missing_reports"] == [dropped]
+    elif mode == "none-collected":
+        assert len(info["missing_reports"]) == 16 and info["collected_count"] == 0
+    else:
+        assert info["collected_count"] == info["reported_count"] == 16 and not info["missing_reports"]

@@ -1,5 +1,6 @@
 """No-provider development gate. Run with python -m evaluation.kernel_acceptance.run."""
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import json
 import os
@@ -30,6 +31,20 @@ CASES = {
 }
 
 
+# Concrete v1 denominator, not the parameter list discovered by pytest on this run.
+# A rename, addition, omission or repeated phase is a reviewable mismatch, never an inferred pass.
+STALE_KEYS = ("missing_start", "other_turn", "start_time", "claim_time", "evidence_text", "turn_charge")
+
+
+def inventory(browser):
+    selectors = dict(CASES)
+    if browser:
+        selectors["chromium"] = SCENARIO + "::test_compiled_workbench"
+    groups = {key: [node] for key, node in selectors.items()}
+    groups["stale_evidence"] = [CASES["stale_evidence"] + "[" + tag + "]" for tag in STALE_KEYS]
+    return selectors, groups
+
+
 def time_now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -39,10 +54,24 @@ class Capture:
     def __init__(self):
         self.stages = {}
         self.observations = {}
+        self.collected = []
+        self.deselected = []
+        self.duplicates = set()
+
+    def pytest_collection_finish(self, session):
+        self.collected = [item.nodeid for item in session.items]
+
+    def pytest_deselected(self, items):
+        self.deselected.extend(item.nodeid for item in items)
 
     def pytest_runtest_logreport(self, report):
-        self.stages.setdefault(report.nodeid, {})[report.when] = (
-            "skipped" if getattr(report, "wasxfail", None) else report.outcome)
+        stages = self.stages.setdefault(report.nodeid, {})
+        if report.when in stages:
+            self.duplicates.add(report.nodeid)
+        value = "skipped" if hasattr(report, "wasxfail") else report.outcome
+        # A repeated success must not overwrite an already observed failure.
+        if stages.get(report.when) != "failed":
+            stages[report.when] = value
         for name, value in report.user_properties:
             if name == "kernel-observation":
                 self.observations[report.nodeid] = value
@@ -54,6 +83,41 @@ def outcome(stages):
     if stages == {"setup": "passed", "call": "passed", "teardown": "passed"}:
         return "PASS"
     return "NOT_VERIFIED"
+
+
+def summarize(groups, capture):
+    expected = [node for nodes in groups.values() for node in nodes]
+    if len(expected) != len(set(expected)):
+        raise ValueError("Frozen case inventory contains duplicate node IDs.")
+    selected = Counter(capture.collected)
+    skipped_selection = set(capture.deselected)
+    observed = set(capture.stages)
+    duplicates = sorted(set(capture.duplicates) | {k for k, n in selected.items() if n > 1})
+    unexpected = sorted((set(selected) | skipped_selection | observed) - set(expected))
+    rows = {}
+    for name, nodes in groups.items():
+        statuses = {}
+        for node in nodes:
+            value = outcome(capture.stages.get(node, {}))
+            if value != "FAIL" and (selected[node] != 1 or node in skipped_selection or node in duplicates):
+                value = "NOT_VERIFIED"
+            statuses[node] = value
+        values = set(statuses.values())
+        row = {"status": "FAIL" if "FAIL" in values else "PASS" if values == {"PASS"} else "NOT_VERIFIED",
+               "cases": statuses, "layer": "isolated_kernel" if name in ("loopback_http", "chromium") else "synthetic_contract"}
+        if row["layer"] == "isolated_kernel":
+            if nodes[0] in capture.observations:
+                row["observed"] = capture.observations[nodes[0]]
+            elif row["status"] == "PASS":
+                row["status"] = "NOT_VERIFIED"
+        rows[name] = row
+    if "chromium" not in groups:
+        rows["chromium"] = {"status": "NOT_RUN", "layer": "isolated_kernel"}
+    counts = {"expected_count": len(expected), "collected_count": len(capture.collected),
+              "reported_count": len(observed), "missing_selection": sorted(set(expected) - set(selected)),
+              "missing_reports": sorted(set(expected) - observed), "deselected": sorted(skipped_selection),
+              "duplicates": duplicates, "unexpected": unexpected}
+    return rows, counts
 
 
 def revision(*args):
@@ -73,9 +137,9 @@ def run(path, browser):
         raise ValueError("Store local receipts outside this checkout.")
     protocol = HERE / "protocol-v1.json"
     spec = read_frozen(protocol)
-    cases = dict(CASES)
-    if browser:
-        cases["chromium"] = SCENARIO + "::test_compiled_workbench"
+    cases, groups = inventory(browser)
+    capture = Capture()
+    initial, counts = summarize(groups, capture)
     report = {"schema": 1, "protocol_sha256": digest(protocol), "split": spec["split"],
               "revision": revision("rev-parse", "HEAD"),
               "dirty_at_start": bool(revision("status", "--porcelain")),
@@ -83,8 +147,8 @@ def run(path, browser):
               "started_at": time_now(), "status": "INTERRUPTED_OR_RUNNING",
               "real_host": "NOT_RUN", "cross_host_recovery": "NOT_RUN", "independent_holdout": "NOT_RUN",
               "manual_multi_codex": "NOT_RUN", "human_production": "NOT_RUN",
-              "real_world_metrics": {k: None for k in spec["metrics"]}, "effectiveness_claim": False}
-    capture = Capture()
+              "real_world_metrics": {k: None for k in spec["metrics"]}, "effectiveness_claim": False,
+              "checks": initial, "inventory": counts, "browser_required": browser}
     with path.open("x+", encoding="utf-8") as stream:
         def write():
             stream.seek(0)
@@ -101,24 +165,12 @@ def run(path, browser):
                                     *cases.values()], plugins=[capture]))
         finally:
             os.chdir(old)
-        rows = {}
-        for name, node in cases.items():
-            matching = {key: outcome(value) for key, value in capture.stages.items()
-                        if key == node or key.startswith(node + "[")}
-            status = ("FAIL" if "FAIL" in matching.values() else "PASS" if matching
-                      and set(matching.values()) == {"PASS"} else "NOT_VERIFIED")
-            row = {"status": status, "cases": matching, "layer": "isolated_kernel" if
-                   name in ("chromium", "loopback_http") else "synthetic_contract"}
-            if node in capture.observations:
-                row["observed"] = capture.observations[node]
-            elif name in ("chromium", "loopback_http") and status == "PASS":
-                row["status"] = "NOT_VERIFIED"
-            rows[name] = row
-        if not browser:
-            rows["chromium"] = {"status": "NOT_RUN", "layer": "isolated_kernel"}
-        ok = code == 0 and all(rows[k]["status"] == "PASS" for k in cases)
+        rows, counts = summarize(groups, capture)
+        ok = (code == 0 and not any(counts[k] for k in
+              ("missing_selection", "missing_reports", "deselected", "duplicates", "unexpected"))
+              and all(rows[k]["status"] == "PASS" for k in groups))
         report.update(finished_at=time_now(), status="SELECTED_DEV_CHECKS_PASSED" if ok else "NOT_VERIFIED",
-                      pytest_exit=code, checks=rows)
+                      pytest_exit=code, checks=rows, inventory=counts)
         write()
     return 0 if ok else 1
 
