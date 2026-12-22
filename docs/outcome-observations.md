@@ -8,4 +8,6 @@
 4. 可选 `human_minutes`（分钟）、`rework_count`（次）、`cost_minor_units`（货币最小单位，与三字母 `currency` 一起提供）。没量过时留空，不填零；估算值不要标成实测。`next_decision` 可为 PENDING、CONTINUE、ADJUST 或 STOP，只保存用户决定，不派单。不同指标若来源不同，分次记录。
 5. `GET .../outcomes` 返回按登记顺序的记录和未撤正的观察数。填错时新增 `WITHDRAW`，指定原观察 key 和撤正理由，再补一条新观察。原件和独审结论都保留。没有有效观察时状态为 `UNKNOWN`；即使有观察也不自动评价成败、计算收益或启动下一轮任务。
 
+读取时，`active_observation_count` 仅表示未撤正的历史条数。每行的 `current` 分别核验原交付和引用的实测资料，区分 VERIFIED/MISSING/UNVERIFIED/CONFLICT；机主报告或估计没有独立实测依据，`source_proof_status` 为 null。任一必要原件失效时，该行保留，但不计入 `currently_supported_observation_count` 或 `current_measurement_source_count`。若只剩这种记录则显示 `OBSERVATIONS_UNVERIFIED`，而不是有已验证的效果。每次读取最多核对 16 份不同回执，优先最新有效观察，超出部分不冒称已核实。恢复相符原件后读取即可恢复状态，不新增事件。
+
 所有写入要求现有本人核验窗口、同源请求、当前项目范围；项目号、模型名或窗口标识本身都不是写权限。完全离线的本机 SQLite 保存有限摘要；不上传资料，不存原文、联系人或共享链接。不要在摘要中放个人数据。示例回环测试只使用合成资料，不代表真实用户效果或 Windows Hello 真机验收。

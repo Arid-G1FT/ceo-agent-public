@@ -185,3 +185,91 @@ def test_fail_closed_stale_targets_and_grants(live, fault):
     result = api.post(path + "/outcomes", json=plan(proof), headers=h)
     assert result.status_code in (403, 409), result.text
     assert not p.db.list("outcome_records")
+
+@pytest.mark.parametrize("side", ["delivery", "source"])
+def test_history_is_immutable_but_read_checks_each_current_proof(live, tmp_path, side):
+    from pathlib import Path
+
+    p, api, path, h = live
+    base = path + "/outcomes"
+    delivery = accepted(*live)
+    measurement = accepted(*live, final=True)
+    assert api.post(base, json=plan(delivery), headers=h).status_code == 200
+    note = {"kind": "OBSERVE", "key": "actual-use", "plan": "window-one", "observed_at": now().isoformat(),
+            "source": "REFERENCED_MEASUREMENT", "source_record": measurement["target"], "result": "One case"}
+    assert api.post(base, json=note, headers=h).status_code == 200
+
+    def durable():
+        with p.db.connect() as conn:
+            return (conn.execute("SELECT MAX(cursor), COUNT(*) FROM events").fetchone()[:],
+                    p.db.list("outcome_records"), p.db.list("reviews"), p.db.list("tasks"))
+
+    saved = durable()
+    which, other = (("accepted_proof_status", "source_proof_status") if side == "delivery"
+                    else ("source_proof_status", "accepted_proof_status"))
+
+    def check(expected):
+        result = api.get(base, headers=h)
+        assert result.status_code == 200, result.text
+        board = result.json()
+        assert board["active_observation_count"] == 1
+        valid = expected == "VERIFIED"
+        assert board["currently_supported_observation_count"] == board["current_measurement_source_count"] == int(valid)
+        assert board["status"] == ("HAS_OBSERVATIONS" if valid else "OBSERVATIONS_UNVERIFIED")
+        row = next(r for r in board["ledger"] if r["record"]["key"] == "actual-use")
+        assert row["proof"] == delivery and row["source_proof"] == measurement
+        assert row["current"] == {which: expected, other: "VERIFIED",
+                                  "basis": "REFERENCED_MEASUREMENT" if valid else "UNVERIFIED"}
+        assert durable() == saved
+
+    check("VERIFIED")
+    proof = delivery if side == "delivery" else measurement
+    eid = proof["evidence_ids"][0]
+    initial = p.db.get("evidence", eid)
+    p.db.update("evidence", eid, {"statement": "changed statement"})
+    check("CONFLICT")
+    assert api.post(base, json=note | {"key": "different-note"}, headers=h).status_code == 409
+    assert durable() == saved
+    p.db.update("evidence", eid, {"statement": initial["statement"]})
+    check("VERIFIED")
+    aid = proof["target"]["artifact_id"]
+    original = Path(p.db.get("artifacts", aid)["storage_path"])
+    aside = tmp_path / "detached-original"
+    original.rename(aside)
+    try:
+        check("MISSING")
+    finally:
+        aside.rename(original)
+    check("VERIFIED")
+    original_bytes = original.read_bytes()
+    original.write_bytes(b"x" * 800001)
+    try:
+        check("UNVERIFIED")
+    finally:
+        original.write_bytes(original_bytes)
+    check("VERIFIED")
+    assert api.post(base, json={"kind": "WITHDRAW", "key": "w", "observation": "actual-use",
+                               "reason": "Incorrect population"}, headers=h).status_code == 200
+    board = api.get(base, headers=h).json()
+    assert board["status"] == "UNKNOWN" and board["active_observation_count"] == 0
+    assert board["ledger"][-2]["current"]["basis"] == "WITHDRAWN"
+
+
+def test_owner_reports_estimates_and_plans_are_not_measurements(live, monkeypatch):
+    from services.control_plane import outcome_observations as outcomes
+    p, api, path, h = live
+    base = path + "/outcomes"
+    target = accepted(*live)
+    assert api.post(base, json=plan(target), headers=h).status_code == 200
+    for i, source in enumerate(("OWNER_REPORT", "OWNER_ESTIMATE")):
+        note = {"kind": "OBSERVE", "key": str(i), "plan": "window-one", "observed_at": now().isoformat(),
+                "source": source, "result": "Operator summary"}
+        assert api.post(base, json=note, headers=h).status_code == 200
+    data = api.get(base, headers=h).json()
+    assert data["currently_supported_observation_count"] == 2 and data["current_measurement_source_count"] == 0
+    assert [r["current"]["basis"] for r in data["ledger"]] == ["PLAN_ONLY", "OWNER_REPORT", "OWNER_ESTIMATE"]
+    assert all(r["current"]["source_proof_status"] is None for r in data["ledger"])
+    monkeypatch.setattr(outcomes, "MAX_PROOF_CHECKS", 0)
+    limited = api.get(base, headers=h).json()
+    assert limited["status"] == "OBSERVATIONS_UNVERIFIED" and limited["active_observation_count"] == 2
+    assert all(r["current"]["accepted_proof_status"] == "UNVERIFIED" for r in limited["ledger"])
