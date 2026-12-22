@@ -6,7 +6,7 @@ This public release preserves the open-source code and synthetic checks. Private
 
 ## 在 Windows 启动
 
-从仓库根目录运行以下 PowerShell 命令。需要 Python 3.11 或更高版本、Node.js 24 或更高版本，以及 pnpm。
+从仓库根目录运行以下 PowerShell 命令。需要 Python 3.11 或更高版本、Node.js 24 或更高版本，以及 pnpm（本仓 CI 验证版本为 11.25.0）。
 
 首次试用请在没有其他工程 `CEO_AGENT_*` 配置的终端中启动。默认数据库位于当前工程的 `data/`；若终端已配置其他数据库，服务会对配置指向的库执行迁移、恢复未完成任务并检查到期计划。
 
@@ -17,7 +17,7 @@ pnpm --dir apps/web install --frozen-lockfile
 npm run dev
 ~~~
 
-在浏览器打开 `http://127.0.0.1:7100/`。API 健康检查位于 `http://127.0.0.1:8000/health`。本地开发启动器将两个服务绑定到回环地址，按 Ctrl+C 结束。第一次启动使用本机数据目录。
+在浏览器打开 `http://127.0.0.1:7100/`。API 健康检查位于 `http://127.0.0.1:8000/health`。本地开发启动器将两个服务绑定到回环地址，按 Ctrl+C 结束。第一次启动使用本机数据目录。这是 Windows **开发预览**，不会自动配置生产服务或发放实施权限。需要配对的编译版工作台、机主确认或回滚时，请使用[本机发布说明](docs/windows-workbench.md)；它需要已核对的项目登记和备份，不是空白电脑上的一键安装。
 
 ## 目录
 
