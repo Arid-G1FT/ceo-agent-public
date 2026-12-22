@@ -74,7 +74,7 @@ export function createCeoAgentServer({ v2 = false } = {}) {
     for (const kind of ['coordinator', 'host']) {
       activeDefinitions.push([`ceo_agent_${kind}`, kind === 'coordinator'
         ? '本机 CEO Agent 支持 session/thread/send/respond/memories/correct/briefing。先用 draft-info 核对 Dot 根协调者。明确启动本地项目时用 draft-intake 保存原文，再用 draft-start、draft-take、draft-answer、draft-status，按需会诊，独立审核后下发文本工单。宿主推理，不调用 Kimi。'
-        : 'V2 宿主团队：declare/team/plan/claim/submit/review/cancel。持租约使用 peers/send/inbox/ack/resolve/consume/workspace。宿主模型执行，Kernel 验收，禁止自评冒充独立评审。', {
+        : 'Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. V2 宿主团队：declare/team/plan/claim/submit/review/cancel。持租约使用 peers/send/inbox/ack/resolve/consume/workspace。宿主模型执行，Kernel 验收，禁止自评冒充独立评审。', {
         action: z.string(), payload: z.string().default('{}').describe('合同 JSON 对象字符串，见 V2 Skill'),
       }, args => [kind, args.action, '--payload', args.payload || '{}']])
     }

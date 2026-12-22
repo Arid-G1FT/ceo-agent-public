@@ -18,7 +18,7 @@ from services.coordinator.core import require_local
 
 class Request(Form):
     op: Literal["binding", "next", "next_ready", "run", "pause_run", "resume_run",
-                "reply", "board", "message", "resolve", "observe", "iteration", "renew_seats", "reconcile_request"]
+                "reply", "board", "message", "resolve", "observe", "iteration", "renew_seats", "reconcile_request", "continuation_check"]
     ticket: Key | None = None
     answer: dict | None = None
 
@@ -156,6 +156,13 @@ def command(team, body):
             require(request.ticket is None or request.ticket in case["bindings"], "unknown order", 403)
             # A reconnect is the only effect of this request. Never replay a model turn.
             return native_seats.renew(db, team, native_reconnect.current(case)["digest"])
+    if request.op == "continuation_check":
+        from .native_continuation import check
+        try:
+            with db.transaction():
+                return check(db, team, verify(db, team), request.answer, request.ticket)
+        except (KeyError, ValueError, TypeError, IndexError):
+            raise HTTPException(409, "continuation binding is incomplete or expired") from None
     state = verify(db, team)
     root = state["spec"]["lead"]
     if request.op == "board":

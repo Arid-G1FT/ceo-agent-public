@@ -1,0 +1,119 @@
+"""Isolated, real workbench reads and native root commands; no provider, real seats or owner prompts."""
+from copy import copy
+import importlib.util
+import json
+from pathlib import Path
+
+from fastapi import HTTPException
+import pytest
+
+from services.control_plane.native_planning import command
+from tests.addendum.test_native_execution import ready, state, take
+from tests.addendum.test_owner_session import install
+from tests.addendum.test_reviewed_dispatch import pilot
+
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "dsh-plugin/ceo-agent/scripts"
+
+
+@pytest.fixture
+def tools(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import native_handoff
+    spec = importlib.util.spec_from_file_location("continuation_helper", SCRIPTS / "ceo_agent.py")
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    return native_handoff, helper
+
+
+def scope(ready, tmp_path, monkeypatch, tools):
+    lib, helper = tools
+    http = install(tmp_path, ready.instance)
+    reads = []
+    def read(port, path):
+        assert port in (8000, 7100)
+        reads.append((port, path))
+        response = http.get(path, headers={"X-Workbench-View": "read"})
+        assert response.status_code == 200, response.text
+        return response.json()
+    monkeypatch.setattr(lib, "_read", read)
+    monkeypatch.setenv("CEO_AGENT_BASE_URL", "http://127.0.0.1:8000")
+    def run(source):
+        monkeypatch.setenv("CEO_AGENT_PLUGIN_SOURCE", source)
+        args = helper.build_parser().parse_args(["host", "continuation-preview", "--payload",
+                                                  json.dumps({"project_id": ready.pid})])
+        return helper.execute(args)
+    return run, reads
+
+
+def probe(p, row, pid=None, tid=None):
+    return command(p.team, {"op": "continuation_check", "ticket": tid or row["task_id"],
+                            "answer": {"project_id": pid or p.pid, "snapshot": row["resume_ref"]}})
+
+
+def test_two_adapters_resume_same_order_in_current_private_channel(ready, tmp_path, monkeypatch, tools):
+    run, reads = scope(ready, tmp_path, monkeypatch, tools)
+    cursor = ready.db.events(ready.pid)["latest_cursor"]
+    first, second = run("codex-plugin"), run("dsh-plugin")
+    assert first["adapter"] == "codex" and second["adapter"] == "dsh"
+    assert first["status"] == second["status"] == "PREVIEW", (first, second)
+    assert first["orders"] == second["orders"] and first["version"] == second["version"]
+    row = next(r for r in second["orders"] if r["task_id"] == ready.first)
+    assert row["resume_ref"] and first["approval"]["status"] == "RECORDED"
+    assert second["provider_execution"] == "NOT_RUN" and second["write_authority"] == "NONE"
+    assert second["owner_acceptance"]["status"] == "UNVERIFIED"
+    raw = json.dumps(second)
+    assert not any(k in raw for k in ("lease_id", "fencing_token", "provider_session_id", "storage_path",
+                                       state(ready)["engineering"]["receipt"]["digest"], ready.team.root))
+    assert len(reads) == 6
+    checked = probe(ready, row)
+    assert checked == probe(ready, row) and checked["status"] == "CURRENT_BINDING_VERIFIED"
+    assert checked["context"]["approved_scope"] == state(ready)["engineering"]["scope"]
+    assert not checked["write_performed"] and ready.db.events(ready.pid)["latest_cursor"] == cursor
+    # Same original order is acted on through its existing native path, never by the reader.
+    assert take(ready, "developer", {"action": "claim", "start": True})["phase"] == "RUNNING"
+    assert len(ready.db.list("attempts")) == 1
+    with pytest.raises(HTTPException):
+        probe(ready, row)
+    fresh = run("dsh-plugin")
+    new = next(r for r in fresh["orders"] if r["task_id"] == ready.first)
+    assert new["resume_ref"] != row["resume_ref"] and new["steps"]["start"]["status"] == "RECORDED"
+
+
+@pytest.mark.parametrize("bad", ["task", "project", "channel", "unsettled", "uncertain_call", "changed_scope", "expired"])
+def test_wrong_or_unsettled_binding_cannot_resume(ready, tmp_path, monkeypatch, tools, bad):
+    run, _ = scope(ready, tmp_path, monkeypatch, tools)
+    row = next(o for o in run("dsh-plugin")["orders"] if o["task_id"] == ready.first)
+    if bad == "channel":
+        other = copy(ready.team)
+        other.launch_ref = "different-host-private-channel"
+        ready.team = other
+    elif bad in ("unsettled", "uncertain_call", "changed_scope", "expired"):
+        current = state(ready)
+        if bad == "unsettled":
+            current["budget"]["reserved"] = 1
+        elif bad == "uncertain_call":
+            current["engineering"].setdefault("execution", []).append({"status": "RECONCILE"})
+        elif bad == "changed_scope":
+            current["engineering"]["scope"] += " Changed."
+        else:
+            current["spec"]["expires_at"] = "2020-01-01T00:00:00+00:00"
+        with ready.db.transaction():
+            ready.db.update("planning_cases", ready.pid, current)
+    with pytest.raises(HTTPException):
+        probe(ready, row, pid="different-project" if bad == "project" else None,
+              tid=ready.last if bad == "task" else None)
+    assert not ready.db.list("attempts") and not ready.called
+
+
+def test_unknown_host_or_old_service_cannot_claim_anything(tools):
+    lib, _ = tools
+    pid = "6743e6a1-0c1a-4ee6-a1cc-1185ace58229"
+    def unexpected(*args):
+        raise AssertionError("unsupported host must not make any connection")
+    def missing(*args):
+        return {}
+    assert lib.preview({"project_id": pid}, "unknown", "http://127.0.0.1:8000", unexpected)["status"] == "UNKNOWN"
+    assert lib.preview({"project_id": pid}, "codex-plugin", "http://127.0.0.1:8000", missing)["status"] == "UNKNOWN"
+    with pytest.raises(ValueError):
+        lib.preview({"project_id": pid, "identity": "bad"}, "dsh-plugin", "", unexpected)
