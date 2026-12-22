@@ -48,11 +48,11 @@ def check(db, task, attempt, order, assets, evidence, budget):
             budget["bytes"] -= len(data)
             del data
         return "RECORDED", "CURRENT_SUBMITTED_ORIGINALS"
-    except HTTPException as exc:
-        budget["bytes"] = 0  # a failed read may have consumed the entire allowance
-        if exc.status_code == 413:
-            return "UNVERIFIED", "VERIFICATION_BUDGET"
-        return "CONFLICT", "ORIGINAL_CHANGED_OR_UNAVAILABLE"
-    except (OSError, ValueError, KeyError, TypeError):
+    except governance.OriginalProofError as exc:
+        # Only a partial/failed read (or exceeding the bound) can exhaust bytes.
+        if exc.exhausts_budget:
+            budget["bytes"] = 0
+        return exc.proof_status, exc.reason
+    except (HTTPException, OSError, ValueError, KeyError, TypeError):
         budget["bytes"] = 0
-        return "UNVERIFIED", "ORIGINAL_CHANGED_OR_UNAVAILABLE"
+        return "UNVERIFIED", "SUBMISSION_RECEIPT_UNAVAILABLE"

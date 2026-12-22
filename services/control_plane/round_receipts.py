@@ -31,22 +31,18 @@ def current_review(db, pid, aid, rid, artifacts, evidence, budget, receipt):
             _, _, data = governance.reviewed(db, k, pid, max_bytes=budget["bytes"])
             budget["bytes"] -= len(data)
             del data
-    except HTTPException as exc:
-        if exc.status_code == 413:
-            # Preflight may have rejected without reading. Do not assign an
-            # unverified result to any remaining bytes in this polling pass.
+    except governance.OriginalProofError as exc:
+        # Only a partial/failed read (or exceeding the bound) can exhaust bytes.
+        if exc.exhausts_budget:
             budget["bytes"] = 0
-            return step("UNVERIFIED", "VERIFICATION_BUDGET")
+        return step(exc.proof_status, exc.reason)
+    except HTTPException as exc:
         if exc.detail == "accepted evidence no longer covers the submission":
             return step("CONFLICT", "REVIEWED_EVIDENCE_CHANGED")
-        if exc.detail in ("artifact digest mismatch", "file or owner differs from host submission", "accepted original is missing"):
-            if exc.detail == "artifact digest mismatch":
-                budget["bytes"] = 0  # full read failed; exact cost is not available
-            return step("CONFLICT", "ORIGINAL_CHANGED_OR_UNAVAILABLE")
         return step("UNVERIFIED", "REVIEW_NO_LONGER_VERIFIABLE")
-    except (OSError, KeyError, ValueError):
-        budget["bytes"] = 0  # bound even a partially failed read
-        return step("UNVERIFIED", "ORIGINAL_CHANGED_OR_UNAVAILABLE")
+    except (OSError, KeyError, TypeError, ValueError):
+        budget["bytes"] = 0
+        return step("UNVERIFIED", "REVIEW_NO_LONGER_VERIFIABLE")
     return step("RECORDED", "INDEPENDENT_PASS", rid)
 
 

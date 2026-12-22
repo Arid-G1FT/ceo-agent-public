@@ -327,32 +327,47 @@ def artifact_stamp(item):
         "artifact_id", "attempt_id", "name", "sha256", "version", "logical_artifact_id", "supersedes")})
 
 
+class OriginalProofError(HTTPException):
+    """An expected read failure, safe to project without copying a path or exception message."""
+    def __init__(self, http_status, detail, proof_status, reason, *, exhausts_budget=False):
+        super().__init__(http_status, detail)
+        self.proof_status, self.reason, self.exhausts_budget = proof_status, reason, exhausts_budget
+
+
 def host_artifact_bytes(item, attempt, task, *, max_bytes=None):
     root = Path(os.environ.get("CEO_AGENT_ARTIFACTS", "data/artifacts")).resolve()
     path = Path(item["storage_path"])
     aid = item["artifact_id"]
-    if max_bytes is not None and path.parent == root and path.name in (aid, aid + ".txt"):
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            raise HTTPException(404, "accepted original is missing") from None
-    # Isolated backup restoration uses the bare ID instead of the live .txt suffix.
+    # Never probe a missing file until the project, owner and expected location match.
     if (item["attempt_id"] != attempt["attempt_id"] or aid not in attempt["artifact_ids"]
             or item.get("project_id") != task["project_id"] or item.get("host_identity") != attempt["host_identity"]
-            or path.parent != root or path.name not in (aid, aid + ".txt")
-            or not path.is_file() or path.is_symlink() or path.resolve() != path or path.stat().st_nlink != 1):
-        raise HTTPException(409, "file or owner differs from host submission")
+            or path.parent != root or path.name not in (aid, aid + ".txt")):
+        raise OriginalProofError(409, "file or owner differs from host submission", "CONFLICT", "ORIGINAL_BINDING_MISMATCH")
     if max_bytes is None:
+        # Retain the existing non-workbench callers' failed-read behavior.
+        if not path.is_file() or path.is_symlink() or path.resolve() != path or path.stat().st_nlink != 1:
+            raise HTTPException(409, "file or owner differs from host submission")
         data = path.read_bytes()
     else:
-        if path.stat().st_size > max_bytes:
-            raise HTTPException(413, "artifact exceeds verification budget")
-        with path.open("rb") as stream:
-            data = stream.read(max_bytes + 1)
-        if len(data) > max_bytes:
-            raise HTTPException(413, "artifact exceeds verification budget")
+        reading = False
+        try:
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or path.is_symlink() or path.resolve() != path
+                    or info.st_nlink != 1):
+                raise OriginalProofError(409, "file or owner differs from host submission", "CONFLICT", "ORIGINAL_BINDING_MISMATCH")
+            if info.st_size > max_bytes:
+                raise OriginalProofError(413, "artifact exceeds verification budget", "UNVERIFIED", "VERIFICATION_BUDGET", exhausts_budget=True)
+            with path.open("rb") as stream:
+                reading = True
+                data = stream.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise OriginalProofError(413, "artifact exceeds verification budget", "UNVERIFIED", "VERIFICATION_BUDGET", exhausts_budget=True)
+        except FileNotFoundError:
+            raise OriginalProofError(404, "accepted original is missing", "UNVERIFIED", "ORIGINAL_MISSING", exhausts_budget=reading) from None
+        except OSError:
+            raise OriginalProofError(503, "original is not readable", "UNVERIFIED", "ORIGINAL_UNAVAILABLE", exhausts_budget=reading) from None
     if hashlib.sha256(data).hexdigest() != item["sha256"]:
-        raise HTTPException(409, "artifact digest mismatch")
+        raise OriginalProofError(409, "artifact digest mismatch", "CONFLICT", "ORIGINAL_DIGEST_MISMATCH", exhausts_budget=True)
     return data
 
 
