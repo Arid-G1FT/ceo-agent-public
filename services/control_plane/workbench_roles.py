@@ -253,11 +253,17 @@ def inspect(db, task, attempt):
 
 def _original_record(db, state, task, attempt):
     """Read-only canonical original; called after live authority or authenticated checkpoint validation."""
+    from services.control_plane import native_receipt
     items = []
-    for aid in attempt["artifact_ids"]:
-        row = get(db, "artifacts", aid)
+    assets = [get(db, "artifacts", aid) for aid in attempt["artifact_ids"]]
+    native_receipt.verify_revision_stamps(db, attempt, assets)
+    for row in assets:
+        aid = row["artifact_id"]
         content = governance.host_artifact_bytes(row, attempt, task).decode()
-        items.append({"id": aid, "name": row["name"], "sha256": row["sha256"], "content": content})
+        item = {"id": aid, "name": row["name"], "sha256": row["sha256"], "content": content}
+        if row.get("supersedes"):
+            item.update({k: row[k] for k in ("supersedes", "logical_artifact_id", "version")})
+        items.append(item)
     evidence = [get(db, "evidence", key) for key in attempt["evidence_ids"]]
     report = {"attempt_id": attempt["attempt_id"], "task": task["description"], "artifacts": items,
               "evidence": [{k: item[k] for k in ("evidence_id", "artifact_id", "statement")} for item in evidence]}
@@ -266,13 +272,23 @@ def _original_record(db, state, task, attempt):
         _, page = verify_files(db, state, task["task_id"], attempt["attempt_id"])
         report.update(page)
     if state["engineering"].get("succession"):
-        from services.control_plane import native_receipt
         report = native_receipt.verified_record(db, state, task, attempt, report)
         from services.control_plane import native_review_context
         if native_review_context.changed_original(state, native_reconnect.roles(state)["reviewer"],
                                                  task["task_id"], attempt["attempt_id"], report):
             report["review_restart"] = True
     return {**report, "digest": fingerprint(report)}
+
+
+def _submission_artifact(item):
+    """Forward the explicit revision only; a name never implies a predecessor."""
+    artifact = {"name": item["name"], "content": item["content"]}
+    if "supersedes" in item:
+        ref = item["supersedes"]
+        require(isinstance(ref, str) and ref.strip() and ref == ref.strip(),
+                "supersedes must name an exact predecessor", 422)
+        artifact["supersedes"] = ref
+    return artifact
 
 
 def dispatch(pid, actor, action, data):
@@ -348,7 +364,7 @@ def dispatch(pid, actor, action, data):
             result = host.submit_result(ExecutionResult(**lease, attempt_id=aid,
                 usage=data.get("usage", {}),
                 idempotency_key=data["key"], trace_id=data["key"], summary=data["summary"], status="SUBMITTED",
-                artifacts=[{"name": item["name"], "content": item["content"]} for item in artifacts],
+                artifacts=[_submission_artifact(item) for item in artifacts],
                 evidence=[{"artifact_index": i, "statement": item["statement"]} for i, item in enumerate(artifacts)]))
             return {k: result[k] for k in ("attempt_id", "artifact_ids", "evidence_ids")}
         raise HTTPException(422, "unsupported action")

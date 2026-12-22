@@ -12,6 +12,26 @@ from services.control_plane.host_common import fingerprint, get
 from services.control_plane.planning import require
 
 
+def submitted_answer_artifact(original, statement):
+    """Reconstruct exactly the worker-supplied fields, not host defaults."""
+    item = {"name": original["name"], "content": original["content"], "statement": statement}
+    if "supersedes" in original:
+        item["supersedes"] = original["supersedes"]
+    return item
+
+
+def verify_revision_stamps(db, attempt, assets, submitted=None):
+    # New reviews have an immutable stamp; verify it even if a lineage field disappeared.
+    if not attempt.get("submission_originals_ref") and not any(
+            row.get("supersedes") for rows in (submitted or [], assets) for row in rows):
+        return  # Unversioned historical submissions may predate the original receipt.
+    stored = get(db, "host_work_orders", attempt["attempt_id"]).get("submission_originals")
+    require(isinstance(stored, dict) and fingerprint(stored) == attempt.get("submission_originals_ref")
+            and stored.get("artifacts") == [[r["artifact_id"], governance.artifact_stamp(r)] for r in assets]
+            and (submitted is None or [r.get("supersedes") for r in submitted] == [r.get("supersedes") for r in assets]),
+            "revision differs from submitted original", 403)
+
+
 def result_usage(calls):
     if not all(c["status"] == "OBSERVED" for c in calls):
         return Usage().model_dump(mode="json")
@@ -213,16 +233,18 @@ def _submission(db, work, attempt, result, submit):
             and len(artifacts) == len(evidence) == len(raw["artifacts"]) == len(raw["evidence"]),
             "wrong native submission references", 403)
     items = []
+    assets = [get(db, "artifacts", artifact) for artifact in artifacts]
+    verify_revision_stamps(db, attempt, assets, raw["artifacts"])
     for i, (artifact, eid) in enumerate(zip(artifacts, evidence, strict=True)):
         original, statement = raw["artifacts"][i], raw["evidence"][i]
-        item, proof = get(db, "artifacts", artifact), get(db, "evidence", eid)
+        item, proof = assets[i], get(db, "evidence", eid)
         require(item["artifact_id"] == artifact == proof["artifact_id"] and item["attempt_id"] == aid
                 and item["name"] == original["name"] and item["host_identity"] == raw["identity"]
                 and item["sha256"] == hashlib.sha256(original["content"].encode()).hexdigest()
                 and proof["attempt_id"] == aid and proof["task_id"] == tid and proof["evidence_id"] == eid
                 and statement == {"artifact_index": i, "statement": proof["statement"]},
                 "changed native artifact or evidence", 403)
-        items.append(dict(name=item["name"], content=original["content"], statement=proof["statement"]))
+        items.append(submitted_answer_artifact(original, proof["statement"]))
     if "channel" not in submit:
         require(submit["reply"] == fingerprint(dict(action="submit", summary=raw["summary"], artifacts=items)),
                 "unmatched historical reply", 403)

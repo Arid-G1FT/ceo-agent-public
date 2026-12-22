@@ -170,7 +170,7 @@ def _upstream(db, task):
         for key in attempt["artifact_ids"]:
             source, item, data = governance.reviewed(db, key, task["project_id"])
             require(source["task_id"] == dep, "wrong dependency")
-            result.append({"name": item["name"], "content": data.decode(), "review": attempt["review_id"]})
+            result.append({"artifact_id": key, "name": item["name"], "content": data.decode(), "review": attempt["review_id"]})
     return result
 
 
@@ -274,7 +274,7 @@ def _packet(db, state, team, actor, row, message):
         expires = get(db, "attempts", row["attempt_id"])["lease_expires_at"]
         out.update(seconds_left=int((datetime.fromisoformat(expires) - now()).total_seconds()),
                    renewal="如需更多时间，临近到期前单独用 action=heartbeat 续期。原批准期限不变。")
-        out["action"] = ("交付用 action=submit,summary,artifacts 数组每项含 name,content,statement。"
+        out["action"] = ("交付用 action=submit,summary,artifacts 数组每项含 name,content,statement。仅修订已授权的上游原件时附 supersedes=其 artifact_id。"
                          "Kernel 向复核者直接提供本人领取、开工和通道核验回执。")
         if files:
             if copy and not snapshot:
