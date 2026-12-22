@@ -29,6 +29,7 @@ def test_workbench_routing_and_instance(lab, tmp_path):
     client = TestClient(app, base_url='http://127.0.0.1:7100')
     pid = lab.post('/api/v1/projects', {'goal': 'Data', 'title': 'Sample'})['project_id']
     assert iid in client.get('/chat?project=' + pid).text
+    assert iid in client.get('/workspace/display?project=' + pid).text
     assert client.get('/assets/app.js').text == 'app()'
     for route in ('/api/missing', '/api/v1/projects/absent', '/health/oops'):
         r = client.get(route)
