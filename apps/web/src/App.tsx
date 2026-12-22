@@ -4,8 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, asList, errorMessage } from './api';
 import type { Artifact, Attempt, Decision, EventRecord, Project, ProviderStatus, Task } from './api';
 import WorkspacePage from './WorkspacePage';
+import { DirectoryPage } from './directory/DirectoryPage';
+import { directoryPath, pendingDecision, readFocus, assetProof, available as validDirectoryFocus, type Focus } from './directory/model';
+import { Unavailable, useOnline } from './directory/State';
 import { PersonalAgentPage } from './personal/PersonalAgentPage';
-import { Engineering, RegisterProject } from './Engineering';
+import { Engineering, RegisterProject, type Draft } from './Engineering';
 import './styles.css';
 
 const Office = lazy(() => import('./office/OfficePage'));
@@ -21,6 +24,7 @@ const paths = [
   { to: '/workspace/organization', label: '工作台', en: 'WORKSPACE', icon: '⌘' },
   { to: displayPath, label: '作战大屏', en: 'DISPLAY', icon: '◎' },
   { to: officePath, label: '办公室', en: 'OFFICE', icon: '▤' },
+  { to: directoryPath, label: '项目目录', en: 'DIRECTORY', icon: '⊞' },
 ];
 
 const statusLabels: Record<string, string> = {
@@ -48,9 +52,9 @@ function StatePanel({ loading, error, empty, children, onRetry }: { loading?: bo
   return children;
 }
 
-function useProjects() {
-  return useQuery({ queryKey: ['projects'], queryFn: async () => {
-    const data = await api<Project[] | { items: Project[] }>('/api/v1/projects');
+function useProjects(verifyOnEntry = false) {
+  return useQuery({ queryKey: ['projects'], refetchOnMount:verifyOnEntry ? 'always' : true, queryFn: async ({signal}) => {
+    const data = await api<Project[] | { items: Project[] }>('/api/v1/projects',{signal,cache:'no-store'});
     const rows = Array.isArray(data) ? data : data?.items;
     if (!Array.isArray(rows) || rows.some(row => !row?.project_id || !row.title || !row.status))
       throw new Error('项目列表结构异常，请核对 Kernel 版本。');
@@ -67,6 +71,7 @@ function useProjectSelection() {
     const next = new URLSearchParams(params);
     next.set('project', id);
     next.delete('task');
+    for (const k of ['focus','id','round']) next.delete(k);
     setParams(next);
   };
   return { projectsQuery, projects, projectId, setProjectId, params, setParams };
@@ -216,7 +221,7 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
     </header>
     <nav className={`main-nav ${menuOpen ? 'is-open' : ''}`} aria-label="主导航">
       <div className="nav-inner">
-        {paths.map((item, index) => <NavLink key={item.to} to={`${item.to}${projectId ? `?project=${encodeURIComponent(projectId)}` : ''}`} className={({ isActive }) => isActive || (item.to === '/workspace/organization' && location.pathname.startsWith('/workspace')) ? 'nav-link active' : 'nav-link'}>
+        {paths.map((item, index) => <NavLink key={item.to} to={`${item.to}${projectId && item.to!==directoryPath ? `?project=${encodeURIComponent(projectId)}` : ''}`} className={({ isActive }) => isActive || (item.to === '/workspace/organization' && location.pathname.startsWith('/workspace') && location.pathname!==directoryPath) ? 'nav-link active' : 'nav-link'}>
           <span className="nav-index">0{index + 1}</span><span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.label}<small>{item.en}</small></span>
           {item.to === '/decisions' && pendingCount > 0 && <span className="nav-count" aria-label={`${pendingCount} 条待决策`}>{pendingCount}</span>}
         </NavLink>)}
@@ -419,22 +424,24 @@ function TaskInspector({ task }: { task: Task }) {
   </div>;
 }
 
-function DecisionsPage({ projectId }: { projectId: string }) {
+function DecisionsPage({ projectId, focus }: { projectId: string; focus?: Focus }) {
+  const online=useOnline();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string>();
   const [notice, setNotice] = useState('');
-  const decisionsQuery = useQuery({ queryKey: ['decisions', projectId], queryFn: () => api<Decision[] | { items: Decision[] }>(`/api/v1/decisions?project_id=${projectId}`), enabled: Boolean(projectId) });
+  const decisionsQuery = useQuery({ queryKey: ['decisions', projectId], queryFn: () => api<Decision[] | { items: Decision[] }>(`/api/v1/decisions?project_id=${projectId}`), refetchOnMount: focus ? 'always' : true, enabled: Boolean(projectId) });
   const decisions = asList(decisionsQuery.data);
-  const selected = decisions.find((item) => item.decision_id === selectedId) || decisions.find((item) => item.status === 'PENDING') || decisions[0];
+  const selected = focus ? decisions.find(d=>d.decision_id===focus.id && d.project_id===projectId) : decisions.find((item) => item.decision_id === selectedId) || decisions.find((item) => item.status === 'PENDING') || decisions[0];
   const action = useMutation({
     mutationFn: ({ id, operation }: { id: string; operation: 'approve' | 'reject' }) => api<Decision>(`/api/v1/decisions/${id}/${operation}`, { method: 'POST', body: JSON.stringify({}) }),
     onSuccess: async (result) => { setNotice(`服务端已确认：${statusLabels[result.status] || result.status}`); await queryClient.invalidateQueries({ queryKey: ['decisions', projectId] }); },
   });
+  if (focus && (focus.kind!=='decision' || focus.project!==projectId || !online || !decisionsQuery.isFetchedAfterMount || decisionsQuery.error || !selected || !pendingDecision(selected,projectId))) return <Unavailable />;
   return <div className="page decisions-page">
     <PageHeading index="03" eyebrow="HUMAN IN THE LOOP" title="待我决策" description="先看依据，再做决定。批准只作用于本次明确参数，不扩大系统权限。" />
     <div className="decision-layout">
       <section className="panel decision-list-panel" aria-labelledby="decision-list-heading"><div className="panel-heading"><div><span className="eyebrow">DECISION QUEUE</span><h2 id="decision-list-heading">决策队列</h2></div><span className="panel-count">{decisions.filter((d) => d.status === 'PENDING').length.toString().padStart(2, '0')}</span></div>
-        <StatePanel loading={decisionsQuery.isLoading} error={decisionsQuery.error} empty={!decisions.length} onRetry={() => void decisionsQuery.refetch()}><div className="decision-list">{decisions.map((decision) => <button key={decision.decision_id} className={`decision-row ${selected?.decision_id === decision.decision_id ? 'selected' : ''}`} onClick={() => setSelectedId(decision.decision_id)}><span className="decision-symbol" aria-hidden="true">◇</span><span><strong>{decisionTitle(decision)}</strong><small>{formatDate(decision.created_at)} · {decision.decision_id.slice(0, 8)}</small></span><Status value={decision.status} /></button>)}</div></StatePanel>
+        <StatePanel loading={decisionsQuery.isLoading} error={decisionsQuery.error} empty={!decisions.length} onRetry={() => void decisionsQuery.refetch()}><div className="decision-list">{(focus ? decisions.filter(d=>d.decision_id===focus.id) : decisions).map((decision) => <button key={decision.decision_id} className={`decision-row ${selected?.decision_id === decision.decision_id ? 'selected' : ''}`} onClick={() => setSelectedId(decision.decision_id)}><span className="decision-symbol" aria-hidden="true">◇</span><span><strong>{decisionTitle(decision)}</strong><small>{formatDate(decision.created_at)} · {decision.decision_id.slice(0, 8)}</small></span><Status value={decision.status} /></button>)}</div></StatePanel>
       </section>
       <section className="panel decision-detail" aria-labelledby="decision-detail-heading">
         {selected ? <><div className="panel-heading"><div><span className="eyebrow">DECISION DETAIL</span><h2 id="decision-detail-heading">{decisionTitle(selected)}</h2></div><Status value={selected.status} /></div>
@@ -455,12 +462,14 @@ function decisionTitle(decision: Decision) {
   return String(decision.requested_action.title || decision.requested_action.summary || `${statusLabels[decision.decision_type] || decision.decision_type}请求`);
 }
 
-function DeliveryPage({ projectId }: { projectId: string }) {
+function DeliveryPage({ projectId, focus, engineering }: { projectId: string; focus?: Focus; engineering?:boolean }) {
+  const scope=useQuery({queryKey:['directory-asset-scope', projectId],queryFn:()=>api<Draft>(`/api/v1/workbench/projects/${encodeURIComponent(projectId)}`,{cache:'no-store'}),staleTime:0,refetchOnMount:'always',refetchInterval:5000,retry:false,enabled:!!focus && !!engineering});
+  const online=useOnline();
   const [selectedId, setSelectedId] = useState<string>();
   const [notice, setNotice] = useState('');
-  const artifactsQuery = useQuery({ queryKey: ['artifacts', projectId], queryFn: () => api<Artifact[] | { items: Artifact[] }>(`/api/v1/projects/${projectId}/artifacts`), enabled: Boolean(projectId) });
+  const artifactsQuery = useQuery({ queryKey: ['artifacts', projectId], queryFn: () => api<Artifact[] | { items: Artifact[] }>(`/api/v1/projects/${projectId}/artifacts`), refetchOnMount: focus ? 'always' : true, enabled: Boolean(projectId) });
   const artifacts = asList(artifactsQuery.data);
-  const selected = artifacts.find((item) => item.artifact_id === selectedId) || artifacts[0];
+  const selected = focus ? artifacts.find(a=>a.artifact_id===focus.id) : artifacts.find((item) => item.artifact_id === selectedId) || artifacts[0];
   const exportAudit = useMutation({
     mutationFn: () => api<unknown>(`/api/v1/projects/${projectId}/audit/export`),
     onSuccess: (data) => {
@@ -473,12 +482,23 @@ function DeliveryPage({ projectId }: { projectId: string }) {
       setNotice('审计包已由服务端导出并下载。');
     },
   });
+  if (focus && (focus.kind!=='asset' || focus.project!==projectId || (engineering && (!scope.data || scope.error || !scope.isFetchedAfterMount || !validDirectoryFocus(scope.data,focus))) || !online || !artifactsQuery.isFetchedAfterMount || artifactsQuery.error || !selected)) return <Unavailable />;
+  if (focus && engineering && scope.data && selected) {
+    const proof=assetProof(scope.data, selected.artifact_id, selected.attempt_id);
+    if (!proof) return <Unavailable />;
+    return <section className="panel" aria-label="本轮交付回执">
+      <h1>{selected.name}</h1><p>项目 {projectId} · 工单 {proof.task}</p>
+      <p>本轮尝试 {proof.attempt} · 提交有回执</p>
+      <p>{proof.reviewed?'当前独立复核有回执':'当前独立复核待核对'}；这不等于用户验收。</p>
+      <NavLink to={'/briefing?'+new URLSearchParams({project:projectId})}>回原项目查看证据与已授权操作</NavLink>
+    </section>;
+  }
   return <div className="page delivery-page">
     <PageHeading index="04" eyebrow="VERIFIABLE DELIVERY" title="可信交付" description="不只看文件，也看来源、哈希、证据和验收记录。AI 评审不等于人工抽验。" action={<button className="button secondary" disabled={exportAudit.isPending} onClick={() => exportAudit.mutate()}>{exportAudit.isPending ? '正在导出…' : '导出审计包'}<span aria-hidden="true">↓</span></button>} />
     <div className="trust-note"><span aria-hidden="true">⌾</span><p><strong>交付可信度来自证据链。</strong>绿色仅用于验证通过；未验证与 AI_REVIEWED 不会被包装成人工验收。</p></div>
     <div className="delivery-layout">
       <section className="panel artifact-panel" aria-labelledby="artifact-heading"><div className="panel-heading"><div><span className="eyebrow">ARTIFACT REGISTRY</span><h2 id="artifact-heading">交付物清单</h2></div><span className="panel-count">{artifacts.length.toString().padStart(2, '0')}</span></div>
-        <StatePanel loading={artifactsQuery.isLoading} error={artifactsQuery.error} empty={!artifacts.length} onRetry={() => void artifactsQuery.refetch()}><div className="artifact-list">{artifacts.map((artifact) => <button key={artifact.artifact_id} className={`artifact-row ${selected?.artifact_id === artifact.artifact_id ? 'selected' : ''}`} onClick={() => setSelectedId(artifact.artifact_id)}><span className="file-icon" aria-hidden="true">{fileExtension(artifact.name)}</span><span><strong>{artifact.name}</strong><small>v{artifact.version} · {formatDate(artifact.created_at)}</small></span><Status value={artifact.review_status || 'UNVERIFIED'} /></button>)}</div></StatePanel>
+        <StatePanel loading={artifactsQuery.isLoading} error={artifactsQuery.error} empty={!artifacts.length} onRetry={() => void artifactsQuery.refetch()}><div className="artifact-list">{(focus ? artifacts.filter(a=>a.artifact_id===focus.id) : artifacts).map((artifact) => <button key={artifact.artifact_id} className={`artifact-row ${selected?.artifact_id === artifact.artifact_id ? 'selected' : ''}`} onClick={() => setSelectedId(artifact.artifact_id)}><span className="file-icon" aria-hidden="true">{fileExtension(artifact.name)}</span><span><strong>{artifact.name}</strong><small>v{artifact.version} · {formatDate(artifact.created_at)}</small></span><Status value={artifact.review_status || 'UNVERIFIED'} /></button>)}</div></StatePanel>
       </section>
       <section className="panel artifact-detail" aria-labelledby="artifact-detail-heading">
         {selected ? <><div className="panel-heading"><div><span className="eyebrow">EVIDENCE CHAIN</span><h2 id="artifact-detail-heading">{selected.name}</h2></div><Status value={selected.review_status || 'UNVERIFIED'} /></div>
@@ -508,8 +528,30 @@ export default function App() {
   return <Console />;
 }
 
+// A directory URL identifies a requested object, never its authority or project type.
+function DirectoryDestination({focus, surface}: {focus:Focus; surface:'decision'|'delivery'}) {
+  const registry=useProjects(true);
+  const online=useOnline();
+  if (!online || registry.isError || !focus.project || !focus.id) return <Unavailable />;
+  if (!registry.isSuccess || !registry.isFetchedAfterMount) return <p role="status">正在核对原项目与入口类型，请稍候。</p>;
+  const rows=registry.data.filter(p=>p.project_id===focus.project);
+  if (rows.length!==1) return <Unavailable />;
+  const project=rows[0], meta=project.metadata;
+  // Real ordinary project records have a metadata object without the engineering key.
+  // Missing/malformed metadata is unknown, not a downgrade to an ordinary project.
+  if (!meta || typeof meta!=='object' || Array.isArray(meta)) return <Unavailable />;
+  const engineering=Object.prototype.hasOwnProperty.call(meta,'engineering');
+  if (engineering && (!meta.engineering || typeof meta.engineering!=='object' || Array.isArray(meta.engineering))) return <Unavailable />;
+  if (surface==='delivery') return focus.kind==='asset' && (engineering || !focus.round)
+    ? <DeliveryPage projectId={project.project_id} focus={focus} engineering={engineering}/> : <Unavailable />;
+  if (engineering) return ['role','message','order','approval'].includes(focus.kind)
+    ? <Engineering project={project} focus={focus}/> : <Unavailable />;
+  return focus.kind==='decision' && !focus.round ? <DecisionsPage projectId={project.project_id} focus={focus}/> : <Unavailable />;
+}
+
 function Console() {
-  const { projectsQuery, projects, projectId, setProjectId } = useProjectSelection();
+  const { projectsQuery, projects, projectId, setProjectId, params } = useProjectSelection();
+  const focus=readFocus(params);
   const present = projects.some(p => p.project_id === projectId);
   const missing = projectsQuery.isSuccess && projectId && !present;
   const { eventsQuery, connection, lastSync } = useProjectEvents(present ? projectId : '');
@@ -534,8 +576,9 @@ function Console() {
         <Route path="/chat" element={<>{engineering}{release && <RegisterProject />}<PersonalAgentPage /><NavLink className="button secondary" to="/projects/new">高级项目创建</NavLink></>} />
         <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} projectsLoading={projectsQuery.isLoading} />} />
         <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage projectId={projectId} project={project} events={events} connection={connection} />} />
-        <Route path="/decisions" element={engineering || <DecisionsPage projectId={projectId} />} />
-        <Route path="/delivery" element={<DeliveryPage projectId={projectId} />} />
+        <Route path={directoryPath} element={<DirectoryPage projects={projects} loading={projectsQuery.isLoading} />} />
+        <Route path="/decisions" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="decision"/> : engineering || <DecisionsPage key={projectId} projectId={projectId}/>} />
+        <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId}/>} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />
         <Route path="/workspace/:section" element={<WorkspacePage />} />
         <Route path="*" element={<Navigate to="/briefing" replace />} />
