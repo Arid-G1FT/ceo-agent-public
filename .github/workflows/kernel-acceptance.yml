@@ -1,0 +1,54 @@
+name: Reproducible Kernel development evaluation
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'evaluation/kernel_acceptance/**'
+      - 'tests/evaluation/test_kernel_acceptance.py'
+      - '.github/workflows/kernel-acceptance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  development:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      # Deliberately matches the synthetic release identity used by the isolated workbench fixture.
+      VITE_KERNEL_BUILD: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install -r deploy/railway/requirements.txt pytest==9.2.0 httpx2==2.16.0 psutil==7.2.2
+      - name: Build the isolated workbench and install its locked Chromium
+        working-directory: apps/web
+        run: |
+          npx --yes pnpm@11.25.0 install --config.node-linker=hoisted --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node node_modules/playwright/cli.js install chromium
+      - name: Exercise result classification
+        run: python -m pytest -q -p no:cacheprovider tests/evaluation/test_kernel_acceptance.py -k "not real_loopback and not compiled_workbench"
+      - name: Run the real local HTTP and compiled-browser gates
+        run: python -m evaluation.kernel_acceptance.run --browser --out "$env:RUNNER_TEMP/kernel-development.json"
+      - name: Preserve partial and failed development observations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-development-receipt
+          path: ${{ runner.temp }}/kernel-development.json
+          if-no-files-found: warn
+          retention-days: 7
