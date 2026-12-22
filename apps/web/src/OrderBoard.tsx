@@ -14,6 +14,7 @@ type Message = {
 };
 export type Communication = 'VERIFIED' | 'RECOVERY_REQUIRED' | 'UNAVAILABLE';
 export type Board = {
+  receipt_trail?: import('./RoundReceiptTrail').RoundTrail;
   measurement?: {worker_peak:number|null; worker_union_seconds:number|null; worker_mean_active:number|null;
     unbound_calls:number; unidentified:number; conflicts:number;
     orders:Record<string,{calls:number; known_input:number|null; known_output:number|null; unknown_calls:number;

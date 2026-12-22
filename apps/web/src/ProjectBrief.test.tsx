@@ -130,3 +130,17 @@ it('shows the project brief before the staffing chooser on one real route withou
   expect(within(staff).getByRole('combobox',{name:/团队偏好/})).toBeTruthy();
   expect(writes).toEqual([]);
 });
+
+it('keeps a historical review but withholds current links when the accepted evidence no longer matches',()=>{
+  const r={status:'CONFLICT',reason:'REVIEWED_EVIDENCE_CHANGED',ref:null};
+  const ok={status:'RECORDED',reason:'BOUND_ORDER',ref:'t1'};
+  const board={...make().board!,orders:[{...order,phase:'DONE',review_id:'r1'}],
+    receipt_trail:{schema:1,project_id:'p',iteration_id:null,intent:ok,approval:ok,owner_acceptance:r,
+      orders:[{task_id:'t1',attempt_id:'a1',historical_review_ref:'r1',first_gap:'submission',
+      steps:{dispatch:ok,claim:ok,start:ok,submission:r,independent_review:r}}]}};
+  page(make({board}));
+  expect(screen.queryByRole('link',{name:/下载产物/})).toBeNull();
+  expect(screen.queryByRole('link',{name:/签收证据/})).toBeNull();
+  expect(screen.getByText(/历史独审回执/)).toBeTruthy();
+  expect(screen.getByText('第一处待核对：提交实物')).toBeTruthy();
+});
