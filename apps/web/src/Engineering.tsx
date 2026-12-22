@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from './api';
-import type { Project } from './api';
+import type { EventRecord, Project } from './api';
+import { ProjectBrief } from './ProjectBrief';
 import { nativeFailureLabel, OrderBoard, type Board, type Communication } from './OrderBoard';
 import { TeamIteration, type Iteration } from './TeamIteration';
 import { StaffingPanel, type Staffing, type Profile } from './StaffingPanel';
@@ -32,7 +33,7 @@ type Approval = {
 export type Draft = {
   staffing?: Staffing; staffing_profile?: Profile; staffing_selection?: string; can_suggest_staffing?: boolean;
   iteration?: Iteration;
-  project_id: string; version: number; scope: string; stage: string; revoked: boolean; owner_available?: boolean;
+  snapshot_read_at?: string; project_id: string; version: number; scope: string; stage: string; revoked: boolean; owner_available?: boolean;
   approval?: Approval; reason?: string; receipt?: {digest: string; verified_at: string}; implementation?: Implementation;
   communication?: Communication;
   dispatch?: Dispatch;
@@ -467,11 +468,11 @@ function useValidWindow(expiresAt?: string | null) {
   return expiration !== expired && expiration > Date.now();
 }
 
-export function Engineering({ project }: { project: Project }) {
+export function Engineering({ project, brief }: { project: Project; brief?: {events:EventRecord[]; live:boolean} }) {
   const key = ['workbench', project.project_id];
   const url = base + '/' + encodeURIComponent(project.project_id);
   const query = useQueryClient();
-  const { data, error, isFetchedAfterMount } = useQuery({
+  const { data, error, isFetchedAfterMount, isFetching } = useQuery({
     queryKey: key, queryFn: () => api<Draft>(url, { headers: windowHeaders }), refetchOnMount: 'always',
     refetchInterval: q => {
       const state = q.state.data?.native?.status;
@@ -524,6 +525,10 @@ export function Engineering({ project }: { project: Project }) {
     <span className="eyebrow">工程项目 · {project.project_id} · v{data.version}</span>
     <h1>{project.title}</h1>
     <p>{project.goal}</p>
+    {brief && data.project_id===project.project_id && !revoked && <ProjectBrief
+      key={project.project_id+':'+(data.iteration?.id ?? data.version)}
+      data={data} events={brief.events} fresh={brief.live && !isFetching && !error && isFetchedAfterMount}
+      asOf={data.snapshot_read_at ? Date.parse(data.snapshot_read_at) : NaN} permitted={!!data.unlocked && windowValid} />}
     {!revoked && (data.staffing || data.can_suggest_staffing) && <StaffingPanel key={url + data.version}
       advice={data.staffing} editable={!!data.can_suggest_staffing} initial={data.staffing_selection}
       profile={data.staffing_profile} save={async (mode, profile) => {await api(url + '/staffing-preference', {method: 'PUT', headers: windowHeaders,
@@ -543,8 +548,8 @@ export function Engineering({ project }: { project: Project }) {
       !(data.native?.resuming && data.reason === 'NATIVE_DISCONNECTED') && <p role="alert">当前阻塞 · {data.reason}</p>}
     {!completed && !revoked && (data.approval || (data.native?.status === 'BUSY' &&
       ['AWAITING_APPROVAL', 'CHANGE_APPROVAL'].includes(data.stage))) &&
-      <ScopeReview key={url + '/' + data.version} approval={data.native?.status === 'BUSY' ? undefined : data.approval}
-        available={!!data.owner_available} url={url} refresh={() => query.invalidateQueries({ queryKey: key })} />}
+      <div id="engineering-approval"><ScopeReview key={url + '/' + data.version} approval={data.native?.status === 'BUSY' ? undefined : data.approval}
+        available={!!data.owner_available} url={url} refresh={() => query.invalidateQueries({ queryKey: key })} /></div>}
     {!revoked && data.objections?.map(item => <ObjectionReview key={item.id} item={item} draft={data}
       url={url} refresh={() => query.invalidateQueries({ queryKey: key })} />)}
     {!revoked && !data.reason && !data.objections?.length && data.stage === 'PROPOSE' && <p>等待重新提案或首次提交方案</p>}

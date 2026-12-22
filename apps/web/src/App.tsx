@@ -529,7 +529,7 @@ function Console() {
         <Route path="/" element={<Navigate to="/briefing" replace />} />
         <Route path="/chat" element={<>{engineering}{release && <RegisterProject />}<PersonalAgentPage /><NavLink className="button secondary" to="/projects/new">高级项目创建</NavLink></>} />
         <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} projectsLoading={projectsQuery.isLoading} />} />
-        <Route path="/briefing" element={engineering || <BriefingPage projectId={projectId} project={project} events={events} connection={connection} />} />
+        <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage projectId={projectId} project={project} events={events} connection={connection} />} />
         <Route path="/decisions" element={engineering || <DecisionsPage projectId={projectId} />} />
         <Route path="/delivery" element={<DeliveryPage projectId={projectId} />} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />

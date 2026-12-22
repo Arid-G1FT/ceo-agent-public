@@ -10,10 +10,14 @@ type Order = {
 };
 type Message = {
   id: string; sender: string; target: string; status: string;
-  task_id?: string; text?: string; answer?: string;
+  task_id?: string; text?: string; answer?: string; answer_at?: string;
 };
 export type Communication = 'VERIFIED' | 'RECOVERY_REQUIRED' | 'UNAVAILABLE';
 export type Board = {
+  measurement?: {worker_peak:number|null; worker_union_seconds:number|null; worker_mean_active:number|null;
+    unbound_calls:number; unidentified:number; conflicts:number;
+    orders:Record<string,{calls:number; known_input:number|null; known_output:number|null; unknown_calls:number;
+      unknown_reserve:number; reserve_unreported:number; untimed:number; rejected:number; first:number|null; last:number|null}>};
   project_status: string; orders: Order[]; messages: Message[]; roles: Record<string, string>;
   archived_messages?: (Message & {from_role: string; to_role: string})[];
   requests: {task_id: string}[];
@@ -133,7 +137,7 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
           <br/>产物 {o.deliveries.join('、') || '尚无'}<br/>复核记录 {o.review_id || '尚无'}</details>}
       </li>)}</ol>
     </>}
-    {!readOnly && !!participants.length && <section aria-label="项目问答">
+    {!readOnly && !!participants.length && <section id="project-questions" aria-label="项目问答">
       <h2>项目问答</h2>
       {unlocked && unlockedUntil && <p>当前窗口沟通有效至 {new Date(unlockedUntil).toLocaleString()}　
         {communication === 'VERIFIED' && <button className="button secondary" disabled={busy}
