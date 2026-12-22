@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Draft } from './Engineering';
 import type { EventRecord } from './api';
+import { RoundReceiptTrail } from './RoundReceiptTrail';
 import { eventName } from './recordLabels';
 
 const phase: Record<string, string> = {
@@ -41,6 +42,15 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
   useEffect(()=>{if (fresh && key && cursor>0) {
     try { const old=Number(localStorage.getItem(key)) || 0; if (cursor>old) localStorage.setItem(key,String(cursor)); } catch { /* storage unavailable */ }
   }},[key,cursor,fresh]);
+  const trail=board?.receipt_trail;
+  const scoped=trail?.schema===1 && trail.project_id===data.project_id &&
+    trail.iteration_id===(data.iteration?.id ?? null) ? trail : undefined;
+  const proved=(o:typeof orders[number], stage:string) => {
+    if (!trail) return true; // compatibility with an earlier server; no trail is claimed
+    const row=scoped?.orders.find(r=>r.task_id===o.task_id && r.attempt_id===(o.attempt_id ?? null));
+    const proof = row?.steps[stage];
+    return proof?.status==='RECORDED' && (stage!=='independent_review' || proof.ref===o.review_id);
+  };
   const delivered=orders.filter(o=>o.deliveries.length || ['DONE','SUBMITTED'].includes(o.phase));
   const open=messages.filter(m=>m.status!=='CLOSED');
   const projectHold=open.some(m=>!m.task_id);
@@ -62,9 +72,9 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
       '没有本轮上次查看位置；不推断此前变化。'}</p>
     <h3>交付了什么</h3>
     {!delivered.length ? <p>尚无本轮可核对的交付。</p> : <ul>{delivered.map(o=><li key={o.task_id}>{o.title} ·
-      {o.phase==='DONE' && o.review_id ? '独审通过，已签收' : o.phase==='DONE' ? '完成标记，签收证据未验证' : phase[o.phase] ?? '状态未验证'}
-      {actionable && o.deliveries.filter(validId).map(id=><span key={id}> · <a href={'/api/v1/artifacts/'+encodeURIComponent(id)+'/download'} download>下载产物 {id}</a></span>)}
-      {actionable && o.phase==='DONE' && validId(o.review_id) && <> · <a href={'/api/v1/reviews/'+encodeURIComponent(o.review_id!)}>签收证据 {o.review_id}</a></>}
+      {o.phase==='DONE' && o.review_id && proved(o,'independent_review') ? '独审通过，已签收' : o.phase==='DONE' ? '完成标记，签收证据未验证' : phase[o.phase] ?? '状态未验证'}
+      {actionable && proved(o,'submission') && o.deliveries.filter(validId).map(id=><span key={id}> · <a href={'/api/v1/artifacts/'+encodeURIComponent(id)+'/download'} download>下载产物 {id}</a></span>)}
+      {actionable && o.phase==='DONE' && proved(o,'independent_review') && validId(o.review_id) && <> · <a href={'/api/v1/reviews/'+encodeURIComponent(o.review_id!)}>签收证据 {o.review_id}</a></>}
     </li>)}</ul>}
     <h3>哪些需要我决定</h3>
     {approval && <p>当前范围版本待批准。{fresh && <a href="#engineering-approval">查看方案与影响范围</a>}</p>}
@@ -96,6 +106,7 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
     {!connected && <p>原生执行通道未连接；即使网页能读取账本，也不能认定团队仍在执行。</p>}
     {fresh && projectHold && board?.project_status!=='COMPLETED' && <p>有尚未闭环的项目级问答；本轮暂停派发其他工单。</p>}
     {fresh && connected && (!!pending.length || !!closure.length) && !!clear.length && <p>未见同一阻塞的工单：{clear.map(o=>o.title).join('、')}。不代表正在执行。</p>}
+    {scoped && <RoundReceiptTrail fresh={fresh} trail={scoped} titles={Object.fromEntries(orders.map(o=>[o.task_id,o.title]))}/> }
     <details><summary>工单、用量与可追溯事件</summary>
       {orders.map(o=><p key={o.task_id}>{o.title} · {board?.roles[o.receiver] ?? '执行席'} · {phase[o.phase] ?? o.phase} · {o.task_id}</p>)}
       {board?.measurement && <>

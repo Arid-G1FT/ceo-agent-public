@@ -276,6 +276,8 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
             if not state["revoked"] and "execution" in state["engineering"]:
                 from .project_brief import measure
                 board["measurement"] = measure(state["engineering"]["execution"], board["orders"])
+            from .round_receipts import project_trail
+            board["receipt_trail"] = project_trail(db, current, result, board, instance)
             result["board"] = board
             return result
 

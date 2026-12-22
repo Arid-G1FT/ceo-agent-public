@@ -1,0 +1,12 @@
+# Read the current round's receipts
+
+Open **Briefing** for an engineering project and expand **从目标到验收：本轮回执**. The existing `GET /api/v1/workbench/projects/{pid}` includes `board.receipt_trail` (schema 1). This is a read, not an execution command. Reading or reopening the page neither authorizes nor assigns work.
+
+The projection distinguishes the recorded target, current business-scope receipt, bound work order, host claim, explicit start, artifact submission, and independent review. Opening a project does not imply an order; a host claim is not a start. Only the latest bound attempt contributes. A submitted artifact requires matching task/attempt evidence records. A passed independent review must refer to that attempt and its evidence set. The view confirms these records, not a fresh inspection of file contents or a renewed lease. It has no source for human acceptance and says so even after a fully reviewed order.
+
+`iteration_id` is null on a first (unversioned) round. Each step returns `status`, a stable machine-readable `reason`, and an optional `ref`. Missing, conflicting, inactive, and unverified are different from recorded. Each order reports the first missing or unproved step in its own lane; an earlier missing start remains missing even when a later submission exists. A stale view is labeled; it is never proof of current activity. The user can still follow existing artifact/review links from the delivery section. No credentials or host session IDs appear in the projection.
+
+## Reproduce
+
+- Run `python -m pytest -q tests/addendum/test_round_receipts.py`; this checks isolated HTTP reads with genuine local dispatch/claim/start/submission and independent review records. It includes cross-project/round and mismatched-review failures.
+- For the compiled browser gate, install the repository's locked web dependencies and Playwright Chromium. Set `VITE_KERNEL_BUILD` to exactly 40 lowercase `a` characters (the isolated fixture build identity), build `apps/web`, then run `KERNEL_ROUND_BROWSER=1 python -m pytest -q tests/addendum/test_round_receipts.py` using the shell's environment syntax. The fixture starts a fresh database and temporary loopback listener; Chromium must pass the frontend/backend release handshake and open the real Briefing page. No model provider, production database, actual owner signing, real host acceptance or deployment is part of this test.
