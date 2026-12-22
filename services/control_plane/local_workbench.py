@@ -216,6 +216,7 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
             state = get(db, "planning_cases", pid)
             require("engineering" in state, "not an engineering project", 404)
             result = engineering.status(state)
+            result["snapshot_read_at"] = now().isoformat()
             if advice := (state["engineering"].get("staffing_advice") or state["engineering"].get("proposed_advice")):
                 from .planning.staffing_evidence import cost
                 measured = cost(state)
@@ -272,6 +273,9 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
                 if lost and dispatch["status"] not in ("DETACHED", "RECONCILE", "PAUSED", "EXPIRED", "REVOKED"):
                     dispatch["status"] = "WAITING_ENVIRONMENT"
                 result["dispatch"] = dispatch
+            if not state["revoked"] and "execution" in state["engineering"]:
+                from .project_brief import measure
+                board["measurement"] = measure(state["engineering"]["execution"], board["orders"])
             result["board"] = board
             return result
 

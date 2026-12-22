@@ -168,6 +168,10 @@ def test_preview_through_workbench_is_read_only_then_profile_saved_for_new_plan(
     r = client.put(url + "/staffing-preference", json={"version": 2, "profile": facts, "mode": "auto"}, headers=headers)
     assert r.status_code == 200 and r.json()["authority"] == "NONE"
     after = client.get(url).json()
+    # One authoritative GET serves the read-only brief and the editable staffing preference.
+    from datetime import datetime
+    assert datetime.fromisoformat(after["snapshot_read_at"]).tzinfo is not None
+    assert after["project_id"] == p.pid and after["can_suggest_staffing"] and not p.db.list("tasks")
     assert after["staffing_profile"] == facts and after["staffing"]["measured"]["actual_participants"] == 0
     p.spec.update(executors=[p.ids["worker"]], staffing=profile(model_version="NEW").model_dump(mode="json"))
     with pytest.raises(HTTPException):
