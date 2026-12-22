@@ -327,7 +327,7 @@ def artifact_stamp(item):
         "artifact_id", "attempt_id", "name", "sha256", "version", "logical_artifact_id", "supersedes")})
 
 
-def host_artifact_bytes(item, attempt, task):
+def host_artifact_bytes(item, attempt, task, *, max_bytes=None):
     root = Path(os.environ.get("CEO_AGENT_ARTIFACTS", "data/artifacts")).resolve()
     path = Path(item["storage_path"])
     aid = item["artifact_id"]
@@ -337,13 +337,21 @@ def host_artifact_bytes(item, attempt, task):
             or path.parent != root or path.name not in (aid, aid + ".txt")
             or not path.is_file() or path.is_symlink() or path.resolve() != path or path.stat().st_nlink != 1):
         raise HTTPException(409, "file or owner differs from host submission")
-    data = path.read_bytes()
+    if max_bytes is None:
+        data = path.read_bytes()
+    else:
+        if path.stat().st_size > max_bytes:
+            raise HTTPException(413, "artifact exceeds verification budget")
+        with path.open("rb") as stream:
+            data = stream.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise HTTPException(413, "artifact exceeds verification budget")
     if hashlib.sha256(data).hexdigest() != item["sha256"]:
         raise HTTPException(409, "artifact digest mismatch")
     return data
 
 
-def reviewed(db, artifact_id, project_id=None):
+def reviewed(db, artifact_id, project_id=None, *, max_bytes=None):
     item = host.get(db, "artifacts", artifact_id)
     attempt = host.get(db, "attempts", item["attempt_id"])
     task = host.get(db, "tasks", attempt["task_id"])
@@ -366,7 +374,7 @@ def reviewed(db, artifact_id, project_id=None):
             or any(e["task_id"] != task["task_id"] or e["attempt_id"] != attempt["attempt_id"] for e in evidence)
             or {e["artifact_id"] for e in evidence} != set(attempt["artifact_ids"])):
         raise HTTPException(409, "accepted evidence no longer covers the submission")
-    return task, item, host_artifact_bytes(item, attempt, task)
+    return task, item, host_artifact_bytes(item, attempt, task, max_bytes=max_bytes)
 
 
 def release_action(item):
