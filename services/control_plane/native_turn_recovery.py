@@ -178,12 +178,15 @@ def _delivery(db, proof, effect):
         return "UNVERIFIED"
     attempt = get(db, "attempts", proof["attempt"])
     task = get(db, "tasks", proof["task"])
-    result = db.list("host_results", "dedupe_key", proof["attempt"] + ":" + proof["key"])[0]["response"]
+    host = db.list("host_results", "dedupe_key", proof["attempt"] + ":" + proof["key"])[0]
+    result = host["response"]
     if not result.get("artifact_ids") or result["artifact_ids"] != attempt["artifact_ids"]:
         return "UNVERIFIED"
     try:
-        for aid in result["artifact_ids"]:
-            governance.host_artifact_bytes(get(db, "artifacts", aid), attempt, task)
+        assets = [get(db, "artifacts", aid) for aid in result["artifact_ids"]]
+        native_receipt.verify_revision_stamps(db, attempt, assets, host["result"]["artifacts"])
+        for item in assets:
+            governance.host_artifact_bytes(item, attempt, task)
     except (HTTPException, OSError):
         return "UNVERIFIED"
     return "ORIGINAL_FILES_PRESENT"
@@ -326,7 +329,7 @@ def reconcile_submit(db, team, verified, key):
                     continue
                 refs = [e for e in host["evidence"] if e["artifact_index"] == i]
                 require(len(refs) == 1, "ambiguous original evidence", 403)
-                parts.append(dict(name=item["name"], content=item["content"], statement=refs[0]["statement"]))
+                parts.append(native_receipt.submitted_answer_artifact(item, refs[0]["statement"]))
             answer = dict(action="submit", summary=host["summary"], artifacts=parts)
         require(fingerprint(answer) == proof["answer_digest"], "submitted bytes do not match broker answer", 403)
         sid = participant(db, actor)["identity"]["provider_session_id"]
