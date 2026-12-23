@@ -44,7 +44,7 @@ for (const scenario of ['ok', 'mismatch', 'wrong-app', 'spa', 'other-project', '
       if (scenario === 'offline') throw new Error('offline')
       if (scenario === 'spa') return new Response('<!doctype html>')
       if (scenario === 'redirect') return Response.redirect('https://example.invalid/')
-      if (url.includes('/chat')) {
+      if (url.includes('/workspace/display')) {
         const tag = scenario === 'wrong-app' ? 'unknown' : build + '/' + id
         return new Response('<head><meta name="kernel-release" content="' + tag + '"></head>',
           { headers: { 'Content-Type': 'text/html' } })
@@ -59,7 +59,7 @@ for (const scenario of ['ok', 'mismatch', 'wrong-app', 'spa', 'other-project', '
     const result = await check()
     if (scenario === 'ok') {
       assert.deepEqual(result, { status: 'READY', build, instance: id,
-        panel: { placement: 'right', target: { type: 'browser', url: 'http://127.0.0.1:7100/chat?project=' + id } } })
+        panel: { placement: 'right', target: { type: 'browser', url: 'http://127.0.0.1:7100/workspace/display?project=' + id } } })
       assert.deepEqual(await check(), result)
       assert.ok(calls.some(p => p.includes(':8000')) && calls.some(p => p.includes(':7100')))
     } else {
@@ -77,4 +77,23 @@ test('never turn user or returned data into a navigation origin', async () => {
     assert.equal((await workbenchPanel(...pair, refuse)).status, 'UNAVAILABLE')
   }
   assert.equal(calls, 0)
+})
+
+test('normal startup without a project pairs the canonical display without creating records', async () => {
+  const calls = []
+  const result = await workbenchPanel(undefined, 'http://127.0.0.1:8000', async (url, options) => {
+    calls.push(url)
+    assert.equal(options.method, 'GET')
+    assert.equal(options.redirect, 'error')
+    if (url.endsWith('/workspace/display')) {
+      return new Response('<meta name="kernel-release" content="' + build + '/' + id + '">', {
+        headers: { 'Content-Type': 'text/html' },
+      })
+    }
+    return Response.json(ready)
+  })
+  assert.equal(result.status, 'READY')
+  assert.equal(result.panel.target.url, 'http://127.0.0.1:7100/workspace/display')
+  assert.equal(calls.length, 3)
+  assert.ok(calls.every(url => !url.includes('/projects/') && !url.includes('/chat')))
 })

@@ -2447,7 +2447,7 @@ if (CEO_LIVE) {
     ceoTxt(verdictEl.children[0],fresh?'Evidence only':'—');ceoTxt(verdictEl.children[1],'No synthetic scores');
     if(fresh)d.tasks.filter(t=>t.review).slice(0,8).forEach(t=>{const tr=ceoEl('tr');[t.title,t.review,t.status].forEach(v=>tr.append(ceoEl('td',v)));ceoClick(tr,'task',t.id);rtabEl.append(tr);});
     chkEl.append(ceoEl('li','Quality score / unavailable'));qctx.clearRect(0,0,QW,QH);qctx.fillStyle=C.mute;qctx.font='10px '+MONO;qctx.fillText('No measured quality score',8,18);
-    rulesEl.replaceChildren(ceoEl('div','规则与授权由 Kernel 原有工作台核验；大屏仅显示记录','hd'));
+    rulesEl.replaceChildren(ceoEl('div','规则与授权由同一工作台的 Kernel 正式入口核验；此处仅显示记录','hd'));
     chipsEl.replaceChildren(...['intake','plan','claim','submit','review'].map(k=>ceoEl('span',k)));
     ceoTxt($('#codeMeta'),'KERNEL TASK RECORDS');codeEl.replaceChildren();
     if(fresh)d.tasks.forEach(t=>{const a=ceoEl('span',t.title+' · '+t.status,'row');ceoClick(a,'task',t.id);codeEl.append(a);});
@@ -2459,7 +2459,7 @@ if (CEO_LIVE) {
     ceoTxt($('.flow .fl'),'Kernel workflow · evidence only');
     sc.setAttribute('aria-label','Kernel responsibility room. Only recorded responsibility nodes are shown.');
     spc.style.display='none';
-    ceoTxt($('.hint'),'只读大屏 · 点击席位 / 工单 / 事件打开真实详情 · 未知指标不估算');
+    ceoTxt($('.hint'),'点击↗进入工作台 · 点击席位 / 工单 / 事件打开真实详情 · 未知指标不估算');
     layout();realRoom();liveFlywheel();
   }
   sc.addEventListener('pointermove',e=>{const p=stagePt(e), hit=shown.find(({slot})=>Math.hypot(slot.x-p.x,slot.y-p.y)<25);tip.hidden=!hit;if(hit){ceoTxt(tip,hit.a.title+' · '+hit.a.status);tip.style.left=Math.max(0,hit.slot.x-90)+'px';tip.style.top=Math.max(0,hit.slot.y-40)+'px';}});
@@ -2497,6 +2497,38 @@ requestAnimationFrame(frame);
   };
   const ORDER = ['ops', 'spider'], KEY = 'agent-series-theme';
   const mounted = {}, picker = document.getElementById('picker');
+  function sendTheme(){
+    if(!cur)return;
+    const host=document.getElementById(THEMES[cur].host);
+    const theme=cur==='ops'&&host.dataset.theme==='dark'?'ops-dark':cur;
+    parent.postMessage({type:'ceo-warroom-theme',theme},'*');
+  }
+  function installNavigation(sr,id){
+    if(!CEO_LIVE)return;
+    const map=id==='spider'?
+      [['.hdr .brand','projects'],['.goal','briefing'],['.fh h2','delivery'],['#feed','briefing'],['#rtab','delivery'],['#rules','permissions'],['#code','briefing']]:
+      [['.top .title','projects'],['#s0','briefing'],['#s1','team'],['#s2','briefing'],['#s3','delivery'],['#s4','delivery'],['#s5','decisions'],['#feed','briefing'],['#code','briefing'],['#agents','team']];
+    // Only stable section labels (never data nodes) navigate; individual rows retain verified detail clicks.
+    for(const [selector,route] of map){
+      const node=sr.querySelector(selector);
+      if(!node)continue;
+      const heading=node.closest('article')?.querySelector('h2')||node;
+      if(!heading||heading.dataset.ceoRoute)continue;
+      heading.dataset.ceoRoute=route;
+      heading.setAttribute('role','button');heading.tabIndex=0;
+      heading.title='打开对应真实工作台 · Open verified workbench surface';
+      const enabled=()=>route==='projects'||!!ceoFresh();
+      const update=()=>{heading.setAttribute('aria-disabled',String(!enabled()));heading.title=enabled()?'打开对应真实工作台 · Open verified workbench surface':'当前项目状态未核实，请重新核实或打开项目目录';};
+      CEO_SUBSCRIBERS.push(update);update();
+      const go=()=>{if(enabled())parent.postMessage({type:'ceo-warroom-route',route},'*');};
+      heading.addEventListener('click',go);
+      heading.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});
+    }
+    const style=document.createElement('style');
+    style.textContent='[data-ceo-route]{cursor:pointer;pointer-events:auto}[data-ceo-route]::after{content:" ↗";font-size:.72em;opacity:.7}[data-ceo-route][aria-disabled=true]{cursor:not-allowed;opacity:.65}[data-ceo-route]:hover{text-decoration:underline;text-underline-offset:4px}[data-ceo-route]:focus-visible{outline:2px solid currentColor;outline-offset:3px}';
+    sr.append(style);
+  }
+
   let cur = null, lastFocus = null;
   function show(id){
     if (!THEMES[id]) id = 'spider';
@@ -2508,9 +2540,11 @@ requestAnimationFrame(frame);
       SR.appendChild(document.getElementById(T.tpl).content.cloneNode(true));
       try { T.mount(host, SR); } catch (e) { console.error(e); }
       SR.querySelectorAll('[data-series-pick]').forEach(b => b.addEventListener('click', openPicker));
+      installNavigation(SR,id);
+      if(id==='ops')new MutationObserver(()=>{if(cur==='ops')sendTheme();}).observe(host,{attributes:true,attributeFilter:['data-theme']});
     }
-    cur = id;
-    if(CEO_LIVE) parent.postMessage({type:'ceo-display-ready'},'*');
+    const first=cur===null;cur = id;
+    if(CEO_LIVE&&first) parent.postMessage({type:'ceo-display-ready'},'*');
     document.documentElement.dataset.series = id;
     document.querySelectorAll('.tcard[data-theme-id]').forEach(b => b.setAttribute('aria-current', String(b.dataset.themeId === id)));
     try { localStorage.setItem(KEY, id); } catch (e) { /* 存不了就算了 */ }
@@ -2520,12 +2554,18 @@ requestAnimationFrame(frame);
   function closePicker(){ picker.hidden = true; try { lastFocus && lastFocus.focus && lastFocus.focus(); } catch (e) {} }
   picker.addEventListener('click', e => { if (e.target === picker) closePicker(); });
   document.getElementById('pkX').addEventListener('click', closePicker);
-  picker.querySelectorAll('.tcard[data-theme-id]').forEach(b => b.addEventListener('click', () => { show(b.dataset.themeId); closePicker(); }));
+  picker.querySelectorAll('.tcard[data-theme-id]').forEach(b => b.addEventListener('click', () => { show(b.dataset.themeId); sendTheme(); closePicker(); }));
+  addEventListener('message',e=>{
+    if(e.source!==parent||e.data?.type!=='ceo-warroom-set-theme'||!['spider','ops','ops-dark'].includes(e.data.theme))return;
+    const id=e.data.theme==='spider'?'spider':'ops';
+    if(cur!==id)show(id);
+    if(id==='ops'){const host=document.getElementById(THEMES.ops.host);const requested=e.data.theme==='ops-dark'?'dark':'light';if(host.dataset.theme!==requested)host.dataset.theme=requested;}
+  });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !picker.hidden) { closePicker(); return; }
     const tag = (e.target && e.target.tagName) || '';
     if ((e.key === 't' || e.key === 'T') && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(tag)) {
-      show(ORDER[(ORDER.indexOf(cur) + 1) % ORDER.length]);
+      show(ORDER[(ORDER.indexOf(cur) + 1) % ORDER.length]);sendTheme();
     }
   });
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (THEMES[h] && h !== cur) show(h); });

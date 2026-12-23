@@ -225,7 +225,7 @@ def _identity(read, instance, build):
 def probe(port, instance, build, project):
     read = _reader(port)
     identity = _identity(read, instance, build)
-    if (build + "/" + instance not in read("/chat", "text/html") or read("/health").get("status") != "ok"
+    if (build + "/" + instance not in read("/workspace/display", "text/html") or read("/health").get("status") != "ok"
             or project not in {p["project_id"] for p in read("/api/v1/projects")}):
         raise RuntimeError("project or application missing")
     route = "/api/v1/projects/" + project
