@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from services.control_plane import local_workbench, native_planning, planning
 from services.control_plane.host_common import fingerprint
+from services.control_plane.native_team import Controller
 from services.control_plane.planning import engineering
 from services.control_plane.planning.contracts import ImportedUsage
 from tests.addendum.conftest import lab
@@ -220,6 +221,7 @@ def test_native_design_to_independent_review(iteration, monkeypatch):
     members = [u["declaration"] for u in users]
     monkeypatch.setattr(local_workbench, "RUNNING_BUILD", "b" * 40)
     team = SimpleNamespace(pid=p.pid, launch_ref="test-round", build=local_workbench.RUNNING_BUILD,
+        seat_verifier=Controller.seat_verifier,
         instance=local_workbench.identify(p.db), actors=actors, root="session-lead", live=lambda: True)
     state["engineering"]["succession"] = {
         "digest": "a" * 64, "project_id": p.pid, "launch_ref": team.launch_ref, "build": team.build,
