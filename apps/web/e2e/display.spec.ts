@@ -172,7 +172,7 @@ test('empty or unavailable project roster automatically recovers without retryin
     const deniedCount=m.endpoints.filter(x=>x==='/api/v1/projects').length;
     await page.clock.fastForward(32000);
     expect(m.endpoints.filter(x=>x==='/api/v1/projects').length).toBe(deniedCount);
-    await expect(page.getByRole('combobox')).not.toContainText('Verified Project');
+    await expect(page.getByLabel('大屏项目')).not.toContainText('Verified Project');
     await expect(root.locator('#host-spider #cards')).not.toContainText('Verified Worker');
   }
   expect(m.writes).toEqual([]);
@@ -192,9 +192,9 @@ test('background roster revocation clears previously visible names and details, 
     await page.clock.fastForward(16000);
     await expect(page.getByRole('alert')).toContainText('项目不可访问');
     await expect(page.getByRole('dialog')).not.toBeVisible();
-    await expect(page.getByRole('combobox')).not.toContainText('Verified Project');
-    await expect(page.getByRole('combobox')).not.toContainText('Empty Project');
-    await expect(page.getByRole('combobox')).toHaveValue('');
+    await expect(page.getByLabel('大屏项目')).not.toContainText('Verified Project');
+    await expect(page.getByLabel('大屏项目')).not.toContainText('Empty Project');
+    await expect(page.getByLabel('大屏项目')).toHaveValue('');
     await expect(page.locator('main')).not.toContainText('Verified Worker');
     await expect(root.locator('#host-spider #cards')).not.toContainText('Verified Worker');
     const count=m.endpoints.filter(x=>x==='/api/v1/projects').length;
@@ -207,10 +207,10 @@ test('background roster revocation clears previously visible names and details, 
   m.fail(403);
   await page.clock.fastForward(16000);
   await expect(page.getByRole('alert')).toContainText('项目不可访问');
-  await expect(page.getByRole('combobox')).toContainText('Verified Project');
-  await expect(page.getByRole('combobox')).toContainText('Empty Project');
+  await expect(page.getByLabel('大屏项目')).toContainText('Verified Project');
+  await expect(page.getByLabel('大屏项目')).toContainText('Empty Project');
   await expect(root.locator('#host-spider #cards')).not.toContainText('Verified Worker');
-  await page.getByRole('combobox').selectOption('p2');
+  await page.getByLabel('大屏项目').selectOption('p2');
   await expect(root.locator('#host-spider #cards')).toContainText('No verified responsibility nodes');
   expect(m.writes).toEqual([]);
 });
@@ -237,4 +237,46 @@ test('healthy background roster success while details GET waits keeps the open r
   await expect(page.getByRole('dialog')).toContainText('已验收');
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(m.writes).toEqual([]);
+});
+
+test('canonical warroom navigation and original controls lead to real routes; theme follows direct links and mobile',async({page})=>{
+  const m=await fixture(page);
+  await page.goto('/?project=p1');
+  await expect(page).toHaveURL(/\/workspace\/display\?project=p1/);
+  const frame=page.frameLocator('iframe');
+  await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
+  await page.screenshot({path:'evidence/warroom-spider-desktop.png'});
+  // Reject unauthenticated parent messages and untrusted destinations.
+  await page.evaluate(()=>window.postMessage({type:'ceo-warroom-route',route:'decisions'},'*'));
+  await expect(page).toHaveURL(/\/workspace\/display/);
+  await frame.locator('#host-spider [data-ceo-route=delivery]').first().click();
+  await expect(page).toHaveURL(/\/delivery\?project=p1/);
+  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','spider');
+  await expect(page.getByRole('heading',{name:'可信交付',level:1})).toBeVisible();
+  await page.screenshot({path:'evidence/warroom-delivery-desktop.png'});
+  await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:/作战大屏/}).click();
+  await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
+  await frame.locator('#host-spider [data-series-pick]').click();
+  await frame.locator('[data-theme-id=ops]').click();
+  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops');
+  await expect(frame.locator('#host-ops #agents')).toContainText('Verified Worker');
+  await frame.locator('#host-ops #theme').click();
+  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops-dark');
+  await frame.locator('#host-ops [data-ceo-route=decisions]').click();
+  await expect(page).toHaveURL(/\/decisions\?project=p1/);
+  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops-dark');
+  await expect(page.getByRole('heading',{name:'待我决策',level:1})).toBeVisible();
+  await page.goto('/decisions?project=p1');
+  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops-dark');
+  await page.getByLabel('工作台主题').selectOption('spider');
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','spider');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({path:'evidence/warroom-decisions-mobile.png'});
+  // A stale project can't navigate from its historical frame; no automatic writes.
+  await page.goto('/workspace/display?project=p1');
+  await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
+  m.fail(500);await page.getByRole('button',{name:'重新核实'}).click();
+  await expect(frame.locator('#host-spider [data-ceo-route=delivery]').first()).toHaveAttribute('aria-disabled','true');
+  expect(m.writes).toEqual([]);expect(m.outsides).toEqual([]);
 });
