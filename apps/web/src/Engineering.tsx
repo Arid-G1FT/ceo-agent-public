@@ -130,13 +130,23 @@ function ObjectionReview({item, draft, url, refresh}: {
 
 type ExternalWindow = {status: 'NEEDS_CONFIRMATION' | 'APPROVED' | 'UNAVAILABLE' | 'UNSETTLED' | 'EXHAUSTED' | 'CONFIRMING'; digest?: string;
   limits?: {logical_turns:number; sdk_requested_output_max:number; expires_at:string};
-  provider?:string; model?:string; reasoning?:string; bill_status?:string};
+  provider?:string; model?:string; reasoning?:string; bill_status?:string;
+  interruption?:{phase:string; failure_class:string; last_sequence:number|null;
+    original_usage?:{input_tokens:number; output_tokens:number}}};
 
 function ExternalFunding({data, url, available, refresh}: {data:ExternalWindow; url:string; available:boolean; refresh:()=>Promise<void>}) {
   const send=useMutation({mutationFn:(choiceId:string) => api(url + '/external-funding', {method:'POST', headers:windowHeaders,
     body:JSON.stringify({digest:data.digest, choice_id:choiceId})}), onSettled:refresh});
   return <section aria-label="DSH 外部 API 用量"><h3>独立 API 用量</h3>
-    {data.status === 'UNAVAILABLE' ? <p role="status">当前席位或授权时间窗不可用。不会发送新的模型请求。</p> : <>
+    {data.status === 'UNSETTLED' && data.interruption ? <div role="status">
+      <p>上一次规划已开始，但没有可核验的完整结果。原票和可能的外部费用保留，不会重新发送。</p>
+      {data.interruption.phase === 'NO_SAVED_DIAGNOSTIC' ? <p>该票没有保存故障诊断，原因未知。</p> :
+       <p>SDK 阶段：{data.interruption.phase}；观测类别：{data.interruption.failure_class}；
+          最后观测到的原生事件序号：{data.interruption.last_sequence ?? '未知'}。</p>}
+      {data.interruption.original_usage && <p>原席完整用量回执：输入 {data.interruption.original_usage.input_tokens}、
+        输出 {data.interruption.original_usage.output_tokens} tokens。尚未结算，也未据此采纳提案。</p>}
+      <p>先核对原生回执；若无法核清，不能按旧授权继续。不要重复点击开工。</p>
+    </div> : data.status === 'UNAVAILABLE' ? <p role="status">当前席位或授权时间窗不可用。不会发送新的模型请求。</p> : <>
       <p>{data.provider} / {data.model} · {data.reasoning}。此窗口最多 {data.limits?.logical_turns} 个 Kernel 逻辑轮次，
         到期时间 {data.limits?.expires_at}。SDK 每步请求最多输出 {data.limits?.sdk_requested_output_max} tokens。</p>
       <p>供应商请求、输入与总 tokens 及费用没有硬上限；外部账单待核，不代表免费。此授权不开工、不授予写文件或发布权限。</p>
