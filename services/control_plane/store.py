@@ -68,6 +68,9 @@ class Store:
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         try:
+            # A normal installation without an owner-confirmed migration does nothing here.
+            from .dsh_cold_handoff import bind_connection
+            bind_connection(db, self.path)
             yield db
             try:
                 db.commit()

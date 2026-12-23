@@ -163,38 +163,53 @@ def _original(db, state, actor, key, packet, kind):
 def reserve(db, team, actor, sid, packet, key, kind):
     """Must commit in the same transaction as Kernel booking; no provider action here."""
     require(getattr(db._local, "db", None) is not None, "joint Kernel booking required", 409)
-    grant = _verified_window(db, team)
+    from . import native_execution_funding as generation
     state = get(db, "planning_cases", team.pid)
+    grant, seal = (generation.allocation(db, team, state, key, kind) if generation.required(db, state)
+                   else (_verified_window(db, team), None))
     original = _original(db, state, actor, key, packet, kind)
     seat = {"actor": actor, "session": fingerprint(sid)}
     require(any(all(p[k] == v for k, v in seat.items()) for p in grant["seats"]), "foreign seat for window", 403)
     rows = db.list("settings", "direct_window", grant["digest"])
     from .native_planning_recovery_meter import occupied_slots
-    used_recovery = occupied_slots(db, team.pid, grant["digest"])
+    used_recovery = 0 if seal else occupied_slots(db, team.pid, grant["digest"])
     require(sum(r["phase"] != "NEVER_SENT" for r in rows) + used_recovery < grant["limits"]["logical_turns"]
             and all(r["phase"] in {"OBSERVED", "NEVER_SENT"} for r in rows),
             "Alpha logical window exhausted or an earlier turn is unresolved", 429)
     rid = _row_id(team.pid, key)
     require(not db.list("settings", "setting_id", rid), "duplicate original external booking", 409)
-    db.insert("settings", dict(setting_id=rid, direct_window=grant["digest"], project_id=team.pid, actor=actor,
+    queued = db.insert("settings", dict(setting_id=rid, direct_window=grant["digest"], project_id=team.pid, actor=actor,
               session=seat["session"], key=key, kind=kind, packet=fingerprint(packet), original=original,
-              project_version=state["version"], phase="QUEUED", cost_status="PENDING", billed_micros=None))
+              project_version=state["version"], **({"execution_source": seal} if seal else {}), phase="QUEUED", cost_status="PENDING", billed_micros=None))
+    if seal:
+        generation._checkpoint(db, queued, "QUEUED", write=True)
+
+
+def _booked_window(db, team, row, state):
+    from . import native_execution_funding as generation
+    if generation.required(db, state) or "execution_source" in row:
+        require("execution_source" in row, "old authority cannot send on the new writer", 403)
+        return generation.allocation(db, team, state, row["key"], row["kind"], row=row)[0]
+    return _verified_window(db, team)
 
 
 def start_for_transport(db, team, key, sid, packet):
     """Single-use CAS on the actual durable booking, immediately before the private SDK write."""
     with db.transaction():
         locked(db)
-        grant = _verified_window(db, team)
         rid = _row_id(team.pid, key)
         row = get(db, "settings", rid)
         state = get(db, "planning_cases", team.pid)
+        grant = _booked_window(db,team,row,state)
         require(row["phase"] == "QUEUED" and row["direct_window"] == grant["digest"]
                 and row["session"] == fingerprint(sid) and row["packet"] == fingerprint(packet)
                 and state["version"] == row["project_version"] and
                 _original(db, state, row["actor"], key, packet, row["kind"]) == row["original"],
                 "stale, repeated or crossed external dispatch", 409)
-        db.update("settings", rid, {"phase": "STARTED"}, expected_version=row["version"])
+        started = db.update("settings", rid, {"phase": "STARTED"}, expected_version=row["version"])
+        if "execution_source" in row:
+            from .native_execution_funding import _checkpoint
+            _checkpoint(db, started, "STARTED", write=True)
         from .native_dsh_interruption import booking_ref
         return booking_ref(row)
 
@@ -221,21 +236,32 @@ def _observe(db, team, key, sid, reply):
         locked(db)
         rid = _row_id(team.pid, key)
         row = get(db, "settings", rid)
+        late = {}
+        from . import native_execution_funding as generation
+        if generation.required(db, get(db, "planning_cases", team.pid)):
+            require("execution_source" in row, "retained historical call cannot be settled by a new generation", 403)
+        if "execution_source" in row:
+            from .native_execution_funding import returned
+            generation._checkpoint(db,row,"STARTED")
+            late = {"returned_after_expiry": returned(db, team, row, sid, reply, steps)}
         prior = db.list("settings", "direct_window", row["direct_window"])
         require(row["phase"] == "STARTED" and row["session"] == fingerprint(sid)
                 and ("native_prompt_ref" not in row or row["native_prompt_ref"] == fingerprint(reply.turn))
                 and not any(r.get("provider_ref") == reply.usage.ref for r in prior)
                 and not ({fingerprint(s[0]) for s in steps} & {s[0] for r in prior for s in r.get("usage_steps", [])}),
                 "external return not attributable once; hold kept", 409)
-        db.update("settings", rid, dict(phase="OBSERVED", provider_ref=reply.usage.ref,
-                  reported_usage=reported, usage_steps=[(fingerprint(s[0]), s[1], s[2]) for s in steps],
+        recorded = db.update("settings", rid, dict(phase="OBSERVED", provider_ref=reply.usage.ref,
+                  **late, reported_usage=reported, usage_steps=[(fingerprint(s[0]), s[1], s[2]) for s in steps],
                   input_tokens=reply.usage.input_tokens, output_tokens=reply.usage.output_tokens),
                   expected_version=row["version"])
+        if "execution_source" in row:
+            generation._checkpoint(db,recorded,"OBSERVED",write=True)
 
 
 def turn(db, team, key, sid, packet):
     # Bank may not submit without this one-shot closure. Only it owns provider transport.
-    grant = _verified_window(db, team)
+    row = get(db, "settings", _row_id(team.pid,key))
+    grant = _booked_window(db,team,row,get(db,"planning_cases",team.pid))
     def before_send():
         before_send.booking_ref = start_for_transport(db, team, key, sid, packet)
     from . import native_dsh_interruption
@@ -254,7 +280,10 @@ def turn(db, team, key, sid, packet):
             row = get(db, "settings", _row_id(team.pid, key))
             # Only the service-side CAS, not a provider error message, proves it was never sent.
             require(row["phase"] == "QUEUED", "external request may have started; hold kept", 409)
-            db.update("settings", row["setting_id"], {"phase": "NEVER_SENT"}, expected_version=row["version"])
+            stopped = db.update("settings", row["setting_id"], {"phase": "NEVER_SENT"}, expected_version=row["version"])
+            if "execution_source" in row:
+                from .native_execution_funding import _checkpoint
+                _checkpoint(db, stopped, "NEVER_SENT", write=True)
         raise
     except DshUnavailable:
         native_dsh_interruption.record(db, team, key, sid, packet, before_send)
@@ -262,4 +291,8 @@ def turn(db, team, key, sid, packet):
     except TurnFailure:
         require(False, "external model outcome unverified; hold kept", 409)
     _observe(db, team, key, sid, reply)
+    if "execution_source" in row:
+        recorded = get(db, "settings", _row_id(team.pid,key))
+        require(not recorded["returned_after_expiry"], "late usage recorded; no business action", 409)
+        _booked_window(db,team,recorded,get(db,"planning_cases",team.pid))
     return reply

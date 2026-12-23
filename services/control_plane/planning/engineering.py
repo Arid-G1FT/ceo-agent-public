@@ -223,6 +223,9 @@ def check_receipt(db, state, task):
     from services.control_plane.local_workbench import INSTANCE, RUNNING_BUILD
     from . import delegation, participant
     receipt = state["engineering"].get("receipt")
+    if state["engineering"].get("implementation_generation"):
+        from ..native_implementation_generation import validate
+        validate(db,state)
     current = native_reconnect.validate(db, state) if state["engineering"].get("execution_link") else receipt
     require(RUNNING_BUILD and current and current["build"] == RUNNING_BUILD, "wrong execution release", 403)
     require(receipt and receipt["decision"] == state["decision"]

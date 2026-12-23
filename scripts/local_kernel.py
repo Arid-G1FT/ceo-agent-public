@@ -136,14 +136,39 @@ def supervised(db, instance, build, project, ports, consent_sha, native_sha, bas
 
 def serve(db, instance, build, project, ports, consent_sha=None, native_sha=None, baseline=None,
           listeners=None, managed=None):
+    dist, path = _validated(db, instance, build, project)
+    from services.control_plane.dsh_cold_handoff import normal_writer
+    with normal_writer(path, instance, build, project):
+        return _serve_validated(path, dist, build, instance, project, ports, consent_sha, native_sha, baseline, listeners, managed)
+
+
+def serve_retained_implementation(db, instance, build, project, ports, *, bank, consent_sha, baseline=None, local_return=None):
+    """First-party installer only: ordinary endpoint, retained live SDK processes. No CLI identity impersonation."""
+    from services.control_plane import dsh_cold_handoff, local_workbench, native_implementation_generation, windows_consent
+    from services.control_plane.store import Store
+    dist,path=_validated(db,instance,build,project)
+    if not windows_consent.available(path,consent_sha):
+        raise RuntimeError("pinned Windows owner route unavailable")
+    with dsh_cold_handoff.normal_writer(path,instance,build,project):
+        local_workbench.RUNNING_BUILD=build
+        team=native_implementation_generation.candidate(Store(path),pid=project,instance=instance,build=build,
+                                                          bank=bank,baseline=baseline)
+        return _serve_validated(path,dist,build,instance,project,ports,consent_sha,None,baseline,
+                                local_return.sockets if local_return else None,None,retained=team,local_return=local_return)
+
+
+def _serve_validated(path, dist, build, instance, project, ports, consent_sha, native_sha, baseline, listeners, managed,
+                     *, retained=None, local_return=None):
     import uvicorn
     from services.control_plane import local_workbench
-    dist, path = _validated(db, instance, build, project)
     local_workbench.RUNNING_BUILD = build
     os.environ.update(CEO_AGENT_DB=str(path), CEO_AGENT_DB_BACKEND="sqlite")
     from services.control_plane.main import create_app
     app = create_app()
-    native = None
+    if retained and (managed or native_sha):raise RuntimeError('conflicting native installation')
+    native = retained
+    if native or native_sha:
+        from services.control_plane import native_planning
     if native_sha:
         from services.control_plane import native_planning
         from services.control_plane.native_team import Controller
@@ -159,12 +184,15 @@ def serve(db, instance, build, project, ports, consent_sha=None, native_sha=None
     with ExitStack() as stack:
         if native:
             stack.callback(native.close)
-        sockets = listeners if managed else bind_pair(stack, ports)
+        sockets = listeners if managed or local_return else bind_pair(stack, ports)
         # Uvicorn cannot infer our external supervisor. On Windows a retained
         # listening socket cannot be attached to the next child's new IOCP.
         loop = "asyncio:SelectorEventLoop" if managed and os.name == "nt" else "auto"
         server = uvicorn.Server(uvicorn.Config(app, loop=loop, proxy_headers=False, access_log=False,
                                                timeout_graceful_shutdown=5 if managed else None))
+        if local_return:
+            if not retained or managed:raise RuntimeError("invalid ordinary continuation source")
+            stack.enter_context(local_return.live(server,sockets))
         if managed:
             from fastapi.responses import JSONResponse
             verified = Event()
@@ -187,6 +215,22 @@ def serve(db, instance, build, project, ports, consent_sha=None, native_sha=None
                 return True
 
             Thread(target=desktop_service.coordinate, args=(native, managed, server, pair_ready), daemon=True).start()
+        elif retained:
+            # The first-party installer keeps the four genuine private channels. No stdin command surface.
+            def await_implementation():
+                import time
+                from services.control_plane.native_implementation_generation import advance_authorized
+                from services.control_plane.store import Store
+                store=Store(path)
+                while not server.should_exit:
+                    state=store.get('planning_cases',project)
+                    if state.get('revoked'):return
+                    if state['stage']=='ACTIVE' and state['engineering'].get('implementation_generation'):
+                        try:advance_authorized(store,retained,while_open=lambda:not server.should_exit)
+                        except Exception:return  # record the durable stop rather than guessing or retrying
+                        return
+                    time.sleep(.75)
+            Thread(target=await_implementation,daemon=True).start()
         elif native:
             reader = open(sys.stdin.fileno(), "rb", buffering=0, closefd=False)
             Thread(target=native_planning.serve, args=(native, reader, sys.stdout.buffer), daemon=True).start()
@@ -274,6 +318,9 @@ def main():
         return desktop(sys.argv[2:])
     commands = argparse.ArgumentParser()
     actions = commands.add_subparsers(dest="action", required=True)
+    cold = actions.add_parser("cold-status", help="Read-only status of one original dedicated recovery (no control or spend)")
+    cold.add_argument("--project",type=UUID,required=True)
+    cold.add_argument("--db",type=Path,required=True)
     first = actions.add_parser("init", help="Initialize a new local instance and register its first real project (no authority)")
     first.add_argument("--directory", type=Path, required=True)
     first.add_argument("--goal", required=True)
@@ -295,6 +342,10 @@ def main():
             sub.add_argument("--supervised", action="store_true", help="Retain live Codex seats during a service restart")
             sub.add_argument("--baseline", help="Registered source location only, never opened at launch")
     args = commands.parse_args()
+    if args.action == "cold-status":
+        from services.control_plane.dsh_cold_status import inspect
+        print(json.dumps(inspect(args.db,str(args.project))))
+        return
     if args.action == "init":
         from scripts.local_first_run import first_instance
         from fastapi import HTTPException

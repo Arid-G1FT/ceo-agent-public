@@ -179,8 +179,17 @@ def history(db, state, *, checkpoint=False, interrupted=None):
                          digest=fingerprint(stop), authorization=state["authorization"])))
     require(reopened == expected, "changed correction event", 403)
     ledger = work["execution"]
-    refs = {t["usage"]["ref"] for t in state["calls"]}
-    require(len(refs) == len(state["calls"]) and len({t["key"] for t in ledger}) == len(ledger),
+    measured=[]
+    for t in state["calls"]:
+        if t.get("usage"):
+            measured.append(t["usage"]["ref"])
+        elif work.get("implementation_generation"):
+            from .dsh_cold_accept import held_stamp
+            held_stamp(db,state,t)  # sole verified historic unknown is NOT evidence
+        else:
+            require(False,"ordinary planning usage missing",403)
+    refs=set(measured)
+    require(len(refs) == len(measured) and len({t["key"] for t in ledger}) == len(ledger),
             "duplicate native execution", 403)
     previous = 0 if work.get("iteration") else (
         len(ledger) if checkpoint else work.get("execution_link", {}).get("turns", 0))
@@ -320,7 +329,8 @@ def execution_channel(work, tid, *, attempt_id=None):
         if retained(prior, tid):
             history = prior["development_history"]
         return history["link"] or original_binding(work)
-    link = work.get("execution_link") or original_binding(work)
+    from .native_implementation_generation import current as implementation_link
+    link = implementation_link(work) or work.get("execution_link") or original_binding(work)
     if link.get("correction") and tid in link["frozen"]:
         return work["correction_history"]["link"]
     return link
@@ -389,7 +399,7 @@ def returned(db, state, task, timeline):
 
 
 def returned_attempts(db, state, task, timeline):
-    reviewer = state["spec"]["reviewer"]
+    reviewer = current_roles(state)["reviewer"]
     for number, aid in enumerate(task["attempt_ids"], 1):
         reviewed_attempt(db, state, task, aid, timeline[aid], number, reviewer, accepted=False)
 
@@ -514,3 +524,8 @@ def verified_record(db, state, task, attempt, record):
         return {**record, "native_receipt": _verify(db, state, task, attempt, record)}
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         raise HTTPException(403, "incomplete native receipt") from None
+
+
+def current_roles(state):
+    from .native_reconnect import roles
+    return roles(state)

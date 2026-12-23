@@ -55,7 +55,15 @@ def _hot_phase(db,pid,kind,owner,direct_rows,r,probe):
 
 
 def project_report(db,pid):
-    try:return _project(db,pid)
+    try:
+        result=_project(db,pid)
+        if result is not None:
+            from .native_execution_funding import readback
+            generation=readback(db,pid)
+            if generation is not None:
+                # Keep the original/hot subtotal unchanged, separately label this new generation.
+                result["execution_generation"]=generation
+        return result
     except (HTTPException,KeyError,TypeError,ValueError,AttributeError,IndexError):return None
 
 
