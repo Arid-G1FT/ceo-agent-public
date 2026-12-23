@@ -153,14 +153,20 @@ def test_enrollment_requires_authentic_consent_then_is_release_and_profile_bound
     monkeypatch.setattr(owner_runtime,"_private_dir",lambda p:p.mkdir())
     monkeypatch.setattr(owner_runtime,"_crypt",lambda raw,**k:raw)
     monkeypatch.setattr(windows_consent,"request",lambda *x:signed.append(x))
-    key=enrolled.enroll(data,build="b"*40,presenter_sha=data["consent_sha"])
+    import hashlib
+    from scripts import dsh_release_material as material
+    monkeypatch.setattr(material,"inventory",lambda *a:{"synthetic":True})
+    def persist():
+        return enrolled._enroll_verified(data,build="b"*40,presenter_sha=data["consent_sha"],
+            material_sha=hashlib.sha256(material.encoded({"synthetic":True})).hexdigest(),check_material=lambda:None)
+    key=persist()
     assert len(signed)==1 and "不付费" in signed[0][1] and enrolled.load(key,"b"*40)==data
     with pytest.raises(Ineligible):enrolled.load(key,"c"*40)
     f=enrolled._path(key); t=json.loads(f.read_bytes());t["installation"]["sdk_output_tokens"]+=1;f.write_text(json.dumps(t))
     with pytest.raises(Ineligible):enrolled.load(key,"b"*40)
     monkeypatch.setattr(windows_consent,"request",lambda *x:(_ for _ in ()).throw(RuntimeError("cancelled")))
     before=list(tmp_path.iterdir())
-    with pytest.raises(RuntimeError,match="cancelled"):enrolled.enroll(data,build="b"*40,presenter_sha=data["consent_sha"])
+    with pytest.raises(RuntimeError,match="cancelled"):persist()
     assert list(tmp_path.iterdir())==before
 
 
