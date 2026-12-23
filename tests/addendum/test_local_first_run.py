@@ -58,8 +58,8 @@ def test_refuse_existing_or_invalid_destination_and_invalid_goal(tmp_path):
 def test_publication_failure_leaves_no_partial_instance(tmp_path, monkeypatch):
     import scripts.local_first_run as mod
     def fail(*_):
-        raise OSError("simulated unsupported local link")
-    monkeypatch.setattr(mod.os, "link", fail)
+        raise OSError("simulated unavailable atomic rename")
+    monkeypatch.setattr(mod, "_publish_directory", fail)
     with pytest.raises(OSError, match="simulated"):
         first_instance(tmp_path / "fresh", "No half database")
     assert list(tmp_path.iterdir()) == []
@@ -107,17 +107,63 @@ def test_unsettled_private_database_is_not_published(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_new_foreign_file_during_publication_is_preserved(tmp_path, monkeypatch):
+@pytest.mark.parametrize("occupant", ["empty_dir", "file", "marker", "sqlite_journal", "symlink", "dangling"])
+def test_a_creator_at_the_final_rename_wins_and_is_not_modified(tmp_path, monkeypatch, occupant):
+    import scripts.local_first_run as mod
+    publish = mod._publish_directory
     target = tmp_path / "new"
-    real_mkdir = Path.mkdir
+    other = tmp_path / "other"
 
-    def populated_mkdir(directory, *args, **kwargs):
-        real_mkdir(directory, *args, **kwargs)
-        if directory == target:
-            (directory / "kernel.sqlite3-journal").write_bytes(b"another process")
+    def publish_after_competing_creator(candidate, destination):
+        assert destination == target and not target.exists()
+        assert [p.name for p in candidate.iterdir()] == ["kernel.sqlite3"]
+        if occupant in ("empty_dir", "marker", "sqlite_journal"):
+            target.mkdir()
+            if occupant != "empty_dir":
+                name = "note.txt" if occupant == "marker" else "kernel.sqlite3-journal"
+                (target / name).write_bytes(b"keep")
+        elif occupant == "file":
+            target.write_bytes(b"keep")
+        else:
+            if occupant == "symlink":
+                other.mkdir()
+            try:
+                target.symlink_to(other, target_is_directory=True)
+            except OSError:
+                pytest.skip("this Windows account cannot create test symlinks")
+        publish(candidate, destination)  # real no-replace primitive; not a stub
 
-    monkeypatch.setattr(Path, "mkdir", populated_mkdir)
-    with pytest.raises(FileExistsError, match="no longer empty"):
-        first_instance(target, "Never attach another database's journal")
-    assert [p.name for p in target.iterdir()] == ["kernel.sqlite3-journal"]
-    assert (target / "kernel.sqlite3-journal").read_bytes() == b"another process"
+    monkeypatch.setattr(mod, "_publish_directory", publish_after_competing_creator)
+    with pytest.raises(FileExistsError):
+        first_instance(target, "Keep a destination occupied by another initializer")
+    if occupant in ("symlink", "dangling"):
+        assert target.is_symlink() and target.readlink() == other
+        if occupant == "dangling":
+            assert not other.exists()
+        else:
+            assert other.is_dir() and not any(other.iterdir())
+    elif occupant == "file":
+        assert target.read_bytes() == b"keep"
+    elif occupant == "empty_dir":
+        assert target.is_dir() and not any(target.iterdir())
+    else:
+        marker, = target.iterdir()
+        assert marker.name == ("note.txt" if occupant == "marker" else "kernel.sqlite3-journal")
+        assert marker.read_bytes() == b"keep"
+    assert not list(tmp_path.glob(".ceo-initialize-*"))
+
+
+def test_filesystem_without_exclusive_rename_refuses_without_fallback(tmp_path, monkeypatch):
+    import ctypes
+    import errno
+    import scripts.local_first_run as mod
+    if mod.os.name == "nt":
+        def unavailable(*_):
+            raise OSError(errno.ENOTSUP, "no exclusive rename")
+        monkeypatch.setattr(mod.os, "rename", unavailable)
+    elif mod.sys.platform.startswith("linux"):
+        monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: object())  # libc without renameat2
+    with pytest.raises(OSError) as denied:
+        first_instance(tmp_path / "new", "Do not degrade to a replacing rename")
+    assert denied.value.errno == errno.ENOTSUP
+    assert not list(tmp_path.iterdir())
