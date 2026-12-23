@@ -169,7 +169,9 @@ def reserve(db, team, actor, sid, packet, key, kind):
     seat = {"actor": actor, "session": fingerprint(sid)}
     require(any(all(p[k] == v for k, v in seat.items()) for p in grant["seats"]), "foreign seat for window", 403)
     rows = db.list("settings", "direct_window", grant["digest"])
-    require(sum(r["phase"] != "NEVER_SENT" for r in rows) < grant["limits"]["logical_turns"]
+    from .native_planning_recovery_meter import occupied_slots
+    used_recovery = occupied_slots(db, team.pid, grant["digest"])
+    require(sum(r["phase"] != "NEVER_SENT" for r in rows) + used_recovery < grant["limits"]["logical_turns"]
             and all(r["phase"] in {"OBSERVED", "NEVER_SENT"} for r in rows),
             "Alpha logical window exhausted or an earlier turn is unresolved", 429)
     rid = _row_id(team.pid, key)
@@ -213,6 +215,8 @@ def observed_steps(driver, sid, reply):
 def _observe(db, team, key, sid, reply):
     """If identity, step counts or completeness is uncertain, keep STARTED. Never infer cash or retries."""
     steps = observed_steps(native_admission.controller_driver(team), sid, reply)
+    from .dsh_reported_tokens import ledger
+    reported=ledger(steps,getattr(reply,"reported_token_steps",()))
     with db.transaction():
         locked(db)
         rid = _row_id(team.pid, key)
@@ -224,7 +228,7 @@ def _observe(db, team, key, sid, reply):
                 and not ({fingerprint(s[0]) for s in steps} & {s[0] for r in prior for s in r.get("usage_steps", [])}),
                 "external return not attributable once; hold kept", 409)
         db.update("settings", rid, dict(phase="OBSERVED", provider_ref=reply.usage.ref,
-                  usage_steps=[(fingerprint(s[0]), s[1], s[2]) for s in steps],
+                  reported_usage=reported, usage_steps=[(fingerprint(s[0]), s[1], s[2]) for s in steps],
                   input_tokens=reply.usage.input_tokens, output_tokens=reply.usage.output_tokens),
                   expected_version=row["version"])
 

@@ -143,6 +143,8 @@ def probe(db,team,index):
     reply=team.client.probe_metered(sid,sdk_output_tokens=entry["sdk_output_tokens"],before_send=before_send)
     driver=native_admission.controller_driver(team)
     steps=external.observed_steps(driver,sid,reply)
+    from .dsh_reported_tokens import ledger
+    reported=ledger(steps,getattr(reply,"reported_token_steps",()))
     ready=type(reply.answer) is dict and reply.answer.keys()=={"ready"} and reply.answer["ready"] is True
     with db.transaction():
         locked(db); r=get(db,"settings",claim)
@@ -151,7 +153,7 @@ def probe(db,team,index):
                 not ({fingerprint(s[0]) for s in steps}&{s[0] for x in old for s in x.get("usage_steps",[])}),
                 "unattributable or duplicate startup receipt",409)
         db.update("settings",claim,dict(phase="OBSERVED" if ready else "OBSERVED_REJECTED",provider_ref=reply.usage.ref,
-                  usage_steps=[(fingerprint(s[0]),s[1],s[2]) for s in steps],
+                  reported_usage=reported, usage_steps=[(fingerprint(s[0]),s[1],s[2]) for s in steps],
                   input_tokens=reply.usage.input_tokens,output_tokens=reply.usage.output_tokens),
                   expected_version=r["version"])
     require(ready,"invalid fixed probe answer; observed usage retained but seat not accepted",409)

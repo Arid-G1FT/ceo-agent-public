@@ -1279,3 +1279,27 @@ it('shows a disconnected historical planning hold without an invented cause or a
   expect(screen.queryByRole('button',{name:'核对并批准本项目的 API 用量'})).toBeNull();
   expect(posts).toEqual([]);
 });
+
+it.each([
+  {report:{started_unsettled_recovery_turns:1}, expected:/没有终态，送达及用量未知/},
+  {report:{unverified_recovery_returned_turns:1,unverified_recovery_reported_subtotal:111},expected:/原始小计：111，不计入已核实数/},
+  {report:{unverified_recovery_turns:1},expected:/阶段或凭证未核实的记录，不能判断是否发送/},
+])('renders historical evidence without an approval, retry, or invented receipt $report',async ({report,expected})=>{
+  const project={project_id:'p1',title:'Work',goal:'Goal',status:'DRAFT',metadata:{engineering:{}}};
+  const posts:string[]=[];
+  vi.stubGlobal('EventSource',class { addEventListener(){} close(){} });
+  vi.stubGlobal('fetch',async (path:string,init:RequestInit)=>{
+    if(init?.method==='POST')posts.push(path);
+    if(path==='/api/v1/projects')return Response.json([project]);
+    if(path.endsWith('workbench/projects/p1'))return Response.json({project_id:'p1',version:3,scope:'A',stage:'PROPOSE',
+      owner_available:true,native:{status:'DISCONNECTED',external_window:{status:'UNSETTLED',interruption:{phase:'NO_SAVED_DIAGNOSTIC',failure_class:'UNKNOWN'},
+        host_token_report:{observed_turns:7,turns_with_total:1,unresolved_turns:2,observed_complete_turn_total:55,...report}}}});
+    return Response.json([]);
+  });
+  mount();
+  await screen.findByText(expected);
+  expect(screen.getByText(/55 tokens（已核实小计）.*未核清 2 轮/)).toBeTruthy();
+  if(!('unverified_recovery_returned_turns' in report))expect(screen.queryByText(/返回记录无法核实来源/)).toBeNull();
+  expect(screen.queryByRole('button',{name:'核对并批准本项目的 API 用量'})).toBeNull();
+  expect(posts).toEqual([]);
+});
