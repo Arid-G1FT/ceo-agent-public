@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from .dsh_cold_scope import check, identity
 from .host_common import fingerprint
@@ -85,6 +86,34 @@ def _resource_in_use(path,pid,creation):
     finally:r.RmEndSession(session)
 
 
+def _launch_profile(p, proc):
+    """Recognize only the two simple invocations or the exact legacy serve-existing signature."""
+    args = proc.cmdline()
+    check(digest(p.executable) == p.executable_sha and digest(p.script) == p.script_sha
+          and Path(proc.exe()).samefile(p.executable) and Path(proc.cwd()).samefile(p.cwd)
+          and args and Path(args[0]).samefile(p.executable), "different isolated launch")
+    if re.fullmatch(r"operator-[0-9a-f]{7}\.py", p.script.name):
+        check(re.fullmatch(r"[0-9a-f]{40}", p.build)
+              and p.script.name == f"operator-{p.build[:7]}.py"
+              and len(args) == 8 and args[1:5] == ["-B", "-u", "-X", "utf8"]
+              and args[6:] == ["--mode", "serve-existing"]
+              and Path(args[0]) == p.executable and Path(args[5]) == p.script, "different isolated launch")
+        return "EXTERNAL_SERVE_EXISTING"
+    check(len(args) in (2, 3) and (len(args) == 2 or args[1] == "-u")
+          and Path(args[-1]).samefile(p.script), "different isolated launch")
+    return "SIMPLE"
+
+
+def _listeners(proc):
+    # 5.x has the older name on Process; never use system-wide socket inventory
+    # or fall back on access denial, a failed read, or empty modern results.
+    missing = object()
+    read = getattr(proc, "net_connections", missing)
+    if read is missing:
+        read = proc.connections
+    return {(conn.laddr.ip, conn.laddr.port) for conn in read(kind="inet") if conn.status == "LISTEN"}
+
+
 class Desktop:
     def __init__(self,pins):
         check(type(pins) is Pins and os.name=="nt" and len(set(pins.ports))==len(pins.ports)==2,
@@ -102,15 +131,9 @@ class Desktop:
         check(h.alive() and identity(p.database)==self.file_id and
               (os.fstat(self.file.fileno()).st_dev,os.fstat(self.file.fileno()).st_ino)==self.file_id,
               "original process or database no longer present")
-        args=proc.cmdline()
-        check(digest(p.executable)==p.executable_sha and digest(p.script)==p.script_sha and
-              Path(proc.exe()).samefile(p.executable) and Path(proc.cwd()).samefile(p.cwd) and
-              len(args) in (2,3) and Path(args[0]).samefile(p.executable) and
-              (len(args)==2 or args[1]=="-u") and Path(args[-1]).samefile(p.script),"different isolated launch")
-        def listeners():
-            return {(c.laddr.ip,c.laddr.port) for c in proc.net_connections(kind="inet") if c.status=="LISTEN"}
+        profile = _launch_profile(p, proc)
         expected={("127.0.0.1",port) for port in p.ports}
-        check(listeners()==expected,"different loopback listeners")
+        check(_listeners(proc)==expected,"different loopback listeners")
         from http.client import HTTPConnection
         http=HTTPConnection("127.0.0.1",p.ports[0],timeout=2)
         try:
@@ -118,17 +141,27 @@ class Desktop:
             check(result.status==200 and len(data)<=2048 and json.loads(data)==dict(
                 service="ceo-agent-kernel",build=p.build,instance=p.instance,backend="sqlite"),"different service")
         finally:http.close()
+        witness = self.witness
         if p.runtime_key:
             from .owner_runtime import load
             r=load(p.runtime_key)
             check((r.pid,r.started,Path(r.database),r.db_device,r.db_file)==
                   (p.pid,p.creation,p.database,*self.file_id),"different OS owner runtime receipt")
-            self.witness="OS_RUNTIME"
-        if self.witness is None and _resource_in_use(p.database,p.pid,p.creation):
-            self.witness="OS_NAMED_FILE"
-        if self.witness is None and any(Path(item.path)==p.database for item in proc.open_files()):
-            self.witness="OS_OPEN_FILE"
-        check(self.witness and h.alive() and listeners()==expected, "old process has not been observed using the exact original")
+            witness="OS_RUNTIME"
+        if witness is None and _resource_in_use(p.database,p.pid,p.creation):
+            witness="OS_NAMED_FILE"
+        if witness is None and any(Path(item.path)==p.database for item in proc.open_files()):
+            witness="OS_OPEN_FILE"
+        check(h.alive() and _listeners(proc)==expected, "original process or listeners changed")
+        if profile == "EXTERNAL_SERVE_EXISTING":
+            # The historical external launcher did not bind the loaded script bytes to
+            # its process generation. A current hash (even with a true DB witness) cannot
+            # supply that missing fact. No writable registry, browser flag, or approval
+            # can retrospectively promote a recognized launch to an attestation.
+            check(False, "recognized legacy launch; startup script provenance unavailable"
+                  + ("; database witness unavailable" if not witness else ""))
+        check(witness, "old process has not been observed using the exact original")
+        self.witness = witness
         return fingerprint([p.pid,p.creation,p.executable_sha,p.script_sha,self.file_id,p.project,p.instance,p.build,
                             list(p.ports),p.cwd.as_posix(),self.witness])
 

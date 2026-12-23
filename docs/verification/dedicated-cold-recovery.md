@@ -29,3 +29,19 @@ This command creates no database, grants nothing, launches no process, does not 
 The isolated installer can call `scripts.local_cold_workbench.serve_verified` only with its own, already verified old Desktop observer and four **unpaid** private seats. It serves a loopback-only first-party workbench panel; neither the shell nor a browser form can submit a new account, PID, project, native seat identity, grant, or budget. It intentionally has no generic install-by-JSON command. A link opens a read-only preview with the five-call choice as default. Selecting the separately offered sixth review changes the exact terms. Only an explicit button can present the installed Windows verifier; a browser click is not native approval. Cancellation/replay never opens another verification prompt. Refreshing the same tab reads progress without sending again.
 
 The local diagnostics report the state stored in the supplied file; reading an archival copy says nothing about the original process or live service. An ordinary writer always requires the separately verified physical identity and protected receipt.
+
+### Historical external Windows launchers
+
+The observer recognizes one additional launch shape: a pinned interpreter followed by
+`-B -u -X utf8`, the exact `operator-<seven-character-build>.py` path and
+`--mode serve-existing`. It checks listeners on that PID, using the older
+`psutil.Process.connections` spelling only when `Process.net_connections` does
+not exist. The process must still own the expected pair of loopback listeners.
+
+**Recognized does not mean eligible.** For this historical external operator there
+is no supported receipt binding the script bytes loaded at startup to that process
+generation. The current file hash, a healthy endpoint, and a matching protected
+database receipt cannot replace that missing fact. The observer reports the
+unavailable launch provenance and whether an original-database witness is also
+missing; it cannot present an owner decision, retire the service or spend funds.
+This change adds neither a retrospective attestation nor a manual override.

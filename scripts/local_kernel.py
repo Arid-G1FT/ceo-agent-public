@@ -158,15 +158,21 @@ def serve_retained_implementation(db, instance, build, project, ports, *, bank, 
 
 
 def _serve_validated(path, dist, build, instance, project, ports, consent_sha, native_sha, baseline, listeners, managed,
-                     *, retained=None, local_return=None):
+                     *, retained=None, local_return=None, initial=None, initial_gate=None, initial_closed=None, initial_runtime=None):
     import uvicorn
     from services.control_plane import local_workbench
     local_workbench.RUNNING_BUILD = build
     os.environ.update(CEO_AGENT_DB=str(path), CEO_AGENT_DB_BACKEND="sqlite")
     from services.control_plane.main import create_app
-    app = create_app()
+    app = create_app(owner_runtime_binding=initial_runtime) if initial is not None else create_app()
     if retained and (managed or native_sha):raise RuntimeError('conflicting native installation')
-    native = retained
+    if initial is not None:
+        from services.control_plane import native_admission
+        if (retained or managed or native_sha or local_return or not listeners or initial_gate is None or initial_closed is None or initial_runtime is None
+                or initial.pid!=project or initial.instance!=instance or initial.build!=build
+                or initial.mode!="INITIAL" or native_admission.controller_driver(initial) is not native_admission.DSH):
+            raise RuntimeError("incompatible first-party initial host composition")
+    native = initial or retained
     if native or native_sha:
         from services.control_plane import native_planning
     if native_sha:
@@ -184,12 +190,30 @@ def _serve_validated(path, dist, build, instance, project, ports, consent_sha, n
     with ExitStack() as stack:
         if native:
             stack.callback(native.close)
-        sockets = listeners if managed or local_return else bind_pair(stack, ports)
+        sockets = listeners if managed or local_return or initial else bind_pair(stack, ports)
         # Uvicorn cannot infer our external supervisor. On Windows a retained
         # listening socket cannot be attached to the next child's new IOCP.
         loop = "asyncio:SelectorEventLoop" if managed and os.name == "nt" else "auto"
         server = uvicorn.Server(uvicorn.Config(app, loop=loop, proxy_headers=False, access_log=False,
                                                timeout_graceful_shutdown=5 if managed else None))
+        if initial:
+            from fastapi.responses import JSONResponse
+            from scripts.dsh_greenfield_service import advance
+            from services.control_plane.dsh_cold_scope import identity
+            original_file=identity(path)
+            @app.middleware("http")
+            async def require_original_launch(request, call_next):
+                if request.method not in ("GET","HEAD") and (not initial_gate.is_set() or identity(path)!=original_file):
+                    return JSONResponse({"detail":"Awaiting original desktop startup witness"},status_code=503)
+                return await call_next(request)
+            def drive_initial():
+                while not server.should_exit:
+                    if initial_gate.wait(.25):
+                        advance(initial,server,initial_gate.is_set);return
+            Thread(target=drive_initial,daemon=True).start()
+            def watch_parent():
+                initial_closed.wait(); server.should_exit=True
+            Thread(target=watch_parent,daemon=True).start()
         if local_return:
             if not retained or managed:raise RuntimeError("invalid ordinary continuation source")
             stack.enter_context(local_return.live(server,sockets))
@@ -231,7 +255,7 @@ def _serve_validated(path, dist, build, instance, project, ports, consent_sha, n
                         return
                     time.sleep(.75)
             Thread(target=await_implementation,daemon=True).start()
-        elif native:
+        elif native and not initial:
             reader = open(sys.stdin.fileno(), "rb", buffering=0, closefd=False)
             Thread(target=native_planning.serve, args=(native, reader, sys.stdout.buffer), daemon=True).start()
         server.run(sockets=sockets)
@@ -321,6 +345,14 @@ def main():
     cold = actions.add_parser("cold-status", help="Read-only status of one original dedicated recovery (no control or spend)")
     cold.add_argument("--project",type=UUID,required=True)
     cold.add_argument("--db",type=Path,required=True)
+    dsh = actions.add_parser("init-dsh",help="Start a new first-party Windows DSH project using an enrolled desktop profile; never import an old case")
+    dsh.add_argument("--directory",type=Path,required=True)
+    dsh.add_argument("--goal",required=True)
+    dsh.add_argument("--scope",required=True)
+    dsh.add_argument("--brief",type=Path,required=True,help="Owner's local planning brief; no model credentials or native identities")
+    dsh.add_argument("--enrollment",type=UUID,required=True)
+    dsh.add_argument("--build",required=True)
+    dsh.add_argument("--ports",type=int,nargs=2,required=True)
     first = actions.add_parser("init", help="Initialize a new local instance and register its first real project (no authority)")
     first.add_argument("--directory", type=Path, required=True)
     first.add_argument("--goal", required=True)
@@ -342,6 +374,14 @@ def main():
             sub.add_argument("--supervised", action="store_true", help="Retain live Codex seats during a service restart")
             sub.add_argument("--baseline", help="Registered source location only, never opened at launch")
     args = commands.parse_args()
+    if args.action == "init-dsh":
+        from scripts.dsh_greenfield_launch import launch_new,MAX_FRAME
+        with args.brief.open("rb") as f: data=f.read(MAX_FRAME)
+        if len(data)>=MAX_FRAME:dsh.error("brief too large")
+        return launch_new(args.directory,goal=args.goal,scope=args.scope,brief=json.loads(data),
+                          enrollment=str(args.enrollment),build=args.build,ports=args.ports,
+                          on_ready=lambda row: print(json.dumps({"project":row["project"],"url":row["url"],
+                                                                "authority":"NONE"}),flush=True))
     if args.action == "cold-status":
         from services.control_plane.dsh_cold_status import inspect
         print(json.dumps(inspect(args.db,str(args.project))))

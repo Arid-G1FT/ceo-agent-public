@@ -93,7 +93,7 @@ class DecisionInput(BaseModel):
 CANCELLATION_DECISIONS = ("TERMINATE", "SCALE_DOWN")
 
 
-def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_origin=None):
+def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_origin=None, owner_runtime_binding=None):
     @asynccontextmanager
     async def lifespan(_):
         import logging
@@ -119,7 +119,8 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
 
         worker = asyncio.create_task(poll_schedules())
         try:
-            async with publish_runtime(local=dashboard_owner is None and not require_device_auth):
+            async with publish_runtime(local=dashboard_owner is None and not require_device_auth,
+                                       **({"retained":owner_runtime_binding} if owner_runtime_binding is not None else {})):
                 yield
         finally:
             stop.set()

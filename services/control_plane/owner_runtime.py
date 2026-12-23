@@ -1,6 +1,6 @@
 """Opt-in discovery for a local owner control; a receipt is not approval."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass, asdict
@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from uuid import uuid4
 
@@ -212,8 +213,57 @@ def _begin(*, local):
     return path, item
 
 
+class _RetainedPublication:
+    """Live, process-private ownership of an already published runtime. Not an owner decision."""
+    def __init__(self,path,item):
+        self.path,self.item=path,item
+        self.stopped=threading.Event()
+
+    def current(self):
+        from .owner_return import configured_database
+        try:
+            return (not self.stopped.is_set() and os.environ.get(OPT_IN)=="1"
+                    and os.environ.get("CEO_AGENT_PLANNING")=="1" and os.environ.get("CEO_AGENT_LOCAL_DRAFTS")=="1"
+                    and os.getpid()==self.item.pid and Path(self.item.database)==configured_database()
+                    and self.path==_location(_root(),self.item.instance)
+                    and load(self.item.instance)==self.item)
+        except (OSError,ValueError,KeyError,TypeError):
+            return False
+
+
+@contextmanager
+def retained_publication():
+    published=_begin(local=True)
+    if published is None:
+        raise ValueError("verified local startup runtime unavailable")
+    path,item=published; held=_RetainedPublication(path,item)
+    def renew():
+        while not held.stopped.wait(TICK):
+            try:
+                if not held.current():break
+                _publish(path,item)
+            except (OSError,ValueError):break
+        held.stopped.set()
+    thread=threading.Thread(target=renew,daemon=True)
+    thread.start()
+    try:
+        if not held.current():raise ValueError("original local startup runtime no longer valid")
+        yield held
+    finally:
+        held.stopped.set();thread.join()
+        try:path.unlink(missing_ok=True);path.parent.rmdir()
+        except OSError:pass
+
+
 @asynccontextmanager
-async def publish_runtime(*, local):
+async def publish_runtime(*, local, retained=None):
+    if retained is not None:
+        # The original publisher retains refresh/cleanup. Do not create a second
+        # identity, disable ordinary discovery, or fall back on failure.
+        if not local or type(retained) is not _RetainedPublication or not await asyncio.to_thread(retained.current):
+            raise ValueError("original local startup runtime missing")
+        yield
+        return
     try:
         publish = await asyncio.to_thread(_begin, local=local)
     except (ValueError, OSError, subprocess.SubprocessError):
