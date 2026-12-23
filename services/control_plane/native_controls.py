@@ -58,9 +58,13 @@ def gateway(charter):
 def report(state, actor, person, tasks, native):
     """Bind the private startup receipt and executed negative checks to this declaration and version."""
     from .planning.staffing import solo
+    from . import native_admission
     link = state["engineering"]["succession"]
     workers = state["spec"]["executors"] if solo(state["spec"]) else state["spec"]["executors"][1:]
-    require(native and native.live() and native.pid == state["project_id"] and native.launch_ref == link.get("launch_ref")
+    require(native and native_admission.controller_driver(native) is native_admission.CODEX
+            and person["identity"]["harness"] == native_admission.CODEX.harness,
+            "no native file controls verifier for this engineering provider", 403)
+    require(native.live() and native.pid == state["project_id"] and native.launch_ref == link.get("launch_ref")
             and native.instance == link["instance"] and native.build == link["build"]
             and actor in workers and actor in native.actors, "live worker required")
     sid = person["identity"]["provider_session_id"]

@@ -163,6 +163,7 @@ def _prepare(team, old, req, people, sources):
                              agent=person["identity"]["agent_id"], model=person["model"])
                         for key, person in zip(actors, people, strict=True)],
                  actors=actors, method="PRIVATE_ROOT_PLANNING_ONLY", peer_policy=iteration["peer_policy"])
+    stamp.update(native_admission.source_stamp(native_admission.controller_driver(team)))
     if uncapped(old):
         iteration["metering_origin"] = old["engineering"].get("iteration", {}).get(
             "metering_origin", old["engineering"]["succession"]["digest"])
@@ -182,6 +183,7 @@ def begin(db, team, body):
     lead = participant(db, spec["lead"])["identity"]
     require(_enabled() and team.build == local_workbench.RUNNING_BUILD and not old["revoked"]
             and team.instance == get(db, "settings", local_workbench.INSTANCE)["instance"]
+            and driver is native_admission.recorded_driver(old["engineering"]["succession"])
             and lead["harness"] == driver.harness and lead["provider_session_id"] == team.root
             and spec["lead"] == native_reconnect.roles(old)["lead"]
             and datetime.fromisoformat(spec["expires_at"]) > now(), "original active coordinator required", 403)

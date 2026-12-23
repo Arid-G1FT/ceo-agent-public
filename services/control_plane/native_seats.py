@@ -124,12 +124,13 @@ def _proposal(db, candidate, state):
     previous = native_reconnect.current(state)
     actors, _ = native_renewal.fresh_seats(db, candidate, previous)
     spec = missions.execution_roles(state["spec"], actors)
-    roles = history.roles(db, previous, actors)
+    driver = native_admission.controller_driver(candidate)
+    roles = history.roles(db, previous, actors, driver=driver)
     mapping = dict(zip(previous["actors"], actors, strict=True))
     channel = dict(project_id=candidate.pid, instance=candidate.instance, build=candidate.build,
                    launch_ref=candidate.launch_ref)
     controls = missions.worker_controls(db, candidate, state, mapping, spec, channel)
-    return dict(**channel, desktop=candidate.desktop.sha, mission_recovery=True, expired={},
+    return dict(**channel, **native_admission.source_stamp(driver), desktop=candidate.desktop.sha, mission_recovery=True, expired={},
                 previous=previous["digest"], grant=state["engineering"]["execution_link"]["digest"],
                 method="DELEGATED_SAME_ROLE", roles=roles, actors=actors, replacement=fingerprint(spec),
                 controls=controls)

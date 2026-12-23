@@ -94,6 +94,7 @@ def offer(db, team, state):
                  roles=[dict(role=role, agent=p["identity"]["agent_id"], model=p["model"],
                              declaration=fingerprint(p), actor=key, previous=before)
                         for role, key, p, before in zip(role_names(spec), actors, people, old["actors"], strict=True)])
+    shown.update(native_admission.source_stamp(native_admission.controller_driver(team)))
     return {**shown, "digest": fingerprint(shown)}
 
 

@@ -42,12 +42,31 @@ CODEX: PrivateSeatVerifier = _CodexPrivateSeats()
 _DRIVERS = MappingProxyType({CODEX.harness: CODEX})
 
 
-def controller_driver(team) -> PrivateSeatVerifier:
-    # The composition root sets this object, never resolve by caller-supplied harness name.
-    driver = getattr(team, "seat_verifier", None)
+def installed(driver) -> PrivateSeatVerifier:
     if not any(driver is installed for installed in _DRIVERS.values()):
         raise HTTPException(403, "no supported private engineering seat verifier")
     return driver
+
+
+def controller_driver(team) -> PrivateSeatVerifier:
+    # The composition root sets this object, never resolve by caller-supplied harness name.
+    return installed(getattr(team, "seat_verifier", None))
+
+
+def source_stamp(driver):
+    """Keep old Codex receipt bytes unchanged. A different reviewed source has an explicit format."""
+    driver = installed(driver)
+    return {} if driver is CODEX else {"seat_source_v1": driver.harness}
+
+
+def recorded_driver(record):
+    """Existing unmarked native receipts belong exclusively to the original Codex protocol."""
+    if "seat_source_v1" not in record:
+        return CODEX
+    harness = record["seat_source_v1"]
+    if not isinstance(harness, str) or harness == CODEX.harness or harness not in _DRIVERS:
+        raise HTTPException(403, "unsupported recorded engineering seat source")
+    return _DRIVERS[harness]
 
 
 def confirmed(team):

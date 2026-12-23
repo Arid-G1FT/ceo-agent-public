@@ -55,7 +55,9 @@ def bound_roster(db, team):
         require(actor == team.actors[i] and fingerprint(declaration) == row["declaration"],
                 "participant changed", 403)
         declarations.append(declaration)
-    require(native_admission.controller_driver(team).matches_roster(team, declarations),
+    driver = native_admission.controller_driver(team)
+    require(driver is native_admission.recorded_driver(state["engineering"]["succession"])
+            and driver.matches_roster(team, declarations),
             "native roster unavailable", 403)
     return state
 

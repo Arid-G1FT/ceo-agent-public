@@ -12,6 +12,7 @@ from services.control_plane.native_planning import bound_roster, command
 from services.control_plane.planning import engineering, participant
 from tests.addendum.test_native_execution import ready, state
 from tests.addendum.test_reviewed_dispatch import pilot
+from tests.addendum.test_native_team import registration
 
 
 def test_both_host_helpers_read_same_static_catalog(lab, monkeypatch):
@@ -100,3 +101,59 @@ def test_roster_requires_installed_driver_and_actual_bound_participants(ready):
     with pytest.raises(HTTPException, match="native roster unavailable"):
         command(other, {"op": "next"})
     assert state(p) == before and not p.db.list("attempts")
+
+
+def test_nonconfirming_reference_driver_can_preview_not_approve(registration, lab, monkeypatch):
+    """Only this test process installs a structural reference driver; it cannot verify a live seat."""
+    from types import MappingProxyType
+    from uuid import uuid4
+    from services.control_plane import native_team, native_seat_history, windows_consent
+    from services.control_plane.host_common import fingerprint
+    from tests.addendum.test_native_team import BUILD
+    class PreviewOnly:
+        harness = "fixture-preview"
+        def matches_roster(self, team, declarations):
+            return bool(declarations and all(p["identity"]["harness"] == self.harness for p in declarations)
+                        and team.root == declarations[0]["identity"]["provider_session_id"]
+                        and team.client.threads == {p["identity"]["provider_session_id"]: p["model"]
+                                                   for p in declarations[1:]})
+        def confirmed(self, team):
+            return False
+    driver = PreviewOnly()
+    monkeypatch.setattr(native_admission, "_DRIVERS", MappingProxyType({"codex": native_admission.CODEX,
+                                                                       driver.harness: driver}))
+    db, pid, instance, _, codex = registration
+    def fixture_seats(prefix):
+        rows = [db.insert("host_capabilities", lab.cap(prefix + str(index), harness=driver.harness))
+                for index in range(len(codex))]
+        return [r["capability_id"] for r in rows], [r["declaration"] for r in rows]
+    current, declarations = fixture_seats("old")
+    replacement, _ = fixture_seats("new")
+    team = native_team.Controller(None, pid, BUILD, instance, str(uuid4()))
+    team.seat_verifier = driver
+    team.actors, team.root = current, declarations[0]["identity"]["provider_session_id"]
+    team.client = SimpleNamespace(live=lambda: True, threads={
+        p["identity"]["provider_session_id"]: p["model"] for p in declarations[1:]})
+    before = db.get("planning_cases", pid)
+    offer = team.view(db)
+    assert offer["status"] == "READY" and native_admission.recorded_driver(offer) is driver
+    monkeypatch.setattr(windows_consent, "_confirm", lambda *a: None)
+    with pytest.raises(HTTPException, match="native seats unavailable"):
+        team.act(db, native_team.Command(action="succeed", digest=offer["digest"]), None)
+    from services.control_plane import native_controls
+    with pytest.raises(HTTPException, match="no native file controls verifier"):
+        native_controls.report({"engineering": {"succession": {}},
+                                "spec": {"executors": [], "staffing": None}}, "unused", declarations[0], [], team)
+    previous = dict(actors=current, roles=[dict(actor=k, declaration=fingerprint(p), role=str(i))
+                        for i, (k, p) in enumerate(zip(current, declarations))])
+    projected = native_seat_history.roles(db, previous, replacement, driver=driver)
+    assert [r["actor"] for r in projected] == replacement
+    # Old unmarked history stays in its Codex namespace; it cannot be replayed as the fixture.
+    assert native_admission.recorded_driver({}) is native_admission.CODEX
+    with pytest.raises(HTTPException):
+        native_seat_history.roles(db, previous, replacement)
+    with pytest.raises(HTTPException):
+        native_seat_history.roles(db, previous, codex, driver=driver)
+    with pytest.raises(HTTPException):
+        native_admission.recorded_driver({"seat_source_v1": "not installed"})
+    assert db.get("planning_cases", pid) == before and not db.list("tasks") and not db.list("attempts")

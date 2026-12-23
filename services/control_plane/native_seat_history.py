@@ -1,6 +1,7 @@
 """Read-only replay for same-role rotations. The owner's original execution link never changes."""
 from fastapi import HTTPException
 
+from . import native_admission
 from . import native_mission_recovery as missions, native_receipt, native_reconnect
 from .host_common import fingerprint, get
 from .planning import delivery, participant, require
@@ -55,7 +56,8 @@ def remap(db, state, actors, moved):
     return bindings
 
 
-def roles(db, previous, actors):
+def roles(db, previous, actors, *, driver=native_admission.CODEX):
+    driver = native_admission.installed(driver)
     def rights(person):
         return {k: v for k, v in person.items() if k not in ("identity", "source_refs")}
 
@@ -64,7 +66,8 @@ def roles(db, previous, actors):
         original, person = participant(db, old), participant(db, key)
         identity = person["identity"]
         require(role["actor"] == old and role["declaration"] == fingerprint(original)
-                and identity["harness"] == "codex" and rights(person) == rights(original),
+                and identity["harness"] == original["identity"]["harness"] == driver.harness
+                and rights(person) == rights(original),
                 "seat model, controls or permissions changed", 403)
         result.append(dict(role=role["role"], agent=identity["agent_id"], actor=key, previous=old,
                            model=person["model"], declaration=fingerprint(person)))
@@ -126,7 +129,7 @@ def _replay(db, state):
                 and link["grant"] == grant["digest"] and link["mission_recovery"] and not link["expired"]
                 and all(link[k] == grant[k] for k in ("project_id", "instance", "build", "desktop"))
                 and actors[0] == grant["actors"][0] and len(actors) == len(fresh) + 1 and fresh.isdisjoint(used)
-                and link["roles"] == roles(db, previous, actors)
+                and link["roles"] == roles(db, previous, actors, driver=native_admission.recorded_driver(link))
                 and link["replacement"] == fingerprint(missions.execution_roles(state["spec"], actors))
                 and moved and moved.keys() <= eligible
                 and remap(db, state, actors, moved) == after["bindings"], "invalid same-role assignment", 403)
