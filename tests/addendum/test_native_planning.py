@@ -152,8 +152,10 @@ def test_private_root_can_take_own_ticket_not_supply_an_actor_or_usage(bound):
 
 def test_unsent_native_planning_releases_budget_without_a_provider_receipt(focused, monkeypatch):
     from types import SimpleNamespace
-    from services.control_plane import native_planning
+    from uuid import uuid4
+    from services.control_plane import native_planning, native_team
     from services.control_plane.codex_session import TurnNotStarted
+    from tests.addendum.test_native_team import BUILD
 
     p = focused
     before = p.db.get("planning_cases", p.pid)
@@ -162,12 +164,56 @@ def test_unsent_native_planning_releases_budget_without_a_provider_receipt(focus
     monkeypatch.setattr(native_planning, "verify", lambda db, team: db.get("planning_cases", p.pid))
     def stop(_seat, _packet):
         raise TurnNotStarted("ACCOUNT_CHANGED")
-    team = SimpleNamespace(pid=p.pid, actors=[actor], client=SimpleNamespace(preflight_turn=lambda _: None, turn=stop))
+    # This unit isolates unsent accounting; the installed controller, not a request
+    # or a harness name on the fake transport, selects the Codex funding path.
+    team = native_team.Controller(None, p.pid, BUILD, "offline-unsent", str(uuid4()))
+    team.actors = [actor]
+    team.client = SimpleNamespace(preflight_turn=lambda _: None, turn=stop)
 
     result = native_planning.command(team, {"op": "next"})
     after = p.db.get("planning_cases", p.pid)
     assert result["outcome"] == "NOT_STARTED" and result["failure"] == "ACCOUNT_CHANGED"
     assert after["budget"] == before["budget"] and after["calls"] == before["calls"] and after["pending"] is None
+
+
+def test_historical_unmarked_codex_receipt_uses_installed_controller(bound):
+    from services.control_plane import native_admission, native_planning
+    db, team = bound
+    state = db.get("planning_cases", team.pid)
+    # 'bound' exercises the actual import/adoption and owner-accept code, with
+    # offline stand-ins at the OS confirmation and native transport boundaries.
+    receipt = state["engineering"]["succession"]
+    assert "seat_source_v1" not in receipt and "initial_roster" not in state["engineering"]
+    assert native_admission.recorded_driver(receipt) is native_admission.CODEX
+    assert native_admission.controller_driver(team) is native_admission.CODEX
+    assert native_planning.verify(db, team) == state
+    assert db.get("planning_cases", team.pid) == state
+
+
+@pytest.mark.parametrize("change", ["missing", "foreign-project", "swapped-roles", "dsh-source", "ambiguous"])
+def test_original_roster_required_before_planning_can_book(bound, change):
+    from services.control_plane import native_planning
+    db, team = bound
+    state = db.get("planning_cases", team.pid)
+    work = state["engineering"]
+    receipt = work["succession"]
+    if change == "missing":
+        del work["succession"]
+    elif change == "foreign-project":
+        receipt["project_id"] = "different-offline-project"
+    elif change == "swapped-roles":
+        receipt["roles"][1], receipt["roles"][2] = receipt["roles"][2], receipt["roles"][1]
+    elif change == "dsh-source":
+        receipt["seat_source_v1"] = "dsh"
+    elif change == "ambiguous":
+        work["initial_roster"] = dict(receipt)
+    db.put("planning_cases", state, expected_version=state["version"])
+    before = db.get("planning_cases", team.pid)
+    with pytest.raises(HTTPException) as denied:
+        native_planning.command(team, {"op": "next"})
+    assert denied.value.status_code == 403
+    assert db.get("planning_cases", team.pid) == before
+    assert not db.list("native_turn_terminals") and not db.list("tasks")
 
 
 def test_changed_root_or_unloaded_channel_cannot_take_a_ticket(bound):
