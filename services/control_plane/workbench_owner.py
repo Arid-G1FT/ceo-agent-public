@@ -1,4 +1,6 @@
 """Local, interactive approval of one independently reviewed implementation scope."""
+from services.control_plane.native_admission import original_binding
+
 from datetime import datetime
 import json
 from threading import Lock
@@ -85,7 +87,7 @@ def resolve(db, native, command, consent_sha, *, on_verified=None):
 
 
 def require_connected(db, pid, native):
-    if get(db, "planning_cases", pid).get("engineering", {}).get("succession"):
+    if original_binding(get(db, "planning_cases", pid).get("engineering", {})):
         from services.control_plane.native_planning import verify
         require(native and native.pid == pid, "original live session required", 403)
         verify(db, native)
@@ -109,7 +111,7 @@ def preview(db, pid, build, instance, *, native=None):
     blocked = []
     pending = {}
     source = None
-    initial = state["engineering"].get("succession") and state["stage"] == "AWAITING_APPROVAL"
+    initial = original_binding(state["engineering"]) and state["stage"] == "AWAITING_APPROVAL"
     if initial:
         try:
             source = native_controls.baseline(state, plan, proposal["assignments"], native)
@@ -293,7 +295,7 @@ def decide(db, pid, build, instance, command, consent_sha=None, *, on_verified=N
         require_connected(db, pid, native)
         with db.transaction():
             locked(db)
-            if native and get(db, "planning_cases", pid)["engineering"].get("succession"):
+            if native and original_binding(get(db, "planning_cases", pid).get("engineering", {})):
                 require(native.live(), "native connection closed", 403)
             require(preview(db, pid, build, instance, native=native) == shown, "scope changed during verification")
             state = get(db, "planning_cases", pid)

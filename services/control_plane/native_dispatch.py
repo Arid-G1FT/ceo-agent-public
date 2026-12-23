@@ -116,9 +116,10 @@ def advance(db, state, team, key, *, run=None):
         if turn.get("dispatch", {}).get("stamp") == stamp:
             return {"duplicate": turn["key"], "status": turn["status"], "notice": planning.NOTICE}
     require(key == ticket(state), "stale dispatch request", 409)
-    from . import native_parallel
+    from . import native_direct_meter, native_parallel
+    direct = native_direct_meter.is_dsh(team)
     held = native_parallel.held(state)
-    require(held is not None and (not held or run and callable(getattr(team.client, "turn_many", None))),
+    require(held is not None and (not held or not direct and run and callable(getattr(team.client, "turn_many", None))),
             "pending execution needs reconciliation", 403)
     if held:
         native_receipt.history(db, state)
@@ -140,7 +141,7 @@ def advance(db, state, team, key, *, run=None):
     if run:
         dispatch.update(mode="AUTO", run=run)
     # Only the independently approved specialty lanes can supply a concurrent wave.
-    if run and delegation.branches(state) and callable(getattr(team.client, "turn_many", None)):
+    if not direct and run and delegation.branches(state) and callable(getattr(team.client, "turn_many", None)):
         from . import native_parallel
         batch = native_parallel.select(db, state, board["orders"])
         if batch:

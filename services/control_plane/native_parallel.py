@@ -155,7 +155,8 @@ def recheck(db, before, current, ticket, row, expected_version):
 
 
 def run(db, state, team, batch, dispatch):
-    from . import planning
+    from . import native_direct_meter, planning
+    require(not native_direct_meter.is_dsh(team), "external Alpha turns must be metered serially", 403)
     from .host_common import fingerprint, locked
     normal = native_execution
     pid = state["project_id"]

@@ -1,4 +1,6 @@
 """Auditable planning advice: topology choices never constitute execution authority."""
+from services.control_plane.native_admission import original_binding
+
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -89,10 +91,10 @@ def managed_solo_stamp(state):
     from services.control_plane.host_common import fingerprint
     spec, work = state["spec"], state["engineering"]
     if (not solo(spec) or not spec["staffing"].get("managed_solo") or work.get("iteration")
-            or not work.get("succession") or work.get("execution_link") or work.get("seat_links")):
+            or not original_binding(work) or work.get("execution_link") or work.get("seat_links")):
         return None
     return fingerprint(["managed-solo/v1", state["project_id"], state["authorization"], state["proposal"],
-                        work["succession"]["digest"], spec["executors"], spec["reviewer"]])
+                        original_binding(work)["digest"], spec["executors"], spec["reviewer"]])
 
 
 def validate_solo(state, nodes, tasks, assignments):
@@ -109,7 +111,8 @@ def validate_solo(state, nodes, tasks, assignments):
     for t in tasks.values():
         c = t.charter
         if c.read or c.write or "files" in c.tools:
-            require(c.harness == "codex" and "files" in c.tools and (c.read or c.write)
+            from ..native_admission import charter_provider
+            require(c.harness == charter_provider(state) and "files" in c.tools and (c.read or c.write)
                     and {"native_files", "native_tools", "native_network"} <= set(c.require),
                     "scoped native file, tool and network controls required", 403)
 

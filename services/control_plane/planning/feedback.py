@@ -258,7 +258,8 @@ def _validate(db, state, proposal):
             require(update["receiver"] == scope[tid]["receiver"], "cannot change an approved role", 403)
             rule = governance.Charter.model_validate(_charter(task, update))
             if rule.read or rule.write or "files" in rule.tools:
-                require(rule.harness == "codex" and "files" in rule.tools and (rule.read or rule.write)
+                from ..native_admission import charter_provider
+                require(rule.harness == charter_provider(state) and "files" in rule.tools and (rule.read or rule.write)
                         and {"native_files", "native_tools", "native_network"} <= set(rule.require),
                         "uncontrolled file changes denied", 403)
         else:

@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import Protocol
 
 from fastapi import HTTPException
+from .native_original_binding import original_binding
 
 
 class PrivateSeatVerifier(Protocol):
@@ -39,7 +40,20 @@ class _CodexPrivateSeats:
 
 
 CODEX: PrivateSeatVerifier = _CodexPrivateSeats()
-_DRIVERS = MappingProxyType({CODEX.harness: CODEX})
+class _DshPrivateSeats:
+    harness = "dsh"
+
+    def matches_roster(self, team, declarations):
+        from .dsh_native_team import DshPrivateVerifier
+        return DshPrivateVerifier().matches_roster(team, declarations)
+
+    def confirmed(self, team):
+        from .dsh_native_team import DshPrivateVerifier
+        return DshPrivateVerifier().confirmed(team)
+
+
+DSH: PrivateSeatVerifier = _DshPrivateSeats()
+_DRIVERS = MappingProxyType({CODEX.harness: CODEX, DSH.harness: DSH})
 
 
 def installed(driver) -> PrivateSeatVerifier:
@@ -69,16 +83,28 @@ def recorded_driver(record):
     return _DRIVERS[harness]
 
 
+def charter_provider(state):
+    """A charter cannot select DSH: only the service-approved original admission record can."""
+    binding = original_binding(state.get("engineering", {}))
+    return recorded_driver(binding).harness if binding else CODEX.harness
+
+
 def confirmed(team):
     return controller_driver(team).confirmed(team)
 
 
-def require_supported_roster(people):
+def require_supported_roster(people, *, team=None):
     """Necessary precondition for *planning*; never authenticates an actor or grants write."""
+    people = list(people)
     harnesses = {p["identity"]["harness"] for p in people}
     if len(harnesses) != 1:
         raise HTTPException(403, "MIXED_OR_MISSING_PRIVATE_ENGINEERING_PROVIDER")
     harness = harnesses.pop()
+    if harness == DSH.harness:
+        # No public DSH declaration or plugin identity is promoted by installing a driver.
+        if (team is None or controller_driver(team) is not DSH or not DSH.matches_roster(team, people)
+                or not DSH.confirmed(team)):
+            raise HTTPException(403, "DSH_RUNTIME_OBSERVATION_NOT_PRIVATE_SEAT_PROOF")
     if harness not in _DRIVERS:
         reasons = {"dsh": "DSH_RUNTIME_OBSERVATION_NOT_PRIVATE_SEAT_PROOF",
                    "dot": "DOT_NO_KERNEL_VERIFIABLE_PER_SEAT_CALLER"}
@@ -95,7 +121,7 @@ def catalog():
             {"harness": CODEX.harness, "identity_source": "PINNED_PRIVATE_APP_SERVER",
              "admission": "REQUIRES_LIVE_BOUND_ROSTER_AND_OWNER_SCOPE"},
             {"harness": "dsh", "identity_source": "TOOL_RUN_CONTEXT_AGENT_ID_LOCAL_OBSERVATION",
-             "admission": "NO_INDEPENDENT_PRIVATE_SEAT_VERIFIER"},
+             "admission": "REQUIRES_PINNED_PRIVATE_SDK_ROSTER_OWNER_SCOPE_AND_EXTERNAL_GRANT"},
             {"harness": "dot", "identity_source": "NO_KERNEL_VERIFIABLE_PER_SEAT_CALLER",
              "admission": "NO_INDEPENDENT_PRIVATE_SEAT_VERIFIER"},
         ],

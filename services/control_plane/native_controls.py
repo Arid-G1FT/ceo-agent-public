@@ -1,4 +1,6 @@
 """Non-mutating control checks for a Windows operator's reviewed scope."""
+from services.control_plane.native_admission import original_binding
+
 from pathlib import PureWindowsPath
 import re
 
@@ -59,8 +61,30 @@ def report(state, actor, person, tasks, native):
     """Bind the private startup receipt and executed negative checks to this declaration and version."""
     from .planning.staffing import solo
     from . import native_admission
-    link = state["engineering"]["succession"]
+    link = original_binding(state["engineering"])
     workers = state["spec"]["executors"] if solo(state["spec"]) else state["spec"]["executors"][1:]
+    if native and native_admission.controller_driver(native) is native_admission.DSH:
+        from .dsh_native_team import DshProjectClient
+        require(person["identity"]["harness"] == "dsh" and type(native.client) is DshProjectClient
+                and link and native_admission.recorded_driver(link) is native_admission.DSH
+                and native_admission.DSH.confirmed(native) and native.live()
+                and native.pid == state["project_id"] and native.launch_ref == link.get("launch_ref")
+                and (native.instance, native.build) == (link["instance"], link["build"])
+                and actor in workers and actor in native.actors, "live scoped DSH worker required", 403)
+        sid = person["identity"]["provider_session_id"]
+        require(native.client.actors.get(sid) == actor and native.client.threads.get(sid) == person["model"],
+                "no private DSH channel for this worker", 403)
+        record = native.client.control_evidence(sid)
+        needed = {key for task in tasks for key in task.charter.require}
+        require(needed == set(governance.NATIVE[:3]), "unsupported DSH protection")
+        checks = {t.key: gateway(t.charter) for t in tasks}
+        details = {"handshake": record, "launch_ref": native.launch_ref, "project": native.pid,
+                   "build": native.build, "instance": native.instance, "worker": fingerprint(person),
+                   "decision": state["decision"], "checks": checks}
+        # In the personal Alpha threat model, the model can only propose text. The
+        # fixed SDK overlay has no native FS, shell, URL, MCP or child tool. Only
+        # Kernel's existing fenced file gateway performs the independently checked effects.
+        return {**details,"verified": {key: fingerprint(["dsh-sdk-minimal/v1",key,details]) for key in sorted(needed)}}
     require(native and native_admission.controller_driver(native) is native_admission.CODEX
             and person["identity"]["harness"] == native_admission.CODEX.harness,
             "no native file controls verifier for this engineering provider", 403)

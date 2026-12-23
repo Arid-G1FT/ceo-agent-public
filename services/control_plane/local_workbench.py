@@ -17,6 +17,7 @@ from services.control_plane.host_common import fingerprint, get, locked
 from services.control_plane.planning import engineering, require
 from services.control_plane.planning.contracts import Form, Text
 from services.control_plane.store import Store
+from services.control_plane.native_admission import original_binding
 
 INSTANCE = "workbench-instance-v1"
 RUNNING_BUILD = None
@@ -45,6 +46,7 @@ def identify(db):
 
 def install(app, dist, build, instance, consent_sha=None, native=None):
     from services.control_plane.owner_return import ExistingOwnerStore, configured_database
+    from services.control_plane import workbench_external_funding as external_funding
     from services.control_plane import native_reconnect, native_run, native_team, windows_consent, workbench_owner, workbench_roles
     path = configured_database()
     identity = (path.stat().st_dev, path.stat().st_ino)
@@ -228,11 +230,15 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
             result.update(owner_available=owner_available, reason=denial(db, state))
             if native and native.pid == pid and not state["revoked"]:
                 result["native"] = native_team.display(native, db)
-            elif receipt := state["engineering"].get("succession"):
+                if result["native"]["status"] == "CONNECTED":
+                    funding = external_funding.view(db, native, state)
+                    if funding:
+                        result["native"]["external_window"] = funding
+            elif receipt := original_binding(state["engineering"]):
                 result["native"] = {"status": "DISCONNECTED", "can_connect": False, "verified_at": receipt.get("verified_at")}
                 if receipt.get("method") == "PRIVATE_ROOT_PLANNING_ONLY" and not state["engineering"].get("receipt"):
                     result["native"]["planning_only"] = True
-            if state["engineering"].get("succession") and result["native"]["status"] not in ("CONNECTED", "BUSY"):
+            if original_binding(state["engineering"]) and result["native"]["status"] not in ("CONNECTED", "BUSY"):
                 result["reason"] = result["reason"] or "NATIVE_DISCONNECTED"
             lost = native and native.pid == pid and result.get("native", {}).get("status") == "DISCONNECTED"
             key = window(request, pid)
@@ -243,7 +249,7 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
             if state["engineering"].get("iteration") and not state["revoked"]:
                 from .planning.iteration import view
                 result["iteration"] = view(db, state)
-            if state["engineering"].get("succession") and state["stage"] in ("PROPOSE", "CHANGE_DRAFT"):
+            if original_binding(state["engineering"]) and state["stage"] in ("PROPOSE", "CHANGE_DRAFT"):
                 from services.control_plane.planning import panel
                 remaining = panel.unresolved(state)
                 result["objections"] = [b for b in state["blockers"] if b["id"] in remaining]
@@ -295,6 +301,16 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
         require(key, "project window required", 403)
         with confirmation(db, key) as verified:
             return native.act(db, body, consent_sha, window=key, on_verified=verified)
+
+    @app.post("/api/v1/workbench/projects/{pid}/external-funding")
+    def external_window(pid: str, body: external_funding.Choice, request: Request):
+        require(owner_available and native and native.pid == pid and window(request, pid),
+                "original local owner workbench required", 403)
+        require(request.headers.get("sec-fetch-site") == "same-origin" and
+                request.headers.get("sec-fetch-mode") in ("cors", "same-origin"), "local workbench required", 403)
+        with native_team.serialized(native):
+            return external_funding.accept(Store(), native, digest=body.digest, choice_id=body.choice_id,
+                                           window=window(request, pid), consent_sha=consent_sha)
 
     @app.post("/api/v1/workbench/projects/{pid}/native/login")
     async def open_login(pid: str, request: Request):

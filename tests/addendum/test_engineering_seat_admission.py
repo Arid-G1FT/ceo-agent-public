@@ -36,7 +36,8 @@ def test_both_host_helpers_read_same_static_catalog(lab, monkeypatch):
         assert result["write_authority"] == "NONE" and result["session_verified"] is False
         assert rows["codex"]["admission"] == "REQUIRES_LIVE_BOUND_ROSTER_AND_OWNER_SCOPE"
         assert rows["dsh"]["identity_source"] == "TOOL_RUN_CONTEXT_AGENT_ID_LOCAL_OBSERVATION"
-        assert rows["dot"]["admission"] == rows["dsh"]["admission"] == "NO_INDEPENDENT_PRIVATE_SEAT_VERIFIER"
+        assert rows["dot"]["admission"] == "NO_INDEPENDENT_PRIVATE_SEAT_VERIFIER"
+        assert rows["dsh"]["admission"] == "REQUIRES_PINNED_PRIVATE_SDK_ROSTER_OWNER_SCOPE_AND_EXTERNAL_GRANT"
         with pytest.raises(ValueError, match="takes no identity"):
             script.v2_request("host", "engineering-seat-providers", {"identity": "codex"})
     assert calls == [("GET", "/api/v2/host/engineering-seat-providers")] * 2

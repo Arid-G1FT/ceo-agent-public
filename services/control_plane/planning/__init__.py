@@ -17,7 +17,8 @@ _session = ContextVar("planning_session", default=None)
 
 
 def require_session(state, actor):
-    receipt = state.get("engineering", {}).get("succession")
+    from ..native_admission import original_binding
+    receipt = original_binding(state.get("engineering", {}))
     if receipt:
         require(_session.get() == (state["project_id"], actor, receipt["digest"]),
                 "verified native planning session required", 403)
@@ -65,7 +66,10 @@ def engineering_grant(state):
     """Bind the optional operator amendment separately from the original finite registration."""
     draft = state["engineering"]
     parts = [state["project_id"], state["input"], state["spec"], draft["scope"]]
-    receipt = draft.get("succession", {})
+    from ..native_admission import original_binding
+    receipt = original_binding(draft) or {}
+    if "initial_roster" in draft:
+        parts.extend(["INITIAL", fingerprint(receipt)])
     if "iteration" in draft:
         parts.extend([draft["iteration"], receipt])
     if "metering" in receipt:
@@ -152,7 +156,7 @@ def _open(db, pid, spec, draft):
         reject_secret([spec, inputs])
         stamp = fingerprint([pid, inputs, spec] if draft is None else [pid, inputs, spec, draft["scope"]])
         existing = case_for(db, pid)
-        if draft and draft.get("iteration"):
+        if draft and (draft.get("iteration") or "initial_roster" in draft):
             stamp = engineering_grant(dict(project_id=pid, input=inputs, spec=spec, engineering=draft))
         if draft is None:
             require("engineering" not in project["metadata"], "use engineering intake")
@@ -194,7 +198,8 @@ def _open(db, pid, spec, draft):
 def sources(state, actor):
     spec = state["spec"]
     if actor in (spec["lead"], spec["reviewer"]):
-        if ("direct" in state or state.get("engineering", {}).get("succession")) and state["stage"] in (
+        from ..native_admission import original_binding
+        if ("direct" in state or original_binding(state.get("engineering", {}))) and state["stage"] in (
                 "PROPOSE", "REVIEW_PLAN"):
             return spec["materials"] + panel.observations(state)
         return spec["materials"]

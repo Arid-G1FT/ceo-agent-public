@@ -128,8 +128,32 @@ function ObjectionReview({item, draft, url, refresh}: {
   </section>;
 }
 
+type ExternalWindow = {status: 'NEEDS_CONFIRMATION' | 'APPROVED' | 'UNAVAILABLE' | 'UNSETTLED' | 'EXHAUSTED' | 'CONFIRMING'; digest?: string;
+  limits?: {logical_turns:number; sdk_requested_output_max:number; expires_at:string};
+  provider?:string; model?:string; reasoning?:string; bill_status?:string};
+
+function ExternalFunding({data, url, available, refresh}: {data:ExternalWindow; url:string; available:boolean; refresh:()=>Promise<void>}) {
+  const send=useMutation({mutationFn:(choiceId:string) => api(url + '/external-funding', {method:'POST', headers:windowHeaders,
+    body:JSON.stringify({digest:data.digest, choice_id:choiceId})}), onSettled:refresh});
+  return <section aria-label="DSH 外部 API 用量"><h3>独立 API 用量</h3>
+    {data.status === 'UNAVAILABLE' ? <p role="status">当前席位或授权时间窗不可用。不会发送新的模型请求。</p> : <>
+      <p>{data.provider} / {data.model} · {data.reasoning}。此窗口最多 {data.limits?.logical_turns} 个 Kernel 逻辑轮次，
+        到期时间 {data.limits?.expires_at}。SDK 每步请求最多输出 {data.limits?.sdk_requested_output_max} tokens。</p>
+      <p>供应商请求、输入与总 tokens 及费用没有硬上限；外部账单待核，不代表免费。此授权不开工、不授予写文件或发布权限。</p>
+      {data.status === 'CONFIRMING' ? <p role="status">先前的机主确认正在处理或尚未核清，不会再次弹窗。</p> :
+       data.status === 'UNSETTLED' ? <p role="status">上一次调用尚未核清用量，后续调用已暂停。</p> :
+       data.status === 'EXHAUSTED' ? <p role="status">逻辑轮次已用完，不会自动追加。</p> :
+       data.status === 'APPROVED' ? <p role="status">本次用量窗口已批准，无需重复确认。</p> :
+        <button className="button primary" type="button" onClick={()=>send.mutate(crypto.randomUUID())} disabled={!available || !data.digest || send.isPending}>
+          核对并批准本项目的 API 用量</button>}
+    </>}
+    {send.error && <p role="alert">{send.error.message}</p>}
+  </section>;
+}
+
 type Native = {
-  status: string; digest?: string; launch_ref?: string; peer_policy?: string; reason?: string; previous_root?: string;
+  external_window?: ExternalWindow;
+  status: string; digest?: string; launch_ref?: string; bootstrap_status?: string; expires_at?: string; peer_policy?: string; reason?: string; previous_root?: string;
   roles?: {role: string; agent: string; model: string}[];
   planning_limit?: Budget; verified_at?: string | null; attempt?: string; planning_only?: boolean; can_connect?: boolean; iteration_login?: boolean;
   account?: {source: string; status: string; host_reuse: string; failure?: string | null}; turn_failure?: string;
@@ -182,7 +206,8 @@ function NativeTeam({data, available, url, refresh}: {
   const connect = data.can_connect === true;
   const issue = nativeFailureLabel(data.turn_failure ?? data.account?.failure);
   return <section aria-label="原生团队">
-    <h2>本机 Codex · 原生团队</h2>
+    <h2>本机原生团队</h2>
+    {data.external_window && <ExternalFunding data={data.external_window} url={url} available={available} refresh={refresh} />}
     {data.iteration_login && <p>只为新一轮恢复登录，已完成的工单保持关闭，实施仍须单独批准。</p>}
     {data.status === 'PROFILE_READY' && <p role="status">独立登录已就绪，等待原对话发起新一轮规划。</p>}
     {data.status === 'BUSY' && <p role="status">本机通道正在处理请求，下方显示最近一次已记录的进度。</p>}
@@ -212,6 +237,15 @@ function NativeTeam({data, available, url, refresh}: {
     {data.status === 'BLOCKED' && <p role="alert">角色接续受阻 · {data.reason}</p>}
     {data.status === 'DISCONNECTED' && !connect &&
       <p role="alert">原会话已断开。保留原记录，请恢复原通道。</p>}
+    {data.status === 'INITIAL_BOOTSTRAP_READY' && <>
+      <p>新项目首次登记。以下席位是待核对象，不代表有人已领取工单。</p>
+      <ul>{data.roles?.map(s => <li key={s.agent}>{s.role} · {s.agent} · {s.model}</li>)}</ul>
+      <p>每个席位只允许一个零工具身份核验回合。使用外部 API，实际账单待核，没有供应商总费用或总 token 硬上限。有效期：{data.expires_at}。</p>
+      <p>只有全体真实回执与本次范围一致才自动进入规划；不批准实施或派单。</p>
+      <button type="button" className="button primary" disabled={busy} onClick={() => send.mutate('succeed')}>
+        {data.bootstrap_status === 'NO_GRANT' ? '核对探针用量与首次规划授权' : '继续已批准的首次核验'}
+      </button>
+    </>}
     {data.status === 'READY' && <>
       <p>保留原登记。原指定的 {data.previous_root} 将由本次主对话接续，亲自决定会诊和提案。</p>
       <p>仅授权规划。材料、期限和预算不变，暂不复制基线、派单或执行。</p>

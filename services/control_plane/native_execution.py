@@ -5,10 +5,12 @@ import sqlite3
 
 from fastapi import HTTPException
 
+from services.control_plane.native_original_binding import require_original
+
 from packages.contracts.schemas import new_id, now
 from services.control_plane import governance, native_files, native_receipt, native_reconnect, planning, workbench_roles as roles
-from services.control_plane import native_deliveries, native_review_context
-from services.control_plane.codex_session import TurnFailure, TurnNotStarted
+from services.control_plane import native_admission, native_deliveries, native_direct_meter, native_review_context
+from services.control_plane.codex_session import Reply, TurnFailure, TurnNotStarted
 from services.control_plane.host_common import fingerprint, get, locked, reject_secret
 from services.control_plane.planning import delegation, delivery, participant, persist, require
 
@@ -119,7 +121,7 @@ def progress(db, state, orders, active):
             "blocked": blocked, **({"failure": focus["failure"]} if "failure" in focus else {})}
 
 
-def _book(db, state, actor, order, prompt, *, dispatch=None, wave=None):
+def _book(db, state, actor, order, prompt, *, dispatch=None, wave=None, external=None):
     pid = state["project_id"]
     with db.transaction():
         locked(db)
@@ -145,6 +147,9 @@ def _book(db, state, actor, order, prompt, *, dispatch=None, wave=None):
         ledger.append(ticket)
         persist(db, state, "WORKBENCH_UPDATED", operation="reserve", key=ticket["key"], receipt=fingerprint(ticket),
                 **({"batch": wave} if wave else {}))
+        if external is not None:
+            team, sid = external
+            native_direct_meter.reserve(db, team, actor, sid, prompt, ticket["key"], "execution")
         return ticket
 
 
@@ -556,9 +561,11 @@ def prepare(db, state, team, actor, row, message, dispatch):
 
 def execute(db, state, team, actor, row, message, *, dispatch=None):
     thread, packet = prepare(db, state, team, actor, row, message, dispatch)
-    ticket = _book(db, state, actor, row, packet, dispatch=dispatch)
+    direct = native_direct_meter.is_dsh(team)
+    ticket = _book(db, state, actor, row, packet, dispatch=dispatch, external=(team, thread) if direct else None)
     try:
-        response = team.client.turn(thread, packet)
+        response = (native_direct_meter.turn(db, team, ticket["key"], thread, packet) if direct
+                    else team.client.turn(thread, packet))
     except (TurnFailure, TurnNotStarted) as error:
         response = error
     return settle(db, state, team, actor, row, message, thread, packet, ticket, response)
@@ -572,14 +579,23 @@ def duplicate_details(usage):
 def settle(db, state, team, actor, row, message, thread, packet, ticket, response, *, expected_version=None):
     from services.control_plane.native_planning import verify
     pid = state["project_id"]
-    history = get(db, "planning_cases", pid)["engineering"].get("execution", [])
+    current_work = get(db, "planning_cases", pid)["engineering"]
+    history = current_work.get("execution", [])
+    driver = native_admission.controller_driver(team)
+    identity = participant(db, ticket["actor"])["identity"]
+    require(driver is native_receipt.receipt_driver(require_original(current_work))
+            and driver.harness == identity["harness"] and identity["provider_session_id"] == thread
+            and ticket["actor"] == actor and actor in team.actors and team.pid == pid,
+            "unbound native settlement source", 403)
+    external = driver is not native_admission.CODEX
     failure, compacted = None, False
     try:
         if isinstance(response, (TurnFailure, TurnNotStarted)):
             raise response
         usage, answer = response.usage, response.answer
-        source = None if usage.status == "UNAVAILABLE" else f"codex:{thread}:{response.turn}"
-        valid = bool(response.turn) and usage.ref == "codex:" + response.turn and usage.source_ref == source
+        valid = (not external or isinstance(response, Reply)) and native_receipt.bound_usage(driver, thread, response.turn, usage)
+        if external:
+            require(valid, "unbound native terminal; reservation retained", 403)
     except TurnNotStarted as error:
         _release_unsent(db, pid, ticket, state["authorization"], error.reason)
         return {"status": "NOT_STARTED", "failure": error.reason, "key": ticket["key"], "actor": actor,
@@ -587,18 +603,27 @@ def settle(db, state, team, actor, row, message, thread, packet, ticket, respons
     except TurnFailure as error:
         usage, answer, valid = error.usage, None, False
         failure, compacted = error.reason, error.compacted
+        if external:
+            turn = usage.ref.removeprefix(driver.harness + ":")
+            require(native_receipt.bound_usage(driver, thread, turn, usage),
+                    "unbound native failure; reservation retained", 403)
     duplicate = any(r.get("usage", {}).get("ref") == usage.ref for r in [*history, *state["calls"]])
     if valid and not duplicate and ticket.get("dispatch"):
         # A DB lock here must not turn a returned model request into another call.
         # Do not apply any action unless its private terminal survived this commit.
         from .native_turn_recovery import DuplicateProvider, record_terminal
         try:
-            record_terminal(db, pid, state["authorization"], ticket, response, seat=thread, before_apply=True)
+            record_terminal(db, pid, state["authorization"], ticket, response, seat=thread, before_apply=True, driver=driver)
         except DuplicateProvider:
             duplicate = True
+    # Missing external measurements are not estimates, retries, or authority to apply an action.
+    if external and usage.status == "UNAVAILABLE" and not duplicate:
+        return {"key": ticket["key"], "actor": actor, "status": "RESERVED",
+                "reason": "METER_UNKNOWN", "notice": planning.NOTICE}
     # An interrupted call with no terminal notification leaves its durable reservation outstanding.
     charged = usage.input_tokens + usage.output_tokens if usage.status == "OBSERVED" else ticket["reserved"]
     details = dict(usage=usage.model_dump(mode="json"), charged=charged, status="REJECTED")
+    details.update(native_receipt.external_metering(driver))
     if duplicate:
         details = duplicate_details(usage)
     elif charged > ticket["reserved"] and not planning.uncapped(state):
