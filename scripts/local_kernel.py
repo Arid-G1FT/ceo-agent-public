@@ -274,6 +274,10 @@ def main():
         return desktop(sys.argv[2:])
     commands = argparse.ArgumentParser()
     actions = commands.add_subparsers(dest="action", required=True)
+    first = actions.add_parser("init", help="Initialize a new local instance and register its first real project (no authority)")
+    first.add_argument("--directory", type=Path, required=True)
+    first.add_argument("--goal", required=True)
+    first.add_argument("--build", required=True)
     prepare = actions.add_parser("stage")
     for name in ("base", "registration", "output"):
         prepare.add_argument("--" + name, type=Path, required=True)
@@ -291,6 +295,16 @@ def main():
             sub.add_argument("--supervised", action="store_true", help="Retain live Codex seats during a service restart")
             sub.add_argument("--baseline", help="Registered source location only, never opened at launch")
     args = commands.parse_args()
+    if args.action == "init":
+        from scripts.local_first_run import first_instance
+        from fastapi import HTTPException
+        try:
+            verify_release(ROOT, args.build)
+            receipt = first_instance(args.directory, args.goal)
+        except (OSError, RuntimeError, ValueError, HTTPException) as error:
+            first.error(f"first-run initialization refused: {error}")
+        print(json.dumps({**receipt, "build": args.build}))
+        return
     pid = str(args.project)
     if args.action == "stage":
         print(json.dumps(stage(args.base, args.registration, args.output, pid)))
