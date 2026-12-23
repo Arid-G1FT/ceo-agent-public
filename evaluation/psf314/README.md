@@ -41,3 +41,30 @@ CAB-member comparison, native runtime smoke and no-authority gates continue
 unchanged. No MSI install/custom actions, no user device, no automatic
 enrollment/catalog/publication. A candidate or passing fixture is not full
 qualification. On failure record the stage and stop: no automatic reruns.
+
+### R6 stopped at runtime; R7 is a diagnostic, not a qualification
+
+[The R6 job](https://github.com/Arid-G1FT/ceo-agent-public/actions/runs/51369791276/job/158711368333)
+got past the original signature/read/reconstruction gates, matched the two
+trees, and launched a process whose exit was nonzero. The script discarded
+its return code and stderr. There was no sealed report. The source alone
+cannot tell whether the Windows loader, stdlib, locked dependencies,
+private-fixture creation, native-module gate or retained receiver failed.
+The private fixture is entered **before** runtime() checks its imports.
+Do not infer an absent DLL, broken signature or completed installation.
+
+R7 uses a separate, one-shot diagnostic namespace. No installation, model,
+public artifact, permissions, owner prompt or registration. On a new hosted
+machine, reproducing the *same extracted layout* requires redoing the same
+prior verification and two reconstructions; there is no surviving R6
+runtime to inspect. A single cheap `-I -B -c` probe reports interpreter entry,
+core imports, native stdlib imports and prefix identity. Then one real witness
+attempt reports ordered parent/receiver stages, the Windows process return
+code as eight hex digits, and only fixed-category exception/module/OS codes.
+Raw stderr, command output, paths, keys, URLs, local identifiers, environment
+and source SQL are never reported. A last-entered stage is not a diagnosis of
+all failures inside it. If nothing usable is observed, record an inconclusive
+result and stop. A successful diagnostic **does not run the separate pytest
+qualification node or publish any qualification receipt**. Re-evaluate an
+operator-approved official installer on an isolated machine rather than
+repeat inconclusive tests; its result is not the extracted profile's result.
