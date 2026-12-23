@@ -27,8 +27,13 @@ def test_mismatched_checkout_fork_actor():
     for event,sha in [(e,S),(evt(),"c"*40),({**evt(),"sender":{"id":0,"login":h.OWNER,"type":"User"}},S)]:
         with pytest.raises(ValueError):h.context(env(),event,sha)
 def sample():
-    return dict(dirs=[["TARGETDIR","","SourceDir"],["InstallDirectory","TARGETDIR","."],["stdlib","InstallDirectory","LIB~1|Lib:src"]],
-        components=[["c","stdlib"]],files=[["_a.py","c","ABC~1.PY|alpha.py","3"]],media=[["#cab1"]])
+    rows=dict(dirs=[dict(id="TARGETDIR",parent=None,name="SourceDir"),dict(id="InstallDirectory",parent="TARGETDIR",name="."),dict(id="stdlib",parent="InstallDirectory",name="LIB~1|Lib:src")],
+              components=[dict(id="c",dir="stdlib")],files=[dict(id="_a.py",component="c",name="ABC~1.PY|alpha.py",size=3,sequence=1,attributes=None)],
+              media=[dict(disk=1,last=1,cabinet="#cab1")])
+    return {k:{"count":len(v),"rows":v} for k,v in rows.items()}
+def records(x,k):return x[k]["rows"]
+def add(x,k,r):
+    records(x,k).append(r);x[k]["count"]+=1
 def test_file_map():
     assert m.paths(sample())=={"_a.py":("Lib/alpha.py",3)}
 @pytest.mark.parametrize("path",["../x","a/b",r"a\b","C:target","a.","CON","nul.txt","foo ","A\x00","x|y"])
@@ -37,14 +42,14 @@ def test_safe_paths(path):
 @pytest.mark.parametrize("what",["external","cycle","foreign","duplicate","size","ambiguous","no-root","empty"])
 def test_incomplete_embedded_tables(what):
     x=sample()
-    if what=="external":x["media"]=[["network.cab"]]
-    if what=="cycle":x["dirs"][-1][1]="stdlib"
-    if what=="foreign":x["components"][0][1]="TARGETDIR"
-    if what=="duplicate":x["files"].append(["b","c","ALPHA.PY","3"])
-    if what=="size":x["files"][0][-1]="-1"
-    if what=="ambiguous":x["dirs"].append(x["dirs"][-1])
-    if what=="no-root":x["dirs"][1][1]="other"
-    if what=="empty":x["files"]=[]
+    if what=="external":records(x,"media")[0]["cabinet"]="network.cab"
+    if what=="cycle":records(x,"dirs")[-1]["parent"]="stdlib"
+    if what=="foreign":records(x,"components")[0]["dir"]="TARGETDIR"
+    if what=="duplicate":add(x,"files",dict(id="b",component="c",name="ALPHA.PY",size=3,sequence=2,attributes=None));records(x,"media")[0]["last"]=2
+    if what=="size":records(x,"files")[0]["size"]=-1
+    if what=="ambiguous":add(x,"dirs",records(x,"dirs")[-1])
+    if what=="no-root":records(x,"dirs")[1]["parent"]="other"
+    if what=="empty":x["files"]={"count":0,"rows":[]}
     with pytest.raises(ValueError):m.paths(x)
 def report():
     hashes={k:"1"*64 for k in ("runtime_sha256","wheels_lock_sha256","wheel_layer_sha256","signer","tsa","root","tsa_root","sigstore_sha256")}
@@ -109,3 +114,52 @@ def test_use_actual_merged_private_creation_fixture():
     assert "first_owned_instance(tmp,MonkeyPatch())" in runtime and "prepare_disposable_db" not in runtime
     assert "Microsoft Identity Verification Root Certificate Authority 2020" in (m.HERE/"trust.ps1").read_text()
     assert report()["root"] in (m.HERE/"trust.ps1").read_text()
+
+def test_nullable_media_only_when_no_persisted_file_on_that_disk():
+    x=sample();a=records(x,"media")[0];a.update(last=0,cabinet=None)
+    add(x,"media",dict(disk=2,last=1,cabinet="#embedded"))
+    assert m.paths(x)=={"_a.py":("Lib/alpha.py",3)}
+    a["last"]=1
+    with pytest.raises(ValueError,match="null cabinet covers persisted"):m.paths(x)
+
+@pytest.mark.parametrize("bad",[None,[],[None],["#cab"],"cab",{"disk":1,"last":1},True])
+def test_null_row_is_not_nullable_cabinet(bad):
+    x=sample();records(x,"media")[0]=bad
+    with pytest.raises(ValueError,match="malformed MSI media row"):m.paths(x)
+
+@pytest.mark.parametrize("field",["dirs","components","files","media"])
+@pytest.mark.parametrize("bad",[None,{"count":1,"rows":{}},{"count":True,"rows":[None]},{"count":2,"rows":[None]}])
+def test_invalid_or_flattened_projection(field,bad):
+    x=sample();x[field]=bad
+    with pytest.raises(ValueError):m.paths(x)
+
+@pytest.mark.parametrize("field,val",[("disk",True),("disk",0),("disk",2),("last","1"),("last",-1),("last",0),("cabinet",""),("cabinet","#"),("cabinet",7),("cabinet","file.cab")])
+def test_bad_media_interval_and_cabinet(field,val):
+    x=sample();records(x,"media")[0][field]=val
+    with pytest.raises(ValueError):m.paths(x)
+
+@pytest.mark.parametrize("sequence,attr",[(True,None),(0,None),(-1,None),("1",None),(32768,None),(1,True),(1,8192)])
+def test_noncovered_sequence_or_loose_file(sequence,attr):
+    x=sample();records(x,"files")[0].update(sequence=sequence,attributes=attr)
+    with pytest.raises(ValueError):m.paths(x)
+
+def test_disk_coverage_order_and_uniqueness():
+    x=sample();add(x,"files",dict(id="x",component="c",name="beta.py",size=1,sequence=2,attributes=0))
+    add(x,"media",dict(disk=2,last=2,cabinet="#cab2"))
+    assert len(m.paths(x))==2
+    for f in [lambda y:records(y,"media")[1].update(disk=1),lambda y:records(y,"media")[1].update(last=0),
+              lambda y:records(y,"media")[1].update(cabinet="#CAB1"),lambda y:records(y,"files")[1].update(sequence=1),
+              lambda y:records(y,"files")[1].update(sequence=3)]:
+        y=copy.deepcopy(x);f(y)
+        with pytest.raises(ValueError):m.paths(y)
+
+def test_real_reader_control_cannot_substitute_for_a_package(tmp_path,monkeypatch):
+    x=sample();records(x,"files")[0].update(id="file1")
+    records(x,"media")[0].update(last=0,cabinet=None);add(x,"media",dict(disk=2,last=1,cabinet="#cab1"))
+    monkeypatch.setattr(m,"command",lambda *a,**kw:x)
+    monkeypatch.setattr(m,"plain",lambda *a,**kw:None)
+    monkeypatch.setenv("ProgramFiles",str(tmp_path))
+    m.reader_control(tmp_path)
+    with pytest.raises(FileExistsError):m.reader_control(tmp_path)
+    # Exactly this fixture assertion is not a qualification or a valid public receipt.
+    with pytest.raises((ValueError,KeyError)):r.sealed(x,"123",H,S)

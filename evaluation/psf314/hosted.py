@@ -90,7 +90,7 @@ def main(argv):
     if not argv:
         m.need(not os.path.lexists(path),"stale candidate")
         # Keep disposable files on the ephemeral runner only; never delete a preexisting location.
-        work=Path(tempfile.mkdtemp(prefix="psf314-",dir=tmp));result=run_probe(work,origin);rpt.sealed(result,*origin)
+        work=Path(tempfile.mkdtemp(prefix="psf314-",dir=tmp));m.reader_control(work);result=run_probe(work,origin);rpt.sealed(result,*origin)
         data=m.packed(result);rpt.atomic(path,data);h=hashlib.sha256(data).hexdigest()
     else:
         m.need(argv==["--check"] and os.environ["CEO_EXPECTED_RUN"]==origin[0] and os.environ["CEO_EXPECTED_HEAD"]==origin[1],"origin changed")

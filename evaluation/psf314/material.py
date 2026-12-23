@@ -74,27 +74,79 @@ def unpack_wix(zip_path,out):
             with z.open(info) as src,p.open("xb") as dst:
                 while b:=src.read(1024*1024):dst.write(b)
     return out/"dark.exe"
-def keyed(rows,n):
-    out={}
-    for row in rows:
-        need(type(row) is list and len(row)==n and all(type(v) is str for v in row) and row[0] not in out,"ambiguous MSI table")
-        out[row[0]]=row[1:]
-    return out
+def table(m, name, keys, limit=12000):
+    t=m[name]
+    need(type(t) is dict and set(t)=={"count","rows"} and type(t["count"]) is int
+         and type(t["rows"]) is list and 0<t["count"]==len(t["rows"])<=limit,"invalid MSI "+name+" table")
+    for row in t["rows"]:
+        need(type(row) is dict and set(row)==keys,"malformed MSI "+name+" row")
+    return t["rows"]
+
+def indexed(rows, text, nullable=()):
+    found={}
+    for r in rows:
+        need(all(type(r[k]) is str and r[k] for k in text) and
+             all(r[k] is None or (type(r[k]) is str and r[k]) for k in nullable) and
+             r["id"] not in found,"missing or ambiguous MSI identity")
+        found[r["id"]]=r
+    return found
+
+def embedded(media,files):
+    """Prove each persisted File.Sequence belongs to one embedded-only media interval."""
+    seq=set()
+    for f in files.values():
+        n=f["sequence"]; attr=f["attributes"]
+        need(type(n) is int and 0<n<=32767 and n not in seq and type(f["size"]) is int
+             and 0<=f["size"]<=260_000_000,"invalid/duplicate MSI file sequence or size")
+        need(attr is None or (type(attr) is int and 0<=attr<=32767 and not attr & 0x2000),
+             "explicitly noncompressed or unsupported MSI file attribute")
+        seq.add(n)
+    seq=sorted(seq);pos=prev=0;cabs=set()
+    for disk,r in enumerate(media,1):
+        last=r["last"];cab=r["cabinet"]
+        need(type(r["disk"]) is int and r["disk"]==disk and type(last) is int and prev<=last<=32767,
+             "unordered or missing MSI media interval")
+        start=pos
+        while pos<len(seq) and seq[pos]<=last:pos+=1
+        if cab is None:
+            need(pos==start,"null cabinet covers persisted MSI files")
+        else:
+            need(type(cab) is str and re.fullmatch(r"#[A-Za-z0-9_.-]{1,128}",cab)
+                 and cab.casefold() not in cabs,"external or ambiguous MSI cabinet")
+            cabs.add(cab.casefold())
+        prev=last
+    need(pos==len(seq) and cabs,"incomplete MSI file-to-cabinet coverage")
+
 def paths(m):
-    need(set(m)=={"dirs","components","files","media"} and m["media"] and all(
-        len(row)==1 and re.fullmatch(r"#[\w.-]+",row[0]) for row in m["media"]),"embedded CAB only")
-    dirs=keyed(m["dirs"],3);comps=keyed(m["components"],2);files=keyed(m["files"],4);out={};seen=set()
-    need("InstallDirectory" in dirs and dirs["InstallDirectory"][0]=="TARGETDIR" and 0<len(files)<=10000,"unsupported feature layout")
+    need(type(m) is dict and set(m)=={"dirs","components","files","media"},"unsupported MSI schema")
+    dirs=indexed(table(m,"dirs",{"id","parent","name"}),("id","name"),("parent",))
+    comps=indexed(table(m,"components",{"id","dir"}),("id","dir"))
+    files=indexed(table(m,"files",{"id","component","name","size","sequence","attributes"},10000),("id","component","name"))
+    embedded(table(m,"media",{"disk","last","cabinet"},1024),files)
+    need("InstallDirectory" in dirs and dirs["InstallDirectory"]["parent"]=="TARGETDIR" and
+         "TARGETDIR" in dirs and dirs["TARGETDIR"]["parent"] is None,"unsupported feature layout")
     def resolve(k,visited):
-        if k=="InstallDirectory": return ()
+        if k=="InstallDirectory":return ()
         need(k not in visited and len(visited)<32 and k in dirs and k!="TARGETDIR","unmapped MSI directory")
-        parent,n=dirs[k];parts=resolve(parent,visited|{k});n=n.split(':',1)[0].split('|')[-1]
+        r=dirs[k]; parts=resolve(r["parent"],visited|{k}); n=r["name"].split(':',1)[0].split('|')[-1]
         return parts if n=="." else (*parts,component(n))
-    for fid,(comp,name,size) in files.items():
-        component(fid);need(comp in comps and re.fullmatch(r"[0-9]{1,9}",size),"invalid persisted MSI file")
-        p="/".join((*resolve(comps[comp][0],set()),component(name.split('|')[-1])))
-        need(p.casefold() not in seen,"duplicate MSI target");seen.add(p.casefold());out[fid]=(p,int(size))
+    out={};seen=set()
+    for fid,f in files.items():
+        component(fid);need(f["component"] in comps,"missing MSI component")
+        parent=comps[f["component"]]["dir"]
+        p="/".join((*resolve(parent,set()),component(f["name"].split('|')[-1])))
+        need(p.casefold() not in seen,"duplicate MSI target");seen.add(p.casefold());out[fid]=(p,f["size"])
     return out
+
+def reader_control(work):
+    # Before fetching an installer, exercise the real Windows COM + JSON boundary
+    # on an inert three-byte file record, not a proof of any vendor payload.
+    tmp=work/"reader-control";tmp.mkdir()
+    pwsh=Path(os.environ["ProgramFiles"])/"PowerShell"/"7"/"pwsh.exe";plain(pwsh)
+    x=command([pwsh,"-NoProfile","-NonInteractive","-File",HERE/"msi-reader-control.ps1",tmp],output=True,timeout=30)
+    need(paths(x)=={"file1":("Lib/alpha.py",3)} and x["media"]["rows"]==[
+         {"disk":1,"last":0,"cabinet":None},{"disk":2,"last":1,"cabinet":"#cab1"}],"native MSI reader control disagrees")
+
 def reconstruct(exe,dark,pwsh,work):
     work.mkdir();burn=work/"burn";burn.mkdir();runtime=work/"runtime";runtime.mkdir()
     command([dark,"-nologo","-x",burn,exe],cwd=work,timeout=150)
