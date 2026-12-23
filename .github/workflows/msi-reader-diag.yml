@@ -25,7 +25,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
-      CEO_DIAG_SOURCE: 755b6d7368d8605f4153ba833a97b56c55db0823
+      CEO_DIAG_SOURCE: 88fcf35c0625ca49a118484cbba42f5c7e5fbcae
     steps:
       - name: Check exact runner and that this source has no previous diagnostic run
         shell: pwsh
@@ -53,7 +53,7 @@ jobs:
           if (!$currentVisible) { throw 'Current run unavailable in public source; no diagnostic' }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified GitHub commit for v4
         with:
-          ref: 755b6d7368d8605f4153ba833a97b56c55db0823
+          ref: 88fcf35c0625ca49a118484cbba42f5c7e5fbcae
           persist-credentials: false
           submodules: false
       - name: Check exact synthetic COM reader, without vendor download or enrollment
