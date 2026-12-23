@@ -11,6 +11,7 @@ from services.control_plane.native_original_binding import require_original
 
 from services.control_plane import local_workbench, native_admission, planning, workbench_roles
 from services.control_plane.codex_session import TurnFailure, TurnNotStarted
+from services.control_plane.dsh_sdk_pipe import DshUnavailable
 from services.control_plane.host_common import fingerprint, get, locked
 from services.control_plane.planning import participant, persist, require
 from services.control_plane.planning.contracts import Brief, Form, ImportedUsage, Key
@@ -281,6 +282,8 @@ def respond(team, line, *, restart=None):
         return {"error": error.status_code, "reason": error.detail}
     except (ValueError, TypeError, KeyError):
         return {"error": 422, "reason": "invalid native request or response"}
+    except DshUnavailable:
+        return {"error": 503, "reason": "DSH interrupted; check the original ticket. No automatic retry."}
     except (OSError, TimeoutError, sqlite3.Error):
         return {"error": 503, "reason": "native I/O interrupted, check the pending ticket"}
 

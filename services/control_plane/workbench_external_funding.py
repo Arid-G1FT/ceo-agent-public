@@ -58,6 +58,14 @@ def view(db, team, state):
     if not offered(team, state):
         return None
     try:
+        # A dead seat cannot reconstruct a *live grant*. Its original durable
+        # hold can still be read without authorizing, launching or retrying anything.
+        from .native_dsh_interruption import suspended_planning, peek_original_usage
+        blocked = suspended_planning(db, state)
+        if blocked is not None:
+            if result := peek_original_usage(db, team, state["pending"]):
+                blocked["interruption"]["original_usage"] = result
+            return blocked
         _, terms, approved = _offer(db, team, state)
     except (HTTPException, KeyError, IndexError, ValueError, TypeError):
         # Do not disclose a stale digest or produce a new funding request on reconnect.

@@ -1260,3 +1260,22 @@ it('keeps external API funding separate from project or implementation approval'
   expect(posts).toEqual([{digest,choice_id:expect.stringMatching(/^[a-f0-9-]{36}$/)}]);
   expect(screen.queryByRole('button',{name:'核对并批准本项目的 API 用量'})).toBeNull();
 });
+
+it('shows a disconnected historical planning hold without an invented cause or a retry', async () => {
+  const project={project_id:'p1',title:'Work',goal:'Goal',status:'DRAFT',metadata:{engineering:{}}};
+  const posts:string[]=[];
+  vi.stubGlobal('EventSource',class { addEventListener(){} close(){} });
+  vi.stubGlobal('fetch',async (path:string,init:RequestInit) => {
+    if(init?.method==='POST')posts.push(path);
+    if(path==='/api/v1/projects') return Response.json([project]);
+    if(path.endsWith('workbench/projects/p1'))return Response.json({project_id:'p1',version:3,scope:'Math',stage:'PROPOSE',
+      owner_available:true,native:{status:'DISCONNECTED',external_window:{status:'UNSETTLED',
+        interruption:{phase:'NO_SAVED_DIAGNOSTIC',failure_class:'UNKNOWN',last_sequence:null}}}});
+    return Response.json([]);
+  });
+  mount();
+  await screen.findByText(/该票没有保存故障诊断，原因未知/);
+  expect(screen.getByText(/原票和可能的外部费用保留/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'核对并批准本项目的 API 用量'})).toBeNull();
+  expect(posts).toEqual([]);
+});

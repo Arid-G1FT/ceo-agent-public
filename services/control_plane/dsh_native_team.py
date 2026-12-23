@@ -16,8 +16,8 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from packages.contracts.v2 import CapabilityDeclaration
-from .codex_session import Reply
-from .dsh_private_seat import DshTextSeat
+from .codex_session import Reply, TurnNotStarted
+from .dsh_private_seat import DshTextSeat, SeatNotDispatched
 from .dsh_sdk_pipe import DshUnavailable, WindowsMinimalProbe
 from .dsh_sdk_profile import closed_profile
 from .host_common import fingerprint
@@ -77,6 +77,7 @@ class DshProjectClient:
         self._probe_lock = threading.Lock()
         self._probe_started = set()
         self._probe_receipts = {}
+        self._latest_usage = {}  # At most one completed, content-free proof per enrolled seat.
 
     def startup_evidence(self,sid):
         require(sid in self._seats and self.live(), "private proposed seat no longer exists", 403)
@@ -119,6 +120,27 @@ class DshProjectClient:
                         and p["model"] == self.threads[sid] and self.actors.get(sid) == actor
                         for p, actor in zip(declarations, team.actors, strict=True)))
 
+    def interrupted_call(self, sid, packet, hook):
+        """No side effects. The exact old callback ties a failed call to its funding row."""
+        seat = self._seats.get(sid)
+        item = seat._last_interruption if seat is not None else None
+        if (not item or item[0] is None or item[0] is not getattr(hook, "observation_token", None)
+                or item[1]["packet_ref"] != fingerprint(packet)):
+            return None
+        return dict(item[1])
+
+    def recovery_fence(self, sid, packet_hash):
+        """Local process fencing only; never proves cancellation or permits replacement."""
+        seat = self._seats.get(sid)
+        item = seat._last_interruption if seat is not None else None
+        if (not item or item[1]["packet_ref"] != packet_hash or not seat._pipe._dead
+                or seat._pipe._proc.returncode is None or item[1]["fence"] != "PROCESS_REAPED"
+                or item[1]["startup_ref"] != seat.startup_receipt):
+            return None
+        obs = item[1]
+        return dict(schema="DSH_REAPED_SEAT_V1", session_ref=obs["session_ref"], packet_ref=packet_hash,
+                    startup_ref=seat.startup_receipt, observation_ref=fingerprint(obs), process_reaped=True)
+
     def control_evidence(self, sid):
         require(sid in self._seats and self.confirmed(), "private DSH seat disconnected", 403)
         seat = self._seats[sid]
@@ -143,8 +165,23 @@ class DshProjectClient:
         raise HTTPException(403, "paid DSH turn needs an original metered Kernel reservation")
 
     def turn_metered(self, sid, packet, *, sdk_output_tokens, before_send):
-        self.preflight_turn(sid)
-        return self._send(sid, packet, sdk_output_tokens=sdk_output_tokens, before_send=before_send)
+        try:
+            self.preflight_turn(sid)
+        except HTTPException:
+            raise TurnNotStarted("CONNECTION_UNAVAILABLE") from None
+        try:
+            reply = self._send(sid, packet, sdk_output_tokens=sdk_output_tokens, before_send=before_send)
+            bound = getattr(before_send, "booking_ref", None)
+            seat = self._seats[sid]
+            if bound and type(reply) is DshReply and seat._last_mid == reply.turn:
+                from . import native_admission, native_direct_meter
+                steps = native_direct_meter.observed_steps(native_admission.DSH, sid, reply)
+                self._latest_usage[sid] = (bound, fingerprint(packet), seat.startup_receipt, fingerprint(reply.turn),
+                                           reply.usage.input_tokens, reply.usage.output_tokens, len(steps))
+            return reply
+        except SeatNotDispatched:
+            # Meter must separately verify its CAS is still QUEUED before releasing.
+            raise TurnNotStarted("CONNECTION_UNAVAILABLE") from None
 
     def probe_metered(self,sid,*,sdk_output_tokens,before_send):
         require(sid in self._seats and self.live() and not self.actors and not self._seats[sid].confirmed(),
