@@ -1,0 +1,96 @@
+name: One authorized Windows direct Python compatibility qualification
+on:
+  push:
+    branches:
+      - 'ops/psf-qualify-31411/*'
+permissions:
+  contents: read
+concurrency:
+  group: psf314-qualification-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'Arid-G1FT/ceo-agent-public' &&
+      github.repository_id == '1507214110' && github.repository_owner_id == '172525650' &&
+      github.actor_id == '172525650' && github.actor == 'Arid-G1FT' &&
+      github.triggering_actor == github.actor && github.run_attempt == '1' &&
+      github.event_name == 'push' && github.ref_type == 'branch' &&
+      github.ref_name == format('ops/psf-qualify-31411/{0}', github.sha) &&
+      github.event.repository.fork == false && github.event.repository.private == false &&
+      github.event.created == true && github.event.forced == false && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      CEO_PSF_SOURCE: 15c88a209b011010c484a2c9cf985cca8a2f3a5b
+    steps:
+      - name: Check exact runner and that this source has no previous qualification run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or
+              $env:GITHUB_WORKFLOW_REF -cne ("Arid-G1FT/ceo-agent-public/.github/workflows/psf314-probe.yml@" + $env:GITHUB_REF)) {
+            throw 'Unverified hosted workflow context'
+          }
+          $branch=[Uri]::EscapeDataString($env:GITHUB_REF_NAME)
+          $uri='https://api.github.com/repos/Arid-G1FT/ceo-agent-public/actions/runs?' +
+               "head_sha=$env:GITHUB_SHA&branch=$branch&event=push&per_page=100"
+          $currentVisible=$false
+          foreach ($try in 1..3) {
+            $r=Invoke-RestMethod -Uri $uri -MaximumRedirection 0 -TimeoutSec 15 -Headers @{Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+            if ($r.total_count -gt 100 -or $r.total_count -ne @($r.workflow_runs).Count) { throw 'Unverifiable public run history' }
+            $matches=@($r.workflow_runs | Where-Object { $_.path -ceq '.github/workflows/psf314-probe.yml' })
+            if (@($matches | Where-Object { [string]$_.id -cne $env:GITHUB_RUN_ID }).Count) { throw 'Previous qualification run; no replay' }
+            if ($matches.Count -eq 1 -and [string]$matches[0].id -ceq $env:GITHUB_RUN_ID -and
+                $matches[0].head_sha -ceq $env:GITHUB_SHA -and $matches[0].head_branch -ceq $env:GITHUB_REF_NAME -and
+                $matches[0].run_attempt -eq 1) { $currentVisible=$true; break }
+            Start-Sleep -Seconds 2
+          }
+          if (!$currentVisible) { throw 'Current run unavailable in public source; no vendor download' }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified GitHub commit for v4
+        with:
+          ref: 15c88a209b011010c484a2c9cf985cca8a2f3a5b
+          persist-credentials: false
+          submodules: false
+      - id: inspection
+        name: Verify PSF files, reconstruct the direct prefix twice, exercise its Windows runtime
+        shell: pwsh
+        run: |
+          python -m evaluation.psf314.hosted
+          exit $LASTEXITCODE
+      - id: sealed
+        name: Verify exact current run, bounded allowlist and bytes before upload
+        shell: pwsh
+        env:
+          CEO_EXPECTED_DIGEST: ${{ steps.inspection.outputs.digest }}
+          CEO_EXPECTED_RUN: ${{ steps.inspection.outputs.run }}
+          CEO_EXPECTED_HEAD: ${{ steps.inspection.outputs.head }}
+        run: |
+          python -m evaluation.psf314.hosted --check
+          exit $LASTEXITCODE
+      - id: artifact
+        name: Upload only the new verified small JSON, never binaries, secrets or raw logs
+        if: >-
+          success() && steps.inspection.outcome == 'success' && steps.sealed.outcome == 'success' &&
+          steps.sealed.outputs.run == github.run_id && steps.sealed.outputs.head == github.sha &&
+          steps.sealed.outputs.digest != '' && steps.sealed.outputs.digest == steps.inspection.outputs.digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: psf314-direct-${{ github.run_id }}
+          path: ${{ runner.temp }}/ceo-psf314-qualification.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Missing evidence is not successful qualification
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          INSPECTED: ${{ steps.inspection.outcome }}
+          SEALED: ${{ steps.sealed.outcome }}
+          UPLOADED: ${{ steps.artifact.outcome }}
+        run: |
+          if ($env:INSPECTED -cne 'success' -or $env:SEALED -cne 'success' -or $env:UPLOADED -cne 'success') { exit 1 }

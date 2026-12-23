@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 import yaml,pytest
 ROOT=Path(__file__).resolve().parents[2];WF=".github/workflows/psf314-probe.yml"
-probe="a741923d30d352bab4b9e14ff457fc8c957d82fa"
+probe="15c88a209b011010c484a2c9cf985cca8a2f3a5b"
 def workflow():return yaml.load((ROOT/WF).read_text(),Loader=yaml.BaseLoader)
 def test_one_public_standard_runner_only():
     w=workflow();assert w["on"]=={"push":{"branches":["ops/psf-qualify-31411/*"]}}
