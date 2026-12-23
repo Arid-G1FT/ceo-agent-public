@@ -40,11 +40,12 @@ def synth():
              "revocation":"signer_and_tsa_online_policy","timestamp":"signtool_all_tw","signer_sha256":"4"*64,"tsa_sha256":"5"*64,
              "diagnostic":"do-not-share"},"members_sha256":{k:"3"*64 for k in q.MEMBERS},"extra":"do-not-share"}
 
-@pytest.mark.parametrize("kind",["success","exception","malformed","extra_member","unsettled_signer"])
-def test_tiny_sanitized_report_only_and_no_repeat(tmp_path,monkeypatch,kind):
-    calls=[]
+@pytest.mark.parametrize("kind",["success","blocked","exception","malformed","extra_member","unsettled_signer"])
+def test_tiny_sanitized_current_report_or_no_upload_receipt(tmp_path,monkeypatch,kind):
+    calls=[];emitted=[]
     def probe():
         calls.append(1);r=synth()
+        if kind=="blocked":raise q.Stop("do-not-share")
         if kind=="exception":raise OSError("do-not-share")
         if kind=="malformed":r["size"]=0
         if kind=="extra_member":r["members_sha256"]["do-not-share"]="a"*64
@@ -52,13 +53,59 @@ def test_tiny_sanitized_report_only_and_no_repeat(tmp_path,monkeypatch,kind):
         return r
     monkeypatch.setattr(q,"_inspect",probe)
     dest=tmp_path/h.OUTPUT
-    assert h.perform(ENV,EVENT,SRC,dest)==(0 if kind=="success" else 1)
-    j=json.loads(dest.read_bytes());assert "do-not-share" not in dest.read_text() and dest.stat().st_size<4096
+    if kind not in ("success","blocked"):
+        with pytest.raises((q.Stop,OSError)):
+            h.perform(ENV,EVENT,SRC,dest,emit=emitted.append)
+        assert emitted==[] and list(tmp_path.iterdir())==[] and calls==[1]
+        return
+    assert h.perform(ENV,EVENT,SRC,dest,emit=emitted.append)==(0 if kind=="success" else 1)
+    j=json.loads(dest.read_bytes());assert "do-not-share" not in dest.read_text() and dest.stat().st_size<=4096
     assert j["origin"]["workflow_commit"]==SHA and j["origin"]["probe_source_commit"]==SRC and not j["result"]["new_grant"]
-    assert j["result"]["status"]==("REVIEW_REQUIRED" if kind=="success" else "BLOCKED")
+    assert len(emitted)==1 and emitted[0]["status"]==j["result"]["status"]==("REVIEW_REQUIRED" if kind=="success" else "BLOCKED")
+    h.readback(dest,h.context(ENV,EVENT,SRC),emitted[0])
     assert [p.name for p in tmp_path.iterdir()]==[h.OUTPUT]
-    with pytest.raises(q.Stop):h.perform(ENV,EVENT,SRC,dest)
-    assert calls==[1]
+    with pytest.raises(q.Stop):h.perform(ENV,EVENT,SRC,dest,emit=emitted.append)
+    assert calls==[1] and len(emitted)==1
+
+
+@pytest.mark.parametrize("kind",["stale","race","write_error","partial","readback_error"])
+def test_publisher_failure_never_emits_receipt(tmp_path,monkeypatch,kind):
+    dest=tmp_path/h.OUTPUT;out=[];calls=[]
+    def probe():
+        calls.append(1)
+        if kind=="race":dest.write_text("other")
+        return synth()
+    monkeypatch.setattr(q,"_inspect",probe)
+    if kind=="stale":dest.write_text("old")
+    if kind=="write_error":monkeypatch.setattr(h.os,"fsync",lambda *_: (_ for _ in ()).throw(OSError()))
+    if kind=="readback_error":monkeypatch.setattr(h,"readback",lambda *_: (_ for _ in ()).throw(OSError()))
+    if kind=="partial":monkeypatch.setattr(h,"publish",lambda dest,data:dest.write_bytes(data[:-1]))
+    with pytest.raises((OSError,q.Stop)):
+        h.perform(ENV,EVENT,SRC,dest,emit=out.append)
+    assert out==[] and not list(tmp_path.glob(".ceo-report-*"))
+    if kind=="stale":assert calls==[] and dest.read_text()=="old"
+    if kind=="race":assert dest.read_text()=="other"
+    if kind=="write_error":assert not dest.exists()
+
+
+@pytest.mark.parametrize("kind",["digest","run","sha","status","replacement","missing","oversize","unexpected_field","origin","multi_link"])
+def test_workflow_recheck_rejects_unproven_path_or_bytes(tmp_path,monkeypatch,kind):
+    import hashlib,os
+    dest=tmp_path/h.OUTPUT;out=[]
+    monkeypatch.setattr(q,"_inspect",synth)
+    h.perform(ENV,EVENT,SRC,dest,emit=out.append)
+    origin=h.context(ENV,EVENT,SRC);r=out[0]
+    if kind in ("digest","run","sha","status"):r[kind]={"digest":"0"*64,"run":"2","sha":"0"*40,"status":"BLOCKED"}[kind]
+    if kind=="replacement":dest.write_bytes(b"{}")
+    if kind=="missing":dest.unlink()
+    if kind=="oversize":dest.write_bytes(b"X"*4097)
+    if kind in ("unexpected_field","origin"):
+        j=json.loads(dest.read_bytes())
+        if kind=="unexpected_field":j["unexpected"]="do-not-share"
+        else:j["origin"]["run_id"]="2"
+        dest.write_text(json.dumps(j,sort_keys=True));r["digest"]=hashlib.sha256(dest.read_bytes()).hexdigest()
+    if kind=="multi_link":os.link(dest,tmp_path/"second")
+    with pytest.raises((OSError,q.Stop,KeyError)):h.readback(dest,origin,r)
 
 
 def test_optional_workflow_only_explicit_ref_and_small_public_proof():

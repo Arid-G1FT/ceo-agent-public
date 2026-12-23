@@ -1,10 +1,14 @@
 """Explicit, single reviewed-branch run. The local values are guards; authority comes from GitHub's run record."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
+import sys
+import tempfile
 
 from . import qualify as q
 
@@ -62,23 +66,69 @@ def cleaned(raw):
             "members_sha256":{k:members[k] for k in sorted(q.MEMBERS)},"unpacker_sha256":raw["unpacker_sha256"]}
 
 
-def perform(env,event,source,out):
+BLOCKED={"status":"BLOCKED","new_grant":False,"reason":"qualification_not_verified"}
+
+
+def encoded(origin,result):
+    data=json.dumps({"origin":origin,"result":result},sort_keys=True).encode("ascii")
+    q.require(0<len(data)<=4096,"unexpected report length")
+    return data
+
+
+def publish(out,data):
+    # Publish only a fully closed non-replacing file on the same NTFS volume.
+    # A competing/stale final path is never deleted/overwritten. No fallback copy.
+    fd,name=tempfile.mkstemp(prefix=".ceo-report-",dir=out.parent)
+    stage=Path(name)
+    try:
+        with os.fdopen(fd,"wb") as f:
+            q.require(f.write(data)==len(data),"unfinished report")
+            f.flush();os.fsync(f.fileno())
+        os.link(stage,out)
+    finally:
+        stage.unlink()
+
+
+def readback(out,origin,receipt):
+    digest=receipt["digest"];status=receipt["status"]
+    q.require(re.fullmatch("[0-9a-f]{64}",digest) and status in ("BLOCKED","REVIEW_REQUIRED") and
+              receipt["run"]==origin["run_id"] and receipt["sha"]==origin["workflow_commit"],"wrong report receipt")
+    q.require(out.name==OUTPUT and out.resolve(strict=True)==out,"ambiguous report path")
+    with out.open("rb") as f:
+        info=os.fstat(f.fileno())
+        q.require(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and 0<info.st_size<=4096,
+                  "not an ordinary bounded report")
+        data=f.read(4097)
+    q.require(len(data)==info.st_size and hashlib.sha256(data).hexdigest()==digest,"unexpected report bytes")
+    result=json.loads(data)["result"]
+    expected=BLOCKED if status=="BLOCKED" else cleaned(result)
+    q.require(data==encoded(origin,expected),"unexpected report schema or origin")
+
+
+def perform(env,event,source,out,*,emit=None):
     origin=context(env,event,source)
-    # Refuse even to inspect a network package if the runner already has a result at this destination.
     q.require(out.name==OUTPUT and out.parent.resolve(strict=True)==out.parent and not os.path.lexists(out),
               "ambiguous report destination")
-    code=1
-    result={"status":"BLOCKED","new_grant":False,"reason":"qualification_not_verified"}
     try:
-        result=cleaned(q._inspect());code=0
-    except Exception:
-        pass  # unknown, wrong signer, timeouts or failed extraction never become an affirmative summary
-    data=json.dumps({"origin":origin,"result":result},sort_keys=True).encode("ascii")
-    q.require(len(data)<=4096,"unexpected report length")
-    with out.open("xb") as f:
-        f.write(data)
-    print("Qualification blocked." if code else "Small public qualification report ready for independent review.")
-    return code
+        raw=q._inspect()
+    except q.Stop:
+        result=dict(BLOCKED)  # an explicit qualification refusal, not a broken writer or unfinished invocation
+    else:
+        result=cleaned(raw)
+    data=encoded(origin,result)
+    publish(out,data)
+    receipt={"digest":hashlib.sha256(data).hexdigest(),"run":origin["run_id"],"sha":origin["workflow_commit"],
+             "status":result["status"]}
+    readback(out,origin,receipt)
+    if emit is not None:
+        emit(receipt)
+    return 0 if result["status"]=="REVIEW_REQUIRED" else 1
+
+
+def emit(env,receipt):
+    # Only after validated publication. Fixed names, bounded values, no arbitrary path or exception text.
+    with open(env["GITHUB_OUTPUT"],"a",encoding="utf-8",newline="\n") as f:
+        f.write("".join(f"report_{k}={v}\n" for k,v in receipt.items()))
 
 
 def main():
@@ -88,7 +138,17 @@ def main():
     q.require(not subprocess.check_output(["git","--no-optional-locks","-C",str(checkout),"status","--porcelain",
                                            "--untracked-files=normal"],text=True).strip(),"unclean probe checkout")
     event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    return perform(os.environ,event,source,Path(os.environ["RUNNER_TEMP"])/OUTPUT)
+    env=os.environ;out=Path(env["RUNNER_TEMP"])/OUTPUT
+    if sys.argv[1:]==["--check-report"]:
+        origin=context(env,event,source)
+        receipt={k:env["CEO_REPORT_"+k.upper()] for k in ("digest","run","sha","status")}
+        readback(out,origin,receipt);emit(env,receipt)
+    else:
+        q.require(not sys.argv[1:],"unexpected arguments")
+        perform(env,event,source,out,emit=lambda receipt:emit(env,receipt))
+    # Exit zero means a completed allowlisted report, not that upstream verification passed.
+    # The final workflow step fails for a genuine BLOCKED result after preserving its short report.
+    return 0
 
 
 if __name__=="__main__":
