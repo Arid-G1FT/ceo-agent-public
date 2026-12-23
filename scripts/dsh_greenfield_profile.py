@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from scripts import local_kernel
@@ -50,20 +51,35 @@ def verify_files(cfg,presenter):
                   "installed source does not match an independently enrolled pin")
 
 
-def enroll(cfg, *, build, presenter_sha):
+def _enroll_verified(cfg, *, build, presenter_sha, material_sha, check_material):
     """One-time authenticated enrollment by the native installer. Never prompts from HTTP or from mere startup."""
     local_kernel.verify_release(local_kernel.ROOT,build)
     verify_files(cfg,presenter_sha)
     key=str(uuid4());dest=_path(key)
-    terms=dict(kind=KIND,id=key,build=build,installation=cfg,authority="NONE")
+    check_material()
+    terms=dict(kind=KIND,id=key,build=build,installation=cfg,authority="NONE",release_material=material_sha)
     # Does not display or read API key values. No project, spending or execution is authorized.
     windows_consent.request(presenter_sha,"登记本机 DSH 安装（不启动项目、不付费）",
         "只固定列出的解释器、宿主、模型及发行版；项目范围及任何 API 费用须另行核准。\r\n"+
         json.dumps(terms,ensure_ascii=False,sort_keys=True))
     verify_files(cfg,presenter_sha);local_kernel.verify_release(local_kernel.ROOT,build)
-    owner_runtime._private_dir(dest.parent)
+    check_material()
     blob=owner_runtime._crypt(json.dumps({**terms,"digest":fingerprint(terms)},sort_keys=True).encode())
-    with dest.open("xb") as out: out.write(blob);out.flush();os.fsync(out.fileno())
+    # Allocate an exclusively-owned staging tree first, so even failure *inside* ACL setup can only
+    # leave debris in our own disposable directory. Never rmdir an unproven final UUID on failure.
+    root = dest.parent.parent
+    root.mkdir(parents=True, exist_ok=True)
+    check(root.resolve(strict=True)==root, "redirected owner installation root")
+    with TemporaryDirectory(prefix=".preparing-",dir=root) as staging:
+        secured = Path(staging)/"installation"
+        owner_runtime._private_dir(secured)
+        with (secured/dest.name).open("xb") as out:
+            out.write(blob);out.flush();os.fsync(out.fileno())
+        if os.path.lexists(dest.parent):
+            raise FileExistsError("installation id already in use")
+        # Windows rename is atomic no-replace, including a concurrently created empty destination.
+        # Linux is used only by inert source tests; the production entry rejects non-Windows.
+        os.rename(secured, dest.parent)
     return key
 
 
@@ -71,8 +87,11 @@ def load(key,build):
     path=_path(key)
     raw=owner_runtime._read_file(path)
     t=json.loads(owner_runtime._crypt(raw,decrypt=True)); stamp=t.pop("digest")
-    check(t.keys()=={"kind","id","build","installation","authority"} and
+    check(t.keys()=={"kind","id","build","installation","authority","release_material"} and
           (t["kind"],t["id"],t["build"],t["authority"],stamp)==(KIND,key,build,"NONE",fingerprint(t)),
           "wrong or changed first-party enrollment")
+    from scripts import dsh_release_material as material
+    check(hashlib.sha256(material.encoded(material.inventory(local_kernel.ROOT,build))).hexdigest()==t["release_material"],
+          "released UI or consent material changed since enrollment")
     verify_files(t["installation"],t["installation"]["consent_sha"])
     return t["installation"]

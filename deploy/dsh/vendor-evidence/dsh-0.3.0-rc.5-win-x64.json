@@ -1,0 +1,53 @@
+{
+  "authority": "NONE",
+  "decision": "PASS_VERSION_BOUND_VENDOR_PACKAGE_EVIDENCE_ONLY",
+  "github": {
+    "archive_sha256": "c578e8878ee09b5891b1d2a1033976d1e42b876f982a358c8a75208a4766b576",
+    "archive_size": 957,
+    "artifact": 17671131112,
+    "canonical_report_sha256": "070decacfaf10dfcb8d4d9ae86b8f2e85f0e5a98fda99f48d9744b1d072f70d9",
+    "canonical_report_size": 1272,
+    "job": 158650818941,
+    "repository": "Arid-G1FT/ceo-agent-public",
+    "run": 51352304498
+  },
+  "qualification_only": "Package and two observed members; not an installable profile, machine identity or approval.",
+  "report": {
+    "origin": {
+      "probe_source_commit": "40f1afd89fbb910036f19fe1c24b9f93ba15a834",
+      "repo": "Arid-G1FT/ceo-agent-public",
+      "run_attempt": 1,
+      "run_id": "51352304498",
+      "workflow_commit": "d764075b3081a074e0f80f5a8a28c9074207ecb6"
+    },
+    "result": {
+      "issuer_evidence": {
+        "registered_org": "91330105MACPN4X08Y",
+        "revocation": "signer_and_tsa_online_policy",
+        "signer_sha256": "7053603b8526e028fc7a8290fc758413ded1cd24d3cdd7c9673dba9d598c92b8",
+        "timestamp": "signtool_all_tw",
+        "trust": "windows_authenticode",
+        "tsa_sha256": "2da09da7f4131f9fe72db6c5e6e9c9656755af043f1ea742cc0d2120e141ebfc"
+      },
+      "members_sha256": {
+        "DeepSeek Harness.exe": "d7a480e68dd9577b48ffd57d6bf3989af00d7e9843f523caae09e7f375a5a0c1",
+        "resources/app.asar": "dcba596dba0a2658307a1565ff0bce2b01303d826e6b8fe52d977cff6eda4e96"
+      },
+      "new_grant": false,
+      "sha512": "e320a0d6ee5e65750b083a0afc1eb6f0e7698cdbdc096c73d5a2923f3dab8ec3c21b108fc12163f03208d2fa596f8f689e256fa4edeef8499bbe4e3b81b7a25c",
+      "size": 312752944,
+      "source": "https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.5-win-x64.exe",
+      "status": "REVIEW_REQUIRED",
+      "unpacker_sha256": "8fb405fc363b373ff69da2c3deb57484707f00e1e26a63099405b8c6bff4836c",
+      "unpacker_source": "b88c6bc09339de32f7d18bbab900686b244f42ba",
+      "version": "0.3.0-rc.5"
+    }
+  },
+  "requires_separate": [
+    "qualified_direct_cpython",
+    "reviewed_host_settings_and_compatibility",
+    "first_party_release_provenance",
+    "genuine_installation_consent"
+  ],
+  "schema": "version-bound-vendor-evidence/v1"
+}
