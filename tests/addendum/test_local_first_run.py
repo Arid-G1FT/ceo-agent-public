@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 import os
 import sqlite3
@@ -135,14 +135,31 @@ def test_unsettled_private_database_is_not_published(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+def _names_link_target(raw_text, expected):
+    # Windows readlink returns the substitute name, which can include the
+    # extended-length prefix. Compare the whole local path without following it.
+    if isinstance(expected, PureWindowsPath):
+        return PureWindowsPath(raw_text) in (expected, PureWindowsPath("//?/" + expected.as_posix()))
+    return raw_text == os.fspath(expected)
+
+
+def test_windows_readlink_spellings_preserve_full_path():
+    target = PureWindowsPath("D:/a/_temp/test/other")
+    assert _names_link_target("D:/a/_temp/test/other", target)
+    assert _names_link_target("//?/D:/a/_temp/test/other", target)
+    assert not _names_link_target("//?/D:/a/_temp/different/other", target)
+
+
 @pytest.mark.parametrize("occupant", ["empty_dir", "file", "marker", "sqlite_journal", "symlink", "dangling"])
 def test_a_creator_at_the_final_rename_wins_and_is_not_modified(tmp_path, monkeypatch, occupant):
     import scripts.local_first_run as mod
     publish = mod._publish_directory
     target = tmp_path / "new"
     other = tmp_path / "other"
+    link_before = None
 
     def publish_after_competing_creator(candidate, destination):
+        nonlocal link_before
         assert destination == target and not target.exists()
         assert [p.name for p in candidate.iterdir()] == ["kernel.sqlite3"]
         if occupant in ("empty_dir", "marker", "sqlite_journal"):
@@ -159,13 +176,17 @@ def test_a_creator_at_the_final_rename_wins_and_is_not_modified(tmp_path, monkey
                 target.symlink_to(other, target_is_directory=True)
             except OSError:
                 pytest.skip("this Windows account cannot create test symlinks")
+            link_before = os.readlink(target), target.lstat()
+            assert _names_link_target(link_before[0], other)
         publish(candidate, destination)  # real no-replace primitive; not a stub
 
     monkeypatch.setattr(mod, "_publish_directory", publish_after_competing_creator)
     with pytest.raises(FileExistsError):
         first_instance(target, "Keep a destination occupied by another initializer")
     if occupant in ("symlink", "dangling"):
-        assert target.is_symlink() and target.readlink() == other
+        raw_text, identity = link_before
+        assert target.is_symlink() and os.readlink(target) == raw_text
+        assert os.path.samestat(identity, target.lstat())
         if occupant == "dangling":
             assert not other.exists()
         else:
