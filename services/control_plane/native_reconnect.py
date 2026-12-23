@@ -18,6 +18,9 @@ def current(state):
     origin = native_admission.original_binding(work)
     if work.get("initial_roster") and (work.get("seat_links") or work.get("execution_link")):
         raise HTTPException(403, "no supported first-roster recovery on a replacement transport")
+    if work.get("implementation_generation"):
+        from .native_implementation_generation import current as generation
+        return generation(work)
     if links := work.get("seat_links"):
         owner = work.get("execution_link", {})
         require(owner.get("temporary") and owner.get("method") == "WINDOWS_HELLO"
@@ -28,7 +31,7 @@ def current(state):
 
 def roles(state):
     """Keep the original plan, decision, scope and grant immutable."""
-    if state.get("engineering", {}).get("execution_link"):
+    if state.get("engineering", {}).keys() & {"execution_link","implementation_generation"}:
         link = current(state)
         if link.get("mission_recovery"):
             from .native_mission_recovery import execution_roles

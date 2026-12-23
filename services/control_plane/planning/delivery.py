@@ -83,7 +83,10 @@ def _digest(db, state, rid, proposal):
     for call in state["calls"]:
         if call["ticket"] == rid:
             break
-        if call["receipt"]["accepted"]:
+        if not call.get("receipt"):
+            from ..dsh_cold_accept import held_stamp
+            stamps.append(held_stamp(db, state, call))
+        elif call["receipt"]["accepted"]:
             key = call["ticket"]
             stamps.append([key, call["actor"], call["kind"], fingerprint(original(db, state, key))])
     else:
@@ -282,6 +285,10 @@ def activate(db, pid, decision):
             return state["activation"]
         plan = _verified(db, state, decision)
         assignments = checked(db, state)["assignments"]
+        if state.get("engineering",{}).get("implementation_generation"):
+            from ..native_implementation_generation import validate
+            grant=validate(db,state)
+            assignments=grant["offer"]["assignments"]
         result = apply_plan(db, pid, plan, decision=decision)
         result["tasks"] = [bind(db, state, task, assignments[definition.key], decision, 1)
                            for definition, task in zip(plan.tasks, result["tasks"], strict=True)]

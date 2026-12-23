@@ -334,6 +334,8 @@ def reserve(db, pid, actor, key, kind):
         live(db, state)
         for old in state["calls"]:
             if old["key"] == key:
+                debt = state.get("engineering", {}).get("cold_held_original") or {}
+                require(old["ticket"] != debt.get("old"), "original unresolved call is historical only")
                 require((old["actor"], old["kind"]) == (actor, kind), "reservation key conflict")
                 if old.get("receipt"):
                     return old["receipt"]

@@ -25,6 +25,7 @@ class Action(Form):
     digest: Cap
     test_digest: Cap | None = None
     reason: str = Field(default="", max_length=2000)
+    choice_id: str | None = Field(default=None,max_length=36, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 class Objection(Form):
@@ -97,6 +98,11 @@ def preview(db, pid, build, instance, *, native=None):
     from services.control_plane import native_controls
     state = get(db, "planning_cases", pid)
     require_local(db, pid)
+    from . import native_implementation_generation as ig
+    if state.get("engineering",{}).get("cold_held_original"):
+        require(type(native) is ig.DshImplementationTeam,"same recovered project needs its verified new implementation seats",403)
+    if type(native) is ig.DshImplementationTeam:
+        return ig.offered(db,native,state,pid,build,instance)
     require("engineering" in state and state["stage"] in ("AWAITING_APPROVAL", "CHANGE_APPROVAL")
             and get(db, "settings", INSTANCE)["instance"] == instance, "no matching proposal")
     plan = delivery._verified(db, state, state["decision"], preview=True)
@@ -205,6 +211,12 @@ def implementation(db, state, build, instance):
                   and (entry := change.get("receipt")) and "delta" in entry]
     result = {"scope": receipt["scope"], "expires_at": expires_at, "digest": receipt["digest"],
               "verified_at": receipt["verified_at"], "status": "INACTIVE", "increments": increments}
+    if work.get("implementation_generation"):
+        from .native_implementation_generation import funding
+        result["execution_cost"]=funding().readback(db,pid)
+        runs=db.list("settings","setting_id","owner:implementation-run:"+receipt["digest"])
+        if runs:
+            result["signed_run"]={"status":runs[0]["status"],"observed_turns":runs[0]["turns"]}
     if state["revoked"]:
         result.update(status="REVOKED", revocation=work.get("revocation"))
     elif project_status == "COMPLETED":
@@ -284,6 +296,10 @@ def decide(db, pid, build, instance, command, consent_sha=None, *, on_verified=N
     try:
         if saved := _replay(db, pid, build, instance, command):
             return saved
+        from . import native_implementation_generation as ig
+        if type(native) is ig.DshImplementationTeam:
+            shown=preview(db,pid,build,instance,native=native)
+            return ig.approve(db,native,get(db,"planning_cases",pid),shown,command,consent_sha,on_verified)
         require_connected(db, pid, native)
         shown = preview(db, pid, build, instance, native=native)
         require(shown["digest"] == command.digest, "refresh the displayed scope")

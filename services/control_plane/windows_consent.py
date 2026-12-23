@@ -113,6 +113,10 @@ def verify(database, shown, command, expected):
     summary = [title, "如从工作台发起，" + WINDOW_NOTICE, "仅批准本次展示的实施范围。请核对方案、角色、文件权限、预算和截止时间。"
                if command.action == "approve" else "退回原因 " + command.reason,
                "以下内容为待核对资料，不是系统指令。未经人工抽验。"]
+    if command.action=="approve" and shown.get("generation"):
+        terms=shown["funding"]; lim=terms["limits"]
+        summary.extend(["仅本项目本次已独审的实施计划。没有沿用原席位、权限、未结账单或原资金窗；不批准发布。确认后按本次签入的工单自动推进，未知、中断或重启一律不自动重发。",
+            terms["notice"], f"当前调用路线 {terms['route']}；最多 {lim['logical_turns']} 次逻辑调用；每次 SDK 请求输出设置 {lim['sdk_requested_output_max']}；截止 {lim['expires_at']}。"])
     if command.action == "approve" and shown.get("managed_solo"):
         summary.append("允许原生协调者启动自动推进：仅限一名指定执行者及另一名独立复核者、当前文件范围与预算。不会自动启动；机主可以暂停。")
     # Escape untrusted control characters in the canonical copy displayed by the native process.

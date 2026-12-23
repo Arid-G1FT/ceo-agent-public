@@ -41,12 +41,16 @@ def bound_roster(db, team):
     receipt = native_reconnect.current(state)
     if state.get("engineering", {}).get("execution_link"):
         native_reconnect.validate(db, state)
+    if state.get("engineering",{}).get("implementation_generation"):
+        from . import native_implementation_generation as generation
+        require(type(team) is generation.DshImplementationTeam and generation.validate(db,state)==receipt and
+                generation.source(db,team,state)==receipt["source"], "unverified live implementation channel",403)
     require(receipt and receipt.get("launch_ref") == team.launch_ref and not state["revoked"] and getattr(team, "client", None)
             and receipt["instance"] == team.instance == get(db, "settings", local_workbench.INSTANCE)["instance"]
             and receipt["build"] == team.build == local_workbench.RUNNING_BUILD
             and receipt["project_id"] == pid and receipt["actors"] == team.actors
             and len(receipt["roles"]) == len(team.actors) and team.actors
-            and state["spec"]["lead"] == team.actors[0], "not the approved native session", 403)
+            and native_reconnect.roles(state)["lead"] == team.actors[0], "not the approved native session", 403)
     declarations = []
     spec = native_reconnect.roles(state)
     require(fingerprint(Brief.model_validate(spec).model_dump(mode="json")) == receipt["replacement"]
@@ -171,7 +175,8 @@ def command(team, body):
         except (KeyError, ValueError, TypeError, IndexError):
             raise HTTPException(409, "continuation binding is incomplete or expired") from None
     state = verify(db, team)
-    root = state["spec"]["lead"]
+    from .native_reconnect import roles as active_roles
+    root = active_roles(state)["lead"]
     if request.op == "board":
         board = workbench_roles.board(db, pid, root)
         from .native_dispatch import eligible, ticket

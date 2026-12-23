@@ -16,6 +16,7 @@ type Budget = { requests: number; tokens: number } | { requests: null; tokens: n
 type Approval = {
   pending_tests?: {objection: string; detail: string; reopen: string; summary: string}[];
   test_digest?: string;
+  generation?: string; funding?: {notice: string; limits: {logical_turns:number; sdk_requested_output_max:number; expires_at:string}};
   iteration?: Pick<Iteration, 'id' | 'workspace' | 'branches' | 'sources'>;
   digest: string; version: number; expires_at: string; instance: string; lead: string; reviewer: string;
   actors: Record<string, {agent: string}>; risks: string[]; budget: Budget;
@@ -87,6 +88,8 @@ function DispatchControls({data, url, unlocked, refresh}: {
 }
 
 type Implementation = {
+  execution_cost?: {status:string; observed?:number; observed_provider_subtotal?:number|null; original_unsettled?:number; new_started_unsettled?:number; missing_provider_total?:number}|null;
+  signed_run?: {status:string; observed_turns:number};
   scope: string; expires_at: string; digest: string; verified_at: string; revoke_digest?: string;
   status: 'ACTIVE' | 'INACTIVE' | 'REVOKED' | 'EXPIRED' | 'COMPLETED';
   increments: {digest: string; verified_at: string; delta: Approval['delta']}[];
@@ -367,6 +370,13 @@ function ImplementationReview({data, url, available, refresh, onRevoked}: {
   return <section aria-label="实施授权">
     <h2>实施授权 · {implementationStatus[data.status]}</h2>
     <p>已批准范围　{data.scope}</p>
+    {data.execution_cost && <section aria-label="实施调用记录"><h3>本轮实施调用</h3>
+      {data.execution_cost.status === 'VERIFIED_SUBLEDGER' ? <>
+        <p>已核回执 {data.execution_cost.observed} 次；已知供应商 token 小计 {data.execution_cost.observed_provider_subtotal ?? '暂无可核总数'}。这不是项目总量。</p>
+        <p>旧规划仍有 {data.execution_cost.original_unsettled} 笔用量未知，本轮另有 {data.execution_cost.new_started_unsettled} 笔已发未结。实际外部账单待核。</p>
+      </> : <p>实施用量当前无法核验，不能按零计算。</p>}
+      {data.signed_run?.status==='STOPPED_NO_REPLAY' && <p role="status">自动推进已停止，不会重发。请核对最后一张工单和调用回执。</p>}
+    </section>}
     <p>授权有效至 {new Date(data.expires_at).toLocaleString()} · 批准回执 {data.digest.slice(0, 12)}</p>
     {!!data.increments.length && <details><summary>已批准的增量权限 · {data.increments.length} 项</summary>
       <pre>{JSON.stringify(data.increments, null, 2)}</pre></details>}
@@ -390,7 +400,7 @@ function ScopeReview({ approval: a, available, url, refresh }: {
   const [draft, setDraft] = useState<{digest: string; text: string}>();
   const [confirmed, setConfirmed] = useState<string>();
   const submit = useMutation({
-    mutationFn: (body: {action: 'approve' | 'return'; digest: string; reason: string; test_digest?: string}) => api(url + '/owner', {
+    mutationFn: (body: {action: 'approve' | 'return'; digest: string; reason: string; test_digest?: string; choice_id?:string}) => api(url + '/owner', {
       method: 'POST', headers: windowHeaders, body: JSON.stringify(body),
     }),
     onSettled: () => { setConfirmed(undefined); return refresh(); },
@@ -404,10 +414,11 @@ function ScopeReview({ approval: a, available, url, refresh }: {
   const waiting = !available || submit.isPending;
   return <section aria-label="待机主确认">
     <h2>{a.delta ? '工单修订已独立复核 · 仅新增权限待确认' : '方案已独立复核 · 等待机主确认'}</h2>
+      {a.funding && <section aria-label="本轮实施经费"><strong>独审通过，尚未批准实施</strong><p>确认后按已签工单自动推进；调用状态未知或中断时停止，不会自动重发。</p><p>{a.funding.notice}</p><p>最多 {a.funding.limits.logical_turns} 次逻辑调用；每次 SDK 请求输出设置 {a.funding.limits.sdk_requested_output_max}；截止 {a.funding.limits.expires_at}。</p></section>}
     <p>根协调者 {a.actors[a.lead].agent} · 独立复核 {a.actors[a.reviewer].agent}</p>
-    <p>执行合同预算 {a.budget.tokens === null ? '请求次数与 tokens 不设上限，现金为零' :
+    <p>执行合同预算 {a.budget.tokens === null ? (a.funding ? '业务请求次数与 tokens 不设上限；外部费用待核' : '请求次数与 tokens 不设上限，现金为零') :
       `${a.budget.requests} 次请求、${a.budget.tokens} tokens`} · 有效至 {new Date(a.expires_at).toLocaleString()}</p>
-    <p>本机离线合同禁止外发。原生推理用量由宿主报告，合同预算不代表宿主强制限流。</p>
+    <p>{a.funding ? '文件工具只在本机运行；模型请求按所示外部 API 路线计费。' : '本机离线合同禁止外发。'}原生推理用量由宿主报告，合同预算不代表宿主强制限流。</p>
     <p>风险与限制　{a.risks.join('；')}</p>
     {a.delta ? <>
       <p>增权原因　{a.reason}</p>
@@ -435,7 +446,7 @@ function ScopeReview({ approval: a, available, url, refresh }: {
       </li>;
     })}</ol>}
     {a.iteration && !a.delta && <section aria-label="本轮 Worker 权限">
-      <h3>本次同时批准的 Worker 权限 · {a.iteration.id}</h3>
+    <h3>本次同时批准的 Worker 权限 · {a.iteration.id}</h3>
       <p>各负责人先提交拆分方案，独审通过后自动派单。Worker 本人领单并开工后，只能写分给自己的文件。</p>
       <p>可读本轮已登记的产物 <code>{a.iteration.workspace}/</code> 和以下历史文件。
         {Object.keys(a.iteration.sources).join('、') || '未授权历史文件'}</p>
@@ -462,10 +473,10 @@ function ScopeReview({ approval: a, available, url, refresh }: {
       </fieldset>}
       <button type="button" className="button primary"
         disabled={waiting || !!a.blocked.length || !!reason.trim() || (needsTests && !checked)}
-        onClick={() => submit.mutate({action: 'approve', digest: a.digest, reason: '', test_digest: a.test_digest})}>{a.delta ? '仅确认新增权限' : '确认实施范围并派单'}</button>
+        onClick={() => submit.mutate({action: 'approve', digest: a.digest, reason: '', test_digest: a.test_digest, ...(a.generation ? {choice_id:crypto.randomUUID()} : {})})}>{a.delta ? '仅确认新增权限' : '确认实施范围并派单'}</button>
       <span>在 Windows Hello 窗口核对项目、版本和摘要后验证。取消不会批准。</span>
-      <label>退回原因<textarea value={reason} onChange={e => setDraft({digest: a.digest, text: e.target.value})} maxLength={2000} disabled={waiting} /></label>
-      <button type="button" className="button secondary" disabled={waiting || !reason.trim()} onClick={() => submit.mutate({action: 'return', digest: a.digest, reason: reason.trim()})}>退回提案</button>
+      {!a.generation && <><label>退回原因<textarea value={reason} onChange={e => setDraft({digest: a.digest, text: e.target.value})} maxLength={2000} disabled={waiting} /></label>
+      <button type="button" className="button secondary" disabled={waiting || !reason.trim()} onClick={() => submit.mutate({action: 'return', digest: a.digest, reason: reason.trim()})}>退回提案</button></>}
       {submit.isPending && <span role="status">请在 Windows 验证窗口继续…</span>}
       {submit.variables?.digest === a.digest && submit.error && <span role="alert">{errorMessage(submit.error)}</span>}
     </form>

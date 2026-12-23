@@ -62,7 +62,14 @@ def report(state, actor, person, tasks, native):
     from .planning.staffing import solo
     from . import native_admission
     link = original_binding(state["engineering"])
-    workers = state["spec"]["executors"] if solo(state["spec"]) else state["spec"]["executors"][1:]
+    return report_channel(state,actor,person,tasks,native,link,state["spec"])
+
+
+def report_channel(state,actor,person,tasks,native,link,spec):
+    """Check a service-owned live channel, without granting or inheriting any permission."""
+    from .planning.staffing import solo
+    from . import native_admission
+    workers = spec["executors"] if solo(spec) else spec["executors"][1:]
     if native and native_admission.controller_driver(native) is native_admission.DSH:
         from .dsh_native_team import DshProjectClient
         require(person["identity"]["harness"] == "dsh" and type(native.client) is DshProjectClient

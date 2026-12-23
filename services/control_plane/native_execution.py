@@ -87,7 +87,7 @@ def progress(db, state, orders, active):
     blocked = bool(pending)
     if active and not blocked:
         who, row, _ = _turn(state, orders)
-        if who and who not in (roles.OWNER, state["spec"]["lead"]):
+        if who and who not in (roles.OWNER, current_roles(state)["lead"]):
             remaining = _capacity(db, state, row, who)[1]
             blocked = remaining is not None and remaining <= 0
             if blocked and (state["engineering"].get("autonomy") or last.get("dispatch")):
@@ -526,20 +526,20 @@ def advance(db, state, team, selected=None):
     history = work.get("execution", [])
     require(not history or not _pending(history[-1]),
             "native execution halted for reconciliation", 403)
-    board = roles.board(db, pid, state["spec"]["lead"])
+    board = roles.board(db, pid, current_roles(state)["lead"])
     if board["project_status"] != "ACTIVE":
         return board
     require(not work.get("autonomy"), "managed dispatch already active")
     planning.live(db, state)
     actor, row, message = _turn(state, board["orders"], selected)
-    if actor in (None, roles.OWNER, state["spec"]["lead"]):
+    if actor in (None, roles.OWNER, current_roles(state)["lead"]):
         return {**board, "waiting_for": actor}
     return execute(db, state, team, actor, row, message)
 
 
 def prepare(db, state, team, actor, row, message, dispatch):
     history = state["engineering"].get("execution", [])
-    require(actor in team.actors and actor not in (roles.OWNER, state["spec"]["lead"]),
+    require(actor in team.actors and actor not in (roles.OWNER, current_roles(state)["lead"]),
             "missing native role connection", 403)
     thread = participant(db, actor)["identity"]["provider_session_id"]
     if not hasattr(team, "results"):
@@ -665,3 +665,8 @@ def settle(db, state, team, actor, row, message, thread, packet, ticket, respons
         updated = get(db, "planning_cases", pid)
         details["phase"] = roles._order(db, updated, get(db, "tasks", row["task_id"]))["phase"]
     return {**details, "key": ticket["key"], "actor": actor, "notice": planning.NOTICE}
+
+
+def current_roles(state):
+    from .native_reconnect import roles
+    return roles(state)

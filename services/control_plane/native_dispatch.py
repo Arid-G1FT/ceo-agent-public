@@ -123,7 +123,7 @@ def advance(db, state, team, key, *, run=None):
             "pending execution needs reconciliation", 403)
     if held:
         native_receipt.history(db, state)
-    board = workbench_roles.board(db, state["project_id"], state["spec"]["lead"])
+    board = workbench_roles.board(db, state["project_id"], current_roles(state)["lead"])
     if held:
         batch = native_parallel.select(db, state, board["orders"], held_rows=held)
         if not batch:
@@ -147,3 +147,8 @@ def advance(db, state, team, key, *, run=None):
         if batch:
             return native_parallel.run(db, state, team, batch, dispatch)
     return native_execution.execute(db, state, team, actor, order, message, dispatch=dispatch)
+
+
+def current_roles(state):
+    from .native_reconnect import roles
+    return roles(state)
