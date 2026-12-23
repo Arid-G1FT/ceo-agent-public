@@ -238,6 +238,12 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
                 result["native"] = {"status": "DISCONNECTED", "can_connect": False, "verified_at": receipt.get("verified_at")}
                 if receipt.get("method") == "PRIVATE_ROOT_PLANNING_ONLY" and not state["engineering"].get("receipt"):
                     result["native"]["planning_only"] = True
+            if result.get("native", {}).get("status") == "DISCONNECTED" and not state["revoked"]:
+                # Even after restart with no bank, the original authenticated ledger
+                # is still visible. Never call the offer/presenter from this branch.
+                channel = native if native and native.pid == pid else None
+                if hold := external_funding.historical_hold(db, state, channel):
+                    result["native"]["external_window"] = hold
             if original_binding(state["engineering"]) and result["native"]["status"] not in ("CONNECTED", "BUSY"):
                 result["reason"] = result["reason"] or "NATIVE_DISCONNECTED"
             lost = native and native.pid == pid and result.get("native", {}).get("status") == "DISCONNECTED"

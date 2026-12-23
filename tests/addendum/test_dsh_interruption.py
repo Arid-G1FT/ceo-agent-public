@@ -136,7 +136,7 @@ def test_known_local_rejection_precedes_funding_hook_no_dispatch():
     assert actual==[]
 
 
-def test_old_started_planning_display_remains_readable_when_seat_offline(tmp_path):
+def test_orphaned_hold_is_not_a_signed_workbench_history(tmp_path):
     from services.control_plane import workbench_external_funding, native_admission
     from services.control_plane.store import Store
     db=Store(tmp_path/"readonly.sqlite")
@@ -147,9 +147,11 @@ def test_old_started_planning_display_remains_readable_when_seat_offline(tmp_pat
     db.insert("settings",dict(setting_id=rid,project_id="p",key="ticket",kind="planning",session="seat",
                         phase="STARTED",cost_status="PENDING",packet="body",original="original",direct_window="old"))
     before=db.get("settings",rid)
-    out=workbench_external_funding.view(db,team,state)
-    assert out["status"]=="UNSETTLED" and out["interruption"]["phase"]=="NO_SAVED_DIAGNOSTIC"
-    assert "digest" not in out and db.get("settings",rid)==before
+    # An orphaned synthetic row is enough only for an internal storage check,
+    # never for a project presentation without the genuine signed window.
+    assert diag.suspended_planning(db,state)["interruption"]["phase"]=="NO_SAVED_DIAGNOSTIC"
+    assert workbench_external_funding.historical_hold(db,state,team) is None
+    assert db.get("settings",rid)==before
 
 
 def test_terminal_aborted_is_not_classified_as_local_timeout_or_provider_error():
