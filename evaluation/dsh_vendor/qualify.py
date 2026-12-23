@@ -148,6 +148,10 @@ def main():
             os.getenv("GITHUB_EVENT_NAME")=="workflow_dispatch" and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted",
             "requires a manually authorized temporary public-repo hosted Windows run")
     # These environment markers merely avoid accidental local execution; they are not an authority or attestation.
+    print(json.dumps(_inspect(),sort_keys=True))
+
+
+def _inspect():
     base=Path(os.environ["RUNNER_TEMP"])
     require(base.is_absolute() and base.resolve(strict=True)==base,"invalid disposable root")
     require(shutil.disk_usage(base).free>=5*1024**3,"insufficient disposable scratch")
@@ -170,7 +174,7 @@ def main():
         # with conventional .exe extension for trust inspection; never make it a command in this process.
         native=work/"distribution.exe";package.rename(native)
         proof=capture(tool,native,work,lambda p:json.loads(ps("trust-windows.ps1",str(p))))
-        print(json.dumps(proof,sort_keys=True))
+        return proof
 
 
 if __name__=="__main__":
