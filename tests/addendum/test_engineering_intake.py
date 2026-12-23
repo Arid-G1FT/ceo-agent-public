@@ -1,5 +1,13 @@
 """No execution, authority or fake completions at registration and adoption."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import timedelta
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+from threading import Barrier
 
 import pytest
 from fastapi import HTTPException
@@ -98,6 +106,125 @@ def test_stage_only_touches_fresh_output(tmp_path, lab):
     base.insert("attempts", {"status": "RUNNING"})
     with pytest.raises(RuntimeError, match="in flight"):
         stage(base.path, source.path, tmp_path / "blocked.db", pid)
+
+
+def test_stage_cli_can_retry_same_output_after_validation_failure(tmp_path, lab):
+    from services.control_plane.planning.engineering import register
+    source, pid, _, _ = registered(tmp_path, lab)
+    web = Store(tmp_path / "web.db")
+    web_pid = register(web, key="current", goal="Local work")["project_id"]
+    base = Store(tmp_path / "base.db")
+    old = base.insert("projects", Project(title="Existing", goal="Keep"))
+    paths = [base.path, source.path, web.path]
+    inputs = [p.read_bytes() for p in paths]
+    folder = tmp_path / "release"
+    folder.mkdir()
+    output = folder / "next.db"
+
+    def run(registration, project):
+        return subprocess.run(
+            [sys.executable, "-m", "scripts.local_kernel", "stage", "--base", str(base.path),
+             "--registration", str(registration), "--output", str(output), "--project", project],
+            cwd=Path(__file__).resolve().parents[2], text=True, capture_output=True, timeout=30)
+
+    rejected = run(web.path, web_pid)
+    assert rejected.returncode != 0 and "single registration" in rejected.stderr
+    assert list(folder.iterdir()) == []
+    staged = run(source.path, pid)
+    assert staged.returncode == 0, staged.stderr
+    assert json.loads(staged.stdout)["project"] == pid
+    assert list(folder.iterdir()) == [output]
+    db = Store(output)
+    assert db.get("projects", old["project_id"]) == old
+    assert db.get("planning_cases", pid)["authorization"] is None
+    assert not db.list("tasks") and not db.list("grants")
+    committed = output.read_bytes()
+    duplicate = run(source.path, pid)
+    assert duplicate.returncode != 0 and "FileExistsError" in duplicate.stderr
+    assert output.read_bytes() == committed
+    assert [p.read_bytes() for p in paths] == inputs
+
+
+def test_stage_competing_publishers_leave_only_the_winner(tmp_path, lab, monkeypatch):
+    from scripts import local_kernel
+    source, pid, _, _ = registered(tmp_path, lab)
+    base = Store(tmp_path / "base.db")
+    folder = tmp_path / "release"
+    folder.mkdir()
+    output = folder / "next.db"
+    ready = Barrier(2)
+    prepare = local_kernel._prepare_store
+
+    def prepared(*args):
+        result = prepare(*args)
+        # A complete candidate exists, but neither caller has published it yet.
+        ready.wait(timeout=10)
+        return result
+
+    def run():
+        try:
+            return local_kernel.stage(base.path, source.path, output, pid)
+        except FileExistsError:
+            return None
+
+    monkeypatch.setattr(local_kernel, "_prepare_store", prepared)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(run) for _ in range(2)]
+        winners = [result for f in futures if (result := f.result()) is not None]
+    assert len(winners) == 1
+    assert local_kernel.identify(Store(output)) == winners[0]["instance"]
+    assert list(folder.iterdir()) == [output]
+
+
+@pytest.mark.parametrize("suffix", ["", "-wal", "-shm", "-journal"])
+def test_stage_never_overwrites_existing_release_files(tmp_path, lab, suffix):
+    from scripts.local_kernel import stage
+    source, pid, _, _ = registered(tmp_path, lab)
+    base = Store(tmp_path / "base.db")
+    folder = tmp_path / "release"
+    folder.mkdir()
+    existing = folder / ("next.db" + suffix)
+    existing.write_bytes(b"preserve this file")
+    with pytest.raises(FileExistsError):
+        stage(base.path, source.path, folder / "next.db", pid)
+    assert existing.read_bytes() == b"preserve this file"
+    assert list(folder.iterdir()) == [existing]
+
+
+def test_stage_snapshots_committed_wal_without_changing_journal_mode(tmp_path, lab):
+    from scripts.local_kernel import stage
+    source, pid, _, _ = registered(tmp_path, lab)
+    base = Store(tmp_path / "base.db")
+    output = tmp_path / "next.db"
+    with closing(sqlite3.connect(base.path)) as live:
+        assert live.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        live.execute("BEGIN")
+        live.execute("SELECT COUNT(*) FROM projects").fetchone()  # hold an earlier WAL snapshot
+        old = base.insert("projects", Project(title="Existing", goal="Keep WAL data"))
+        assert (tmp_path / "base.db-wal").stat().st_size > 0
+        stage(base.path, source.path, output, pid)
+        with closing(sqlite3.connect(output)) as staged:
+            assert staged.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            assert staged.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert Store(output).get("projects", old["project_id"]) == old
+
+
+def test_stage_last_step_failure_cleans_private_candidate(tmp_path, lab, monkeypatch):
+    from scripts import local_kernel
+    source, pid, _, _ = registered(tmp_path, lab)
+    base = Store(tmp_path / "base.db")
+    folder = tmp_path / "release"
+    folder.mkdir()
+
+    def failed_identity(db):
+        assert db.get("planning_cases", pid)["stage"] == "SCOPING"
+        raise RuntimeError("could not persist instance")
+
+    monkeypatch.setattr(local_kernel, "identify", failed_identity)
+    with pytest.raises(RuntimeError, match="persist instance"):
+        local_kernel.stage(base.path, source.path, folder / "next.db", pid)
+    assert list(folder.iterdir()) == []
+
 
 @pytest.mark.parametrize("change", [
     {"project_id": "different"}, {"description": "other"}, {"status": "ACHIEVED"},

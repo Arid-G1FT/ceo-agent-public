@@ -11,6 +11,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from uuid import UUID
 
@@ -23,7 +24,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def stage(base, registration, output, project):
-    """Both inputs are read-only. The output may only be a new regular file."""
+    """Build privately, then atomically publish without replacing an existing file."""
+    if os.path.lexists(output):
+        raise FileExistsError(output)
+    with TemporaryDirectory(prefix=".ceo-stage-", dir=output.parent) as directory:
+        candidate = Path(directory) / "candidate.db"
+        candidate.touch(mode=0o600, exist_ok=False)
+        report = _prepare_store(base, registration, candidate, project)
+        if any(entry != candidate for entry in candidate.parent.iterdir()):
+            raise RuntimeError("staged database has unresolved sidecar files")
+        # Never associate a new database with existing SQLite state at the requested name.
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = output.with_name(output.name + suffix)
+            if os.path.lexists(sidecar):
+                raise FileExistsError(sidecar)
+        # Publish a closed, complete database. Both operations refuse an existing
+        # destination, including one created during preparation. POSIX rename would replace it.
+        if os.name == "nt":
+            os.rename(candidate, output)
+        else:
+            os.link(candidate, output)
+    return report
+
+
+def _prepare_store(base, registration, candidate, project):
     from services.control_plane.system_ops import snapshot_records, verify_references
     with closing(sqlite3.connect(base.resolve(strict=True).as_uri() + "?mode=ro", uri=True)) as source:
         source.execute("PRAGMA query_only=ON")
@@ -32,11 +56,10 @@ def stage(base, registration, output, project):
                           "('RUNNING','PENDING','SUSPENDED') LIMIT 1").fetchone() or source.execute(
                 "SELECT 1 FROM planning_cases WHERE json_extract(data,'$.pending') IS NOT NULL LIMIT 1").fetchone():
             raise RuntimeError("local work in flight")
-        output.touch(exist_ok=False)
-        with closing(sqlite3.connect(output)) as copy:
+        with closing(sqlite3.connect(candidate)) as copy:
             source.backup(copy)
             verify_references(snapshot_records(copy))
-    db = Store(output)
+    db = Store(candidate)
     report = adopt(db, registration, project)
     with db.connect() as conn:
         verify_references(snapshot_records(conn))
