@@ -41,7 +41,7 @@ class Gate(unittest.TestCase):
                    (json.dumps(dict(status='DATA',text=json.dumps(d.WANT))).encode(),1)]:
             with self.subTest(rc=rc),self.assertRaises(ValueError):d.verdict(raw,rc)
 
-    def test_unchanged_reader_inputs(self):
+    def test_pinned_reader_inputs(self):
         for f,sha in d.PINS.items():self.assertEqual(hashlib.sha256((d.HERE/f).read_bytes().replace(b'\r\n',b'\n')).hexdigest(),sha)
     def test_no_vendor_in_diag(self):
         full=(d.HERE/'run.py').read_text()+(d.HERE/'inspect.ps1').read_text()

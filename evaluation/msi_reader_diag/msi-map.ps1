@@ -10,8 +10,8 @@ function Read-Table([string]$sql,[string[]]$keys,[string[]]$types) {
     try {
         [void]$view.Execute()
         while ($null -ne ($rec=$view.Fetch())) {
-            if ($rec.FieldCount -ne $keys.Count -or $keys.Count -ne $types.Count -or $rows.Count -ge 12000) {
-                throw 'unexpected MSI projection'
+            try { $width=$rec.FieldCount } catch { & (Join-Path $PSScriptRoot 'report-shape.ps1') $rec $sql $keys $types $rows 'GET' $null; throw }; $kw=$keys.Count; $tw=$types.Count; $nr=$rows.Count; $reason=if($width -ne $kw){'WIDTH'}elseif($kw -ne $tw){'BIND'}elseif($nr -ge 12000){'LIMIT'}else{''}; if ($reason) {
+                & (Join-Path $PSScriptRoot 'report-shape.ps1') $rec $sql $keys $types $rows $reason $width; throw 'unexpected MSI projection'
             }
             $row=[ordered]@{}
             for ($i=0;$i -lt $keys.Count;$i++) {
