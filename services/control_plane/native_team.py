@@ -19,6 +19,7 @@ from services.control_plane.codex_session import BrowserLogin, Client
 from services.control_plane import native_reconnect, native_renewal, planning, windows_consent
 from services.control_plane.host_common import fingerprint, get, locked
 from services.control_plane.local_workbench import INSTANCE
+from . import native_admission
 from services.control_plane.planning import participant, require
 from services.control_plane.planning.contracts import Brief, Cap, Form
 from services.coordinator.core import Coordinator, require_local
@@ -186,6 +187,8 @@ def display(native, db):
 class Controller:
     """Bound to one boot, one installed client, one project and the launching desktop thread."""
 
+    seat_verifier = native_admission.CODEX  # Bound by the installed launcher, not by a host declaration.
+
     def __init__(self, desktop, pid, build, instance, root, baseline=None):
         self.desktop, self.pid, self.build, self.instance = desktop, pid, build, instance
         self.baseline = baseline  # A lexical pin only. Never stat or resolve a source at startup.
@@ -209,6 +212,10 @@ class Controller:
         if failure := getattr(self.client, "last_turn_failure", None):
             view["turn_failure"] = failure
         return view
+
+    def _bound_roster(self, db):
+        declarations = [participant(db, key) for key in self.actors]
+        return native_admission.controller_driver(self).matches_roster(self, declarations)
 
     def account_view(self):
         return {"source": "INDEPENDENT_PROFILE", "host_reuse": HOST_LOGIN_UNSUPPORTED,
@@ -467,9 +474,10 @@ class Controller:
                     require(self.live() and state["engineering"].get("succession"), "no planning checkpoint", 403)
                     return native_renewal.accept(db, self, command.digest, consent_sha, on_verified=on_verified)
                 if command.action == "succeed":
-                    require(self.live(), "no connected native channel", 403)
+                    require(self.live() and self._bound_roster(db), "no connected native channel", 403)
                     return accept(db, self.pid, self.build, self.instance, self.actors, command.digest, consent_sha,
-                                  connected=self.live, confirm_seats=self.client.confirmed, launch_ref=self.launch_ref,
+                                  connected=lambda: self.live() and self._bound_roster(db),
+                                  confirm_seats=lambda: native_admission.confirmed(self), launch_ref=self.launch_ref,
                                   on_verified=on_verified)
                 shown = self.view(db)
                 require(shown["can_connect"] and command.digest == shown["digest"], "refresh the native connection")

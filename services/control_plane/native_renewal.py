@@ -2,7 +2,7 @@
 import json
 
 from packages.contracts.schemas import now
-from services.control_plane import local_workbench, planning, windows_consent
+from services.control_plane import local_workbench, native_admission, planning, windows_consent
 from services.control_plane.host_common import fingerprint, get, locked
 from services.control_plane.planning import participant, require
 from services.control_plane.planning.contracts import Brief
@@ -73,10 +73,7 @@ def fresh_seats(db, team, old):
             and actors[0] == old["actors"][0] and not set(actors[1:]).intersection(old["actors"]),
             "fresh independent seats required", 403)
     people = [participant(db, actor) for actor in actors]
-    ids = [p["identity"] for p in people]
-    require(all(w["harness"] == "codex" for w in ids)
-            and all(len(set(w[k] for w in ids)) == len(ids) for k in ("agent_id", "provider_session_id"))
-            and team.client.threads == {p["identity"]["provider_session_id"]: p["model"] for p in people[1:]},
+    require(native_admission.controller_driver(team).matches_roster(team, people),
             "invalid replacement sessions", 403)
     return list(actors), people
 
@@ -109,7 +106,7 @@ def accept(db, team, digest, consent_sha, *, on_verified=None):
         verify(db, team)
         return old
     shown = offer(db, team, state)
-    require(digest == shown["digest"] and team.client.confirmed(), "refresh the current planning checkpoint", 403)
+    require(digest == shown["digest"] and native_admission.confirmed(team), "refresh the current planning checkpoint", 403)
     title = f"CEO Agent · 接续规划及变更用量上限 · {team.pid} · v{state['version']} · {digest[:12]}"
     summary = [title + windows_consent.notice(on_verified), "请核对发起对话的本轮标识 " + team.launch_ref + " 和新名单。主对话不变。",
                "仅本项目的规划和执行请求次数、单次及总 tokens 不设上限。继续预留和对账，现金为零。",
@@ -117,7 +114,7 @@ def accept(db, team, digest, consent_sha, *, on_verified=None):
                "保留原始记录与已用额度，重新提案并独立复核。不批准实施，不派单。材料、期限、网络和文件权限不变。",
                "以下为待核对资料。未经人工抽验。", json.dumps(shown, ensure_ascii=False, indent=2)]
     windows_consent._confirm(db.path, consent_sha, title, "\r\n".join(summary))
-    require(team.client.confirmed(), "native seats unavailable", 403)
+    require(native_admission.confirmed(team), "native seats unavailable", 403)
     with db.transaction():
         locked(db)
         state = get(db, "planning_cases", team.pid)

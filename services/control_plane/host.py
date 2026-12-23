@@ -32,6 +32,12 @@ from services.control_plane import governance, kickoff_report, planning, routing
 router = APIRouter(prefix="/api/v2/host")
 
 
+@router.get("/engineering-seat-providers")
+def engineering_seat_providers():
+    from .native_admission import catalog
+    return catalog()
+
+
 @router.post("/capabilities", status_code=201)
 def register_capabilities(body: CapabilityDeclaration):
     data = body.model_dump(mode="json")

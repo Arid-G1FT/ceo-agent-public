@@ -7,6 +7,7 @@ import json
 
 from fastapi import HTTPException
 
+from . import native_admission
 from . import governance, native_receipt
 from .codex_session import Reply
 from .host_common import fingerprint, get, locked
@@ -227,7 +228,7 @@ def reconcile_submit(db, team, verified, key):
     from .planning import delegation
     pid, authorization = team.pid, verified["authorization"]
     # Never wait for native transport I/O while holding SQLite's single writer lock.
-    require(team.live() and team.client.confirmed(), "original native team unavailable", 409)
+    require(native_admission.confirmed(team), "original native team unavailable", 409)
     # A volatile cache lookup can only recover information from the same original broker/seat.
     # Do not hold a DB write lock over the pipe and never send a new model turn on cache miss.
     _, candidate, _, _, known = _context(db, pid, authorization, key)

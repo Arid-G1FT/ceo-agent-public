@@ -173,8 +173,8 @@ def begin(db, pid, actor, version, spec):
                 and actor not in config.executors,
                 "distinct coordinator, manager and worker required", 403)
         people = [actor, config.reviewer, *config.executors, *(e.actor for e in config.experts)]
-        require(all(participant(db, k)["identity"]["harness"] == "codex" for k in people),
-                "native Codex actors required", 403)
+        from ..native_admission import require_supported_roster
+        require_supported_roster(participant(db, k) for k in people)
         draft["scope_version"] = version
         return _open(db, pid, config.model_dump(mode="json"), draft)
 

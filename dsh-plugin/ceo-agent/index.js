@@ -179,7 +179,7 @@ export function apply(ctx, config = {}) {
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
       ? 'V2 Personal Agent 持久对话与用户记忆；宿主模型生成回复，禁止隐式 Kimi 调用。'
-      : 'Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
+      : 'engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
       action: { type: 'string', required: true, description: branches && kind === 'host'
         ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
         : '冻结 V2 合同中的动作名' },
