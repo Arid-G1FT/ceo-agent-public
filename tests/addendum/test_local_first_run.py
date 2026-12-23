@@ -3,12 +3,40 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import os
 import sqlite3
 
 import pytest
 
 from scripts.local_first_run import first_instance
 from services.control_plane.store import Store
+
+
+@pytest.fixture(name="tmp_path")
+def first_run_workspace(tmp_path_factory):
+    """Only these tests need a real instance directory outside the release checkout."""
+    checkout = Path(__file__).resolve().parents[2]
+    base = tmp_path_factory.getbasetemp().resolve()
+    if base.is_relative_to(checkout):
+        # The PR gate keeps TEMP/TMP/TMPDIR inside the checkout to retain evidence.
+        # GitHub's RUNNER_TEMP (or the local checkout's parent) is independent of those.
+        base = Path(os.environ.get("RUNNER_TEMP") or checkout.parent).resolve(strict=True)
+    if not base.is_dir() or base.is_relative_to(checkout):
+        pytest.fail("set RUNNER_TEMP to a writable directory outside the checkout")
+    with TemporaryDirectory(prefix="ceo-first-run-test-", dir=base) as folder:
+        yield Path(folder)
+
+
+def test_release_checkout_and_descendants_remain_invalid(monkeypatch):
+    import scripts.local_first_run as mod
+    checkout = Path(__file__).resolve().parents[2]
+    def staging_is_not_allowed(**_):
+        pytest.fail("checkout validation must precede creation of any files")
+    monkeypatch.setattr(mod, "TemporaryDirectory", staging_is_not_allowed)
+    for directory in (checkout, checkout / "scripts" / "forbidden-instance"):
+        with pytest.raises(ValueError, match="outside the release checkout"):
+            first_instance(directory, "Keep release source and live data separate")
 
 
 def test_new_project_is_unprivileged_and_isolated(tmp_path, monkeypatch):
