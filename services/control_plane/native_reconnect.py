@@ -6,6 +6,7 @@ import json
 from fastapi import HTTPException
 
 from packages.contracts.schemas import now
+from . import native_admission
 from services.control_plane import governance, local_workbench, native_controls, native_receipt, planning, windows_consent
 from services.control_plane.host_common import fingerprint, get, locked
 from services.control_plane.planning import delivery, participant, require
@@ -258,7 +259,7 @@ def accept(db, team, digest, consent_sha, *, temporary=False, on_verified=None):
         return saved
     try:
         shown, bindings = requested(state)
-        require(shown["digest"] == digest and team.client.confirmed(), "refresh the returned order", 403)
+        require(shown["digest"] == digest and native_admission.confirmed(team), "refresh the returned order", 403)
         title = f"CEO Agent · 原单接续 · {team.pid} · v{state['version']} · {digest[:12]}"
         note = (f"负责人原工单接续。结束 {len(shown['expired'])} 个已过期且从未交付的租约。"
                 "新负责人亲自重新领单，分工方案须经独立复核后由 Kernel 派单。"
@@ -316,7 +317,7 @@ def accept(db, team, digest, consent_sha, *, temporary=False, on_verified=None):
         with db.transaction():
             locked(db)
             state = get(db, "planning_cases", team.pid)
-            require(team.client.confirmed() and requested(state) == (shown, bindings), "seat or order changed", 403)
+            require(native_admission.confirmed(team) and requested(state) == (shown, bindings), "seat or order changed", 403)
             if shown.get("mission_recovery"):
                 from .native_mission_recovery import retire
                 retire(db, team.pid, shown)

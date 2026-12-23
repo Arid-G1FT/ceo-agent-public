@@ -438,6 +438,14 @@ def test_client_cannot_directly_call_a_native_seat(tmp_path, lab):
     assert not lab.db.list("host_capabilities") and not lab.db.list("tasks")
 
 
+def _connect_fixture_roster(db, team):
+    # Establish a matching synthetic roster first so the test reaches the loss *during* consent.
+    from services.control_plane.planning import participant
+    people = [participant(db, key) for key in team.actors]
+    team.root = people[0]["identity"]["provider_session_id"]
+    team.client.threads = {row["identity"]["provider_session_id"]: row["model"] for row in people[1:]}
+
+
 def test_native_channel_loss_during_prompt_does_not_consume_roster(registration, monkeypatch):
     from services.control_plane import native_team
     from types import SimpleNamespace
@@ -445,6 +453,7 @@ def test_native_channel_loss_during_prompt_does_not_consume_roster(registration,
     team = native_team.Controller(None, pid, BUILD, instance, str(uuid4()))
     team.actors = actors
     team.client = SimpleNamespace(live=lambda: True, confirmed=lambda: True)
+    _connect_fixture_roster(db, team)
     view = team.view(db)
     monkeypatch.setattr(windows_consent, "_confirm", lambda *args: setattr(team, "closed", True))
     with pytest.raises(HTTPException):
@@ -466,6 +475,7 @@ def test_still_running_process_does_not_prove_private_reader_is_alive(registrati
     client.q, client.lost = Queue(), Event()
     client.proc = SimpleNamespace(stdout=iter(wire), poll=lambda: None)
     team.client, team.actors = client, actors
+    _connect_fixture_roster(db, team)
     view = team.view(db)
     assert view["status"] == "READY"
     monkeypatch.setattr(windows_consent, "_confirm", lambda *args: client._read())

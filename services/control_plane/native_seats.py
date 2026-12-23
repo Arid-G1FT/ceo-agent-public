@@ -6,6 +6,7 @@ import os
 from fastapi import HTTPException
 
 from packages.contracts import schemas
+from . import native_admission
 from . import governance, native_checkpoint, native_development_recovery as development
 from . import native_mission_recovery as missions, native_planning, native_receipt, native_reconnect, native_renewal
 from . import native_seat_history as history, planning, windows_consent
@@ -123,12 +124,13 @@ def _proposal(db, candidate, state):
     previous = native_reconnect.current(state)
     actors, _ = native_renewal.fresh_seats(db, candidate, previous)
     spec = missions.execution_roles(state["spec"], actors)
-    roles = history.roles(db, previous, actors)
+    driver = native_admission.controller_driver(candidate)
+    roles = history.roles(db, previous, actors, driver=driver)
     mapping = dict(zip(previous["actors"], actors, strict=True))
     channel = dict(project_id=candidate.pid, instance=candidate.instance, build=candidate.build,
                    launch_ref=candidate.launch_ref)
     controls = missions.worker_controls(db, candidate, state, mapping, spec, channel)
-    return dict(**channel, desktop=candidate.desktop.sha, mission_recovery=True, expired={},
+    return dict(**channel, **native_admission.source_stamp(driver), desktop=candidate.desktop.sha, mission_recovery=True, expired={},
                 previous=previous["digest"], grant=state["engineering"]["execution_link"]["digest"],
                 method="DELEGATED_SAME_ROLE", roles=roles, actors=actors, replacement=fingerprint(spec),
                 controls=controls)
@@ -139,7 +141,7 @@ def _commit(db, team, candidate, checkpoint):
         locked(db)
         state = native_planning.bound_roster(db, team)
         moved, stamp = _checkpoint(db, team, state)
-        require(stamp == checkpoint and candidate.client.confirmed(), "checkpoint changed during seat creation", 403)
+        require(stamp == checkpoint and native_admission.confirmed(candidate), "checkpoint changed during seat creation", 403)
         link = _proposal(db, candidate, state)
         work = state["engineering"]
         expires = datetime.fromisoformat(state["spec"]["expires_at"])
@@ -170,11 +172,11 @@ def renew(db, team, digest):
     previous = native_reconnect.current(state)
     _eligible(db, team, state)
     if previous["method"] == "DELEGATED_SAME_ROLE" and previous["previous"] == digest:
-        require(team.live() and team.client.confirmed(), "last replacement no longer live", 403)
+        require(native_admission.confirmed(team), "last replacement no longer live", 403)
         return _receipt(previous)
     require(previous["digest"] == digest, "stale private seat request", 403)
     if team.live():
-        require(team.client.confirmed(), "original account or roster changed", 403)
+        require(native_admission.confirmed(team), "original account or roster changed", 403)
     _, checkpoint = _checkpoint(db, team, state)
     # Open on the same sealed Bank, outside the SQLite transaction. Leave the old client intact on failure.
     candidate = copy(team)

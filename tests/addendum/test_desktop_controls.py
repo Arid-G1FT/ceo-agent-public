@@ -43,7 +43,8 @@ def installed(p):
         response = observed(sid)
         response["model"] = model
         client.controls[sid] = isolation_report(response, thread_request("empty", model), "f" * 64)
-    return SimpleNamespace(pid=p.pid, actors=roster, launch_ref=launch, instance=p.instance, live=lambda: True,
+    from services.control_plane.native_admission import CODEX
+    return SimpleNamespace(seat_verifier=CODEX, pid=p.pid, actors=roster, launch_ref=launch, instance=p.instance, live=lambda: True,
                            root=ids[0], build=BUILD, client=client, baseline=None, desktop=SimpleNamespace(sha="f" * 64))
 
 

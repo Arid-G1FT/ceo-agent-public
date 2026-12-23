@@ -168,6 +168,10 @@ def v2_request(kind, action, payload):
     """Explicit contract actions only; never a generic network/proxy tool."""
     if not isinstance(payload, dict):
         raise ValueError("payload must be a JSON object")
+    if kind == "host" and action == "engineering-seat-providers":
+        if payload:
+            raise ValueError("engineering-seat-providers takes no identity or arguments")
+        return request("GET", "/api/v2/host/engineering-seat-providers")
     if kind == "host" and action == "continuation-preview":
         from native_handoff import preview
         return preview(payload, os.environ.get("CEO_AGENT_PLUGIN_SOURCE"), api_base())

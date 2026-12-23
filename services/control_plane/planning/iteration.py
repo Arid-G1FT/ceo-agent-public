@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import Field, model_validator
 
 from packages.contracts.schemas import now
-from services.control_plane import governance, local_workbench, native_reconnect
+from services.control_plane import governance, local_workbench, native_admission, native_reconnect
 from services.control_plane.host_common import fingerprint, get, locked, reject_secret
 from services.coordinator.core import require_local
 from . import _enabled, _open, delivery, engineering_grant, participant, project_input, require, uncapped
@@ -163,6 +163,7 @@ def _prepare(team, old, req, people, sources):
                              agent=person["identity"]["agent_id"], model=person["model"])
                         for key, person in zip(actors, people, strict=True)],
                  actors=actors, method="PRIVATE_ROOT_PLANNING_ONLY", peer_policy=iteration["peer_policy"])
+    stamp.update(native_admission.source_stamp(native_admission.controller_driver(team)))
     if uncapped(old):
         iteration["metering_origin"] = old["engineering"].get("iteration", {}).get(
             "metering_origin", old["engineering"]["succession"]["digest"])
@@ -178,9 +179,12 @@ def begin(db, team, body):
     require_local(db, pid)
     old = get(db, "planning_cases", pid)
     spec = old["spec"]
+    driver = native_admission.controller_driver(team)
+    lead = participant(db, spec["lead"])["identity"]
     require(_enabled() and team.build == local_workbench.RUNNING_BUILD and not old["revoked"]
             and team.instance == get(db, "settings", local_workbench.INSTANCE)["instance"]
-            and participant(db, spec["lead"])["identity"]["provider_session_id"] == team.root
+            and driver is native_admission.recorded_driver(old["engineering"]["succession"])
+            and lead["harness"] == driver.harness and lead["provider_session_id"] == team.root
             and spec["lead"] == native_reconnect.roles(old)["lead"]
             and datetime.fromisoformat(spec["expires_at"]) > now(), "original active coordinator required", 403)
     current = old["engineering"].get("iteration", {})
@@ -193,9 +197,7 @@ def begin(db, team, body):
     people = [participant(db, k) for k in team.actors]
     require(len(people) == 2 + managers + workers and team.actors[0] == spec["lead"]
             and not set(team.actors[1:]).intersection(native_reconnect.current(old)["actors"])
-            and all(p["identity"]["harness"] == "codex" for p in people) and team.live()
-            and team.client.threads == {p["identity"]["provider_session_id"]: p["model"] for p in people[1:]}
-            and team.client.confirmed(), "new isolated seats required", 403)
+            and driver.matches_roster(team, people) and driver.confirmed(team), "new isolated seats required", 403)
     new_spec, draft = _prepare(team, old, req, people, sources)
     with db.transaction():
         locked(db)

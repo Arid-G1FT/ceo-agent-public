@@ -19,6 +19,7 @@ from services.control_plane.codex_session import BrowserLogin, Client
 from services.control_plane import native_reconnect, native_renewal, planning, windows_consent
 from services.control_plane.host_common import fingerprint, get, locked
 from services.control_plane.local_workbench import INSTANCE
+from . import native_admission
 from services.control_plane.planning import participant, require
 from services.control_plane.planning.contracts import Brief, Cap, Form
 from services.coordinator.core import Coordinator, require_local
@@ -59,7 +60,8 @@ def rebound(spec, actors):
     return Brief.model_validate(spec).model_dump(mode="json")
 
 
-def handover(db, pid, build, instance, actors, launch_ref=None):
+def handover(db, pid, build, instance, actors, launch_ref=None, *, driver=native_admission.CODEX):
+    driver = native_admission.installed(driver)
     require_local(db, pid)
     require(planning._enabled(), "planning disabled", 403)
     state = get(db, "planning_cases", pid)
@@ -82,7 +84,7 @@ def handover(db, pid, build, instance, actors, launch_ref=None):
     old = {p["identity"]["provider_session_id"] for p in original.values()}
     sessions = {p["identity"]["provider_session_id"] for p in people}
     require(not sessions & old and len(sessions) == len(actors)
-            and all(p["identity"]["harness"] == "codex" for p in people)
+            and all(p["identity"]["harness"] == driver.harness for p in people)
             and len({p["identity"]["agent_id"] for p in people}) == len(actors),
             "distinct native sessions required", 403)
     config = Brief.model_validate(rebound(spec, actors))
@@ -98,20 +100,22 @@ def handover(db, pid, build, instance, actors, launch_ref=None):
         "roles": [{"role": role, "agent": p["identity"]["agent_id"], "model": p["model"],
                    "declaration": fingerprint(p), "actor": key, "previous": before}
                   for role, key, p, before in zip(role_names(spec), actors, people, previous, strict=True)]}
+    details.update(native_admission.source_stamp(driver))
     return {**details, "digest": fingerprint(details)}
 
 
 def accept(db, pid, build, instance, actors, digest, consent_sha, *, connected, confirm_seats=None,
-           launch_ref=None, on_verified=None):
+           launch_ref=None, on_verified=None, driver=native_admission.CODEX):
+    driver = native_admission.installed(driver)
     state = get(db, "planning_cases", pid)
     saved = state["engineering"].get("succession")
     if saved:
-        require("launch_ref" in saved and saved["launch_ref"] == launch_ref and not state["revoked"]
+        require(native_admission.recorded_driver(saved) is driver and "launch_ref" in saved and saved["launch_ref"] == launch_ref and not state["revoked"]
                 and (saved["digest"], saved["build"], saved["instance"], saved["actors"])
                 == (digest, build, instance, actors) and get(db, "settings", INSTANCE)["instance"] == instance,
                 "role change no longer current")
         return saved
-    shown = handover(db, pid, build, instance, actors, launch_ref)
+    shown = handover(db, pid, build, instance, actors, launch_ref, driver=driver)
     require(shown["digest"] == digest, "refresh the current roster")
     title = f"CEO Agent · 接续规划角色 · {pid} · v{shown['version']} · {digest[:12]}"
     details = [title + windows_consent.notice(on_verified), f"请在发起对话核对本轮标识 {launch_ref}，不一致请取消。",
@@ -123,11 +127,12 @@ def accept(db, pid, build, instance, actors, digest, consent_sha, *, connected, 
     require(connected() and (not confirm_seats or confirm_seats()), "native seats unavailable", 403)
     with db.transaction():
         locked(db)
-        require(connected() and handover(db, pid, build, instance, actors, launch_ref) == shown, "roster changed during verification")
+        require(connected() and handover(db, pid, build, instance, actors, launch_ref, driver=driver) == shown, "roster changed during verification")
         original = get(db, "projects", pid)["metadata"]["engineering"]["request"]["spec"]
         draft = get(db, "planning_cases", pid)["engineering"]
         receipt = {**{k: shown[k] for k in ("project_id", "build", "instance", "version", "digest", "previous_root",
                                              "new_root", "original", "replacement", "roles", "peer_policy", "launch_ref")},
+                   **native_admission.source_stamp(driver),
                    "actors": actors, "verified_at": now().isoformat(), "method": "WINDOWS_HELLO"}
         draft.update(succession=receipt, scope_version=shown["version"])
         planning._open(db, pid, rebound(original, actors), draft)
@@ -186,6 +191,8 @@ def display(native, db):
 class Controller:
     """Bound to one boot, one installed client, one project and the launching desktop thread."""
 
+    seat_verifier = native_admission.CODEX  # Bound by the installed launcher, not by a host declaration.
+
     def __init__(self, desktop, pid, build, instance, root, baseline=None):
         self.desktop, self.pid, self.build, self.instance = desktop, pid, build, instance
         self.baseline = baseline  # A lexical pin only. Never stat or resolve a source at startup.
@@ -209,6 +216,10 @@ class Controller:
         if failure := getattr(self.client, "last_turn_failure", None):
             view["turn_failure"] = failure
         return view
+
+    def _bound_roster(self, db):
+        declarations = [participant(db, key) for key in self.actors]
+        return native_admission.controller_driver(self).matches_roster(self, declarations)
 
     def account_view(self):
         return {"source": "INDEPENDENT_PROFILE", "host_reuse": HOST_LOGIN_UNSUPPORTED,
@@ -285,7 +296,8 @@ class Controller:
             if not state["engineering"]["scope"]:
                 return {"status": "NEEDS_SCOPE"}
             try:
-                return {"status": "READY", **handover(db, self.pid, self.build, self.instance, self.actors, self.launch_ref)}
+                return {"status": "READY", **handover(db, self.pid, self.build, self.instance, self.actors, self.launch_ref,
+                                                     driver=native_admission.controller_driver(self))}
             except HTTPException as error:
                 return {"status": "BLOCKED", "reason": error.detail}
         shown = {"project": self.pid, "instance": self.instance, "build": self.build, "status": self.status,
@@ -467,10 +479,11 @@ class Controller:
                     require(self.live() and state["engineering"].get("succession"), "no planning checkpoint", 403)
                     return native_renewal.accept(db, self, command.digest, consent_sha, on_verified=on_verified)
                 if command.action == "succeed":
-                    require(self.live(), "no connected native channel", 403)
+                    require(self.live() and self._bound_roster(db), "no connected native channel", 403)
                     return accept(db, self.pid, self.build, self.instance, self.actors, command.digest, consent_sha,
-                                  connected=self.live, confirm_seats=self.client.confirmed, launch_ref=self.launch_ref,
-                                  on_verified=on_verified)
+                                  connected=lambda: self.live() and self._bound_roster(db),
+                                  confirm_seats=lambda: native_admission.confirmed(self), launch_ref=self.launch_ref,
+                                  on_verified=on_verified, driver=native_admission.controller_driver(self))
                 shown = self.view(db)
                 require(shown["can_connect"] and command.digest == shown["digest"], "refresh the native connection")
                 require(window is not None, "请从发起连接的本机工作台继续。", 403)

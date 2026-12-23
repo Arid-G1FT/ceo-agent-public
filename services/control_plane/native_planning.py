@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 
-from services.control_plane import local_workbench, planning, workbench_roles
+from services.control_plane import local_workbench, native_admission, planning, workbench_roles
 from services.control_plane.codex_session import TurnFailure, TurnNotStarted
 from services.control_plane.host_common import fingerprint, get, locked
 from services.control_plane.planning import participant, persist, require
@@ -25,7 +25,7 @@ class Request(Form):
 
 def verify(db, team):
     state = bound_roster(db, team)
-    require(team.live() and team.client.confirmed(), "native roster unavailable", 403)
+    require(native_admission.confirmed(team), "native roster unavailable", 403)
     return state
 
 
@@ -42,8 +42,9 @@ def bound_roster(db, team):
             and receipt["instance"] == team.instance == get(db, "settings", local_workbench.INSTANCE)["instance"]
             and receipt["build"] == team.build == local_workbench.RUNNING_BUILD
             and receipt["project_id"] == pid and receipt["actors"] == team.actors
+            and len(receipt["roles"]) == len(team.actors) and team.actors
             and state["spec"]["lead"] == team.actors[0], "not the approved native session", 403)
-    roster = {}
+    declarations = []
     spec = native_reconnect.roles(state)
     require(fingerprint(Brief.model_validate(spec).model_dump(mode="json")) == receipt["replacement"]
             and planning.engineering_grant(state) == state["authorization"],
@@ -53,12 +54,11 @@ def bound_roster(db, team):
         declaration = participant(db, actor)
         require(actor == team.actors[i] and fingerprint(declaration) == row["declaration"],
                 "participant changed", 403)
-        session = declaration["identity"]["provider_session_id"]
-        if i == 0:
-            require(session == team.root, "wrong coordinator", 403)
-        else:
-            roster[session] = declaration["model"]
-    require(roster == team.client.threads, "native roster unavailable", 403)
+        declarations.append(declaration)
+    driver = native_admission.controller_driver(team)
+    require(driver is native_admission.recorded_driver(state["engineering"]["succession"])
+            and driver.matches_roster(team, declarations),
+            "native roster unavailable", 403)
     return state
 
 
