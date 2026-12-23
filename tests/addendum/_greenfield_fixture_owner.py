@@ -1,5 +1,5 @@
-"""Windows CI fixture only. Never imported by server, installer or owner workflow."""
-from contextlib import ExitStack
+"""Windows CI fixture only. Set the initial security of one *new* staged SQLite file."""
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -7,100 +7,146 @@ from pathlib import Path
 from services.control_plane.dsh_cold_scope import identity
 
 
-def ensure_account_owner(snapshot, set_current):
-    """Change only an initially different owner. Return non-sensitive diagnostics."""
-    before, dacl = snapshot()
-    if not before:
-        set_current()
-    after, final_dacl = snapshot()
-    if not after:
-        raise RuntimeError("fixture still has a different Windows file owner")
-    if dacl != final_dacl:
-        raise RuntimeError("disposable Windows file DACL changed")
-    return before, after
+def check_new_stage(path, tmp, mode, exist_ok):
+    relative = path.relative_to(tmp)
+    if (not tmp.is_absolute() or tmp.resolve(strict=True) != tmp or len(relative.parts) != 3
+            or not relative.parts[0].startswith(".ceo-initialize-") or relative.parts[1:] != ("instance","kernel.sqlite3")
+            or path.parent.resolve(strict=True) != path.parent or mode != 0o600 or exist_ok is not False
+            or os.path.lexists(path)):
+        raise ValueError("only a new original first-run fixture file may be created")
 
 
-def prepare_disposable_db(db, tmp_path):
-    """Bind to the one original test file; never set privileges, a group, or a DACL."""
-    if db != Path(tmp_path) / "project" / "kernel.sqlite3":
-        raise ValueError("only the new test database can be prepared")
-    original = identity(db)  # canonical, regular, single-link
+def validate_dacl(ace, expected, count, control):
+    # One byte-exact allow ACE for the token user only, with FILE_ALL_ACCESS.
+    # The protected, present DACL cannot inherit additional access from the directory.
+    if count != 1 or (control & 0x1004) != 0x1004 or not ace or ace != expected:
+        raise RuntimeError(f"wrong initial Windows fixture DACL (ACE count {count}, control {control:#x})")
+
+
+@contextmanager
+def owner_at_creation():
+    """Yield private CREATE_NEW and read-only identity/ACL inspection; no owner mutation API."""
     import ctypes as c
     from ctypes import wintypes as w
     import msvcrt
-
     k = c.WinDLL("kernel32", use_last_error=True)
     a = c.WinDLL("advapi32", use_last_error=True)
     ptr, pp = c.c_void_p, c.POINTER(c.c_void_p)
-    word = w.DWORD
+    dword = w.DWORD
+
+    class SecAttr(c.Structure):
+        _fields_ = [("nLength",dword),("lpSecurityDescriptor",ptr),("bInheritHandle",w.BOOL)]
+
+    class AclInfo(c.Structure):
+        _fields_ = [("AceCount",dword),("AclBytesInUse",dword),("AclBytesFree",dword)]
+
+    class AceHeader(c.Structure):
+        _fields_ = [("AceType",c.c_ubyte),("AceFlags",c.c_ubyte),("AceSize",w.WORD)]
 
     def api(lib, name, result, *args):
-        f = getattr(lib, name)
-        f.argtypes, f.restype = list(args), result
-        return f
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = list(args), result
+        return fn
 
-    get_drive = api(k, "GetDriveTypeW", w.UINT, w.LPCWSTR)
-    process = api(k, "GetCurrentProcess", w.HANDLE)
-    open_token = api(a, "OpenProcessToken", w.BOOL, w.HANDLE, word, c.POINTER(w.HANDLE))
-    token_info = api(a, "GetTokenInformation", w.BOOL, w.HANDLE, c.c_int, ptr, word, c.POINTER(word))
-    equal = api(a, "EqualSid", w.BOOL, ptr, ptr)
-    get_info = api(a, "GetSecurityInfo", word, w.HANDLE, c.c_int, word, pp, pp, pp, pp, pp)
-    sddl = api(a, "ConvertSecurityDescriptorToStringSecurityDescriptorW", w.BOOL, ptr, word, word, pp, c.POINTER(word))
-    reopen = api(k, "ReOpenFile", w.HANDLE, w.HANDLE, word, word, word)
-    set_info = api(a, "SetSecurityInfo", word, w.HANDLE, c.c_int, word, ptr, ptr, ptr, ptr)
-    close = api(k, "CloseHandle", w.BOOL, w.HANDLE)
-    free = api(k, "LocalFree", ptr, ptr)
+    drive = api(k,"GetDriveTypeW",w.UINT,w.LPCWSTR)
+    process = api(k,"GetCurrentProcess",w.HANDLE)
+    open_token = api(a,"OpenProcessToken",w.BOOL,w.HANDLE,dword,c.POINTER(w.HANDLE))
+    token_info = api(a,"GetTokenInformation",w.BOOL,w.HANDLE,c.c_int,ptr,dword,c.POINTER(dword))
+    sid_text = api(a,"ConvertSidToStringSidW",w.BOOL,ptr,pp)
+    from_sddl = api(a,"ConvertStringSecurityDescriptorToSecurityDescriptorW",w.BOOL,w.LPCWSTR,dword,pp,c.POINTER(dword))
+    get_dacl = api(a,"GetSecurityDescriptorDacl",w.BOOL,ptr,c.POINTER(w.BOOL),pp,c.POINTER(w.BOOL))
+    get_ctrl = api(a,"GetSecurityDescriptorControl",w.BOOL,ptr,c.POINTER(w.WORD),c.POINTER(dword))
+    get_acl_info = api(a,"GetAclInformation",w.BOOL,ptr,ptr,dword,c.c_int)
+    get_ace = api(a,"GetAce",w.BOOL,ptr,dword,pp)
+    equal = api(a,"EqualSid",w.BOOL,ptr,ptr)
+    get_info = api(a,"GetSecurityInfo",dword,w.HANDLE,c.c_int,dword,pp,pp,pp,pp,pp)
+    create = api(k,"CreateFileW",w.HANDLE,w.LPCWSTR,dword,dword,c.POINTER(SecAttr),dword,dword,w.HANDLE)
+    close = api(k,"CloseHandle",w.BOOL,w.HANDLE)
+    free = api(k,"LocalFree",ptr,ptr)
 
-    def checked(ok, stage, error=None):
+    def checked(ok, stage, code=None):
         if not ok:
-            code = c.get_last_error() if error is None else error
-            raise RuntimeError(f"disposable Windows file: {stage} (Win32 {code})")
+            raise RuntimeError(f"disposable Windows file: {stage} (Win32 {c.get_last_error() if code is None else code})")
 
-    drive = get_drive(db.anchor)
-    if drive != 3:  # DRIVE_FIXED
-        raise RuntimeError(f"disposable database is not on a local fixed drive (type {drive})")
+    def acl_state(sd):
+        present, defaulted, acl = w.BOOL(),w.BOOL(),ptr()
+        checked(get_dacl(sd,c.byref(present),c.byref(acl),c.byref(defaulted)),"read DACL")
+        checked(present and acl,"DACL must be present and non-NULL",1336)
+        info,ace,control,rev = AclInfo(),ptr(),w.WORD(),dword()
+        checked(get_ctrl(sd,c.byref(control),c.byref(rev)),"read security control")
+        checked(get_acl_info(acl,c.byref(info),c.sizeof(info),2),"read ACL size")
+        if info.AceCount != 1:
+            raise RuntimeError(f"fixture DACL must have one ACE (got {info.AceCount})")
+        checked(get_ace(acl,0,c.byref(ace)),"read ACE")
+        h = c.cast(ace,c.POINTER(AceHeader)).contents
+        checked(h.AceType==0 and h.AceFlags==0 and 8<h.AceSize<=info.AclBytesInUse-8,"ordinary file allow ACE required",1336)
+        return c.string_at(ace.value,h.AceSize),info.AceCount,control.value
+
     with ExitStack() as stack:
-        file = stack.enter_context(db.open("rb"))
-        stat = os.fstat(file.fileno())
-        if (stat.st_dev, stat.st_ino) != original or stat.st_nlink != 1:
-            raise RuntimeError("disposable file handle identity changed")
-        handle = msvcrt.get_osfhandle(file.fileno())
-        token = w.HANDLE()
-        checked(open_token(process(), 0x0008, c.byref(token)), "OpenProcessToken")  # TOKEN_QUERY
-        stack.callback(close, token)
-        size = word()
-        ok = token_info(token, 1, None, 0, c.byref(size))
-        error = c.get_last_error()
-        checked(not ok and error == 122 and 0 < size.value <= 65536, "TokenUser size", error)
-        data = c.create_string_buffer(size.value)
-        checked(token_info(token, 1, data, len(data), c.byref(size)), "TokenUser read")
-        sid = c.cast(data, pp)[0]  # first member of TOKEN_USER is SID_AND_ATTRIBUTES.Sid
-        checked(bool(sid), "empty TokenUser SID", 1337)
+        token=w.HANDLE()
+        checked(open_token(process(),0x0008,c.byref(token)),"OpenProcessToken")  # TOKEN_QUERY only
+        stack.callback(close,token)
+        size=dword()
+        ok=token_info(token,1,None,0,c.byref(size)); code=c.get_last_error()
+        checked(not ok and code==122 and 0<size.value<=65536,"TokenUser size",code)
+        data=c.create_string_buffer(size.value)
+        checked(token_info(token,1,data,len(data),c.byref(size)),"TokenUser")
+        sid=c.cast(data,pp)[0]  # first member of TOKEN_USER
+        sid_string,requested=ptr(),ptr()
+        checked(sid_text(sid,c.byref(sid_string)),"encode OS token SID")
+        stack.callback(free,sid_string)
+        user=c.wstring_at(sid_string.value)
+        # Explicit *initial* owner and private protected DACL. Not a grant on an existing file.
+        checked(from_sddl(f"O:{user}D:P(A;;FA;;;{user})",1,c.byref(requested),None),"build creation descriptor")
+        stack.callback(free,requested)
+        expected,count,ctrl=acl_state(requested);validate_dacl(expected,expected,count,ctrl)
+        attrs=SecAttr(c.sizeof(SecAttr),requested,False)
 
-        def snapshot():
-            with ExitStack() as owned:
-                owner, acl, descriptor, display = ptr(), ptr(), ptr(), ptr()
-                # OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, one disposable file handle.
-                status = get_info(handle, 1, 5, c.byref(owner), None, c.byref(acl), None, c.byref(descriptor))
-                checked(status == 0, "GetSecurityInfo(owner,DACL)", status)
-                owned.callback(free, descriptor)
-                checked(bool(owner) and bool(descriptor), "missing file security information", 1338)
-                # Access only: includes protection/inheritance flags, not the owner being changed.
-                checked(sddl(descriptor, 1, 4, c.byref(display), None), "DACL serialization")
-                owned.callback(free, display)
-                return bool(equal(sid, owner)), sha256(c.wstring_at(display.value).encode("utf-16-le")).digest()
-
-        def set_current():
-            # Reopen the *same object* for WRITE_OWNER only, not by untrusted file name.
-            out = reopen(handle, 0x00080000, 3, 0)
-            checked(out not in (None, c.c_void_p(-1).value), "ReOpenFile(WRITE_OWNER)")
+        def state(file,path):
+            st=os.fstat(file.fileno()); physical=(st.st_dev,st.st_ino)
+            if physical!=identity(path) or st.st_nlink!=1:raise RuntimeError("fixture file identity changed")
+            owner,acl,sd=ptr(),ptr(),ptr()
+            status=get_info(msvcrt.get_osfhandle(file.fileno()),1,5,c.byref(owner),None,c.byref(acl),None,c.byref(sd))
+            checked(status==0,"query original owner and DACL",status)
             try:
-                status = set_info(out, 1, 1, sid, None, None, None)
-                checked(status == 0, "SetSecurityInfo(owner only)", status)
+                if not owner or not equal(sid,owner):raise RuntimeError("created file is not owned by the current account")
+                actual,n,flags=acl_state(sd);validate_dacl(actual,expected,n,flags)
+                return physical,flags,sha256(actual).digest()
             finally:
-                close(out)
+                free(sd)
 
-        before, after = ensure_account_owner(snapshot, set_current)
-        if original != identity(db):
-            raise RuntimeError("disposable database no longer names original file")
-    print(f"disposable owner: local_fixed=True same_user_before={before} same_user_after={after} dacl_unchanged=True")
+        def new_file(path):
+            if drive(path.anchor)!=3:raise RuntimeError("fixed local volume required")
+            handle=create(str(path),0xC0000000,3,c.byref(attrs),1,0x80,None)  # generic read/write, CREATE_NEW
+            checked(handle not in (None,c.c_void_p(-1).value),"CREATE_NEW secured file")
+            try:fd=msvcrt.open_osfhandle(handle,os.O_RDWR|os.O_BINARY)
+            except BaseException:
+                close(handle);raise
+            with os.fdopen(fd,"r+b") as file:return state(file,path)
+
+        def observe(path):
+            with path.open("rb") as file:return state(file,path)
+
+        yield new_file,observe
+
+
+@contextmanager
+def first_owned_instance(tmp,monkeypatch):
+    """Only replace first_instance's exclusive empty-file creation. Actual registration/SQLite/publish unchanged."""
+    from scripts.local_first_run import first_instance
+    seen=[]
+    with owner_at_creation() as (create,observe):
+        def create_stage(path,mode=0o666,exist_ok=True):
+            check_new_stage(path,tmp,mode,exist_ok)
+            if seen:raise RuntimeError("unexpected second staging file")
+            seen.append(create(path))
+        with monkeypatch.context() as m:
+            m.setattr(Path,"touch",create_stage)
+            result=first_instance(tmp/"project","synthetic")
+        path=tmp/"project"/"kernel.sqlite3"
+        def verify():
+            if (len(seen)!=1 or Path(result["database"])!=path or observe(path)!=seen[0]):
+                raise RuntimeError("file, owner or DACL disagrees with original fixture creation")
+        verify()
+        try:yield result
+        finally:verify()

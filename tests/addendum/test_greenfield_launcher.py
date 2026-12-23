@@ -220,45 +220,44 @@ def test_real_windows_readme_venv_uses_original_base_child_and_dedicated_store(t
     interpreter=envdir/"Scripts"/"python.exe";cfg=envdir/"pyvenv.cfg";base=Path(sys._base_executable).resolve(strict=True)
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     spec=source.Venv(base,cfg,digest(base),digest(cfg))
-    rr=first_instance(tmp_path/"project","synthetic");db=Path(rr["database"]);layout.make(db)
-    # Set up a genuinely owner-matched disposable file, not a substitute owner check.
-    from tests.addendum._greenfield_fixture_owner import prepare_disposable_db
-    assert rr["authority"]=="NONE" and not Store(db).list("tasks")
-    prepare_disposable_db(db, tmp_path)
-    assert owner_return.windows_interactive_file_owner(db,interactive=False), "native physical file-owner check failed"
-    entry=Path(__file__).resolve().with_name("_greenfield_windows_venv.py")
-    argv=[str(interpreter),"-I","-B",str(entry)]
-    epoch=str(uuid4());reg=tmp_path/"registry"
-    env={**os.environ,"CEO_AGENT_DB":str(db),"CEO_AGENT_DB_BACKEND":"sqlite","CEO_AGENT_PLANNING":"1",
-         "CEO_AGENT_LOCAL_DRAFTS":"1","CEO_AGENT_OWNER_RETURN_RECEIPTS":"1","CEO_GREENFIELD_TEST_REGISTRY":str(reg)}
-    env.pop("RAILWAY_ENVIRONMENT_ID",None);env.pop("__PYVENV_LAUNCHER__",None)
-    env.update(layout.values(db))
-    monkeypatch.setattr(owner_runtime,"_root",lambda:reg)
-    native_owner=owner_return.windows_interactive_file_owner
-    monkeypatch.setattr(owner_return,"windows_interactive_file_owner",lambda path,**_:native_owner(path,interactive=False))
-    with ExitStack() as held:
-        for p,s in [(interpreter,digest(interpreter)),(entry,digest(entry)),(base,spec.base_sha),(cfg,spec.config_sha)]:
-            held.enter_context(source.pinned_read(p,s))
-        with subprocess.Popen(argv,env=env,cwd=db.parent/"runtime-data"/"cwd",stdin=subprocess.PIPE,stdout=subprocess.PIPE) as sub:
-            try:
-                parent.send(sub.stdin,{"epoch":epoch,"installation":{"python_venv":{"base":str(base),"base_sha":spec.base_sha,"config_sha":spec.config_sha}}})
-                answer=parent._timed(sub.stdout,25)
-                # Account ownership proves no interactive sign-in. Keep authentic
-                # default discovery fail-closed when this runner has no desktop.
-                if not native_owner(db):
-                    with monkeypatch.context() as m:
-                        m.setattr(owner_return,"windows_interactive_file_owner",native_owner)
-                        with pytest.raises(ValueError,match="owner receipt database identity changed"):
-                            owner_runtime.load(answer["runtime_key"])
-                pp=answer.pop("ports");assert len(set(pp))==2
-                birth=source.Birth(db,identity(db),rr["project"],rr["instance"],"a"*40,epoch,tuple(pp))
-                witness=source.verify_child(sub,birth,answer,argv,interpreter=interpreter,entry=entry,venv=spec)
-                assert witness["authority"]=="NONE" and witness["pid"]!=witness["launcher_pid"]==sub.pid
-                assert witness["launch_layout"]=="CPYTHON312_WINDOWS_VENV"
-                with pytest.raises(Ineligible):source.verify_child(sub,birth,answer,argv,interpreter=interpreter,entry=entry)
-                assert not Store(db).list("tasks")
-            finally:
-                sub.stdin.close();sub.wait(timeout=15)
+    from tests.addendum._greenfield_fixture_owner import first_owned_instance
+    with first_owned_instance(tmp_path,monkeypatch) as rr:
+        db=Path(rr["database"]);layout.make(db)
+        assert rr["authority"]=="NONE" and not Store(db).list("tasks")
+        assert owner_return.windows_interactive_file_owner(db,interactive=False), "native physical file-owner check failed"
+        entry=Path(__file__).resolve().with_name("_greenfield_windows_venv.py")
+        argv=[str(interpreter),"-I","-B",str(entry)]
+        epoch=str(uuid4());reg=tmp_path/"registry"
+        env={**os.environ,"CEO_AGENT_DB":str(db),"CEO_AGENT_DB_BACKEND":"sqlite","CEO_AGENT_PLANNING":"1",
+             "CEO_AGENT_LOCAL_DRAFTS":"1","CEO_AGENT_OWNER_RETURN_RECEIPTS":"1","CEO_GREENFIELD_TEST_REGISTRY":str(reg)}
+        env.pop("RAILWAY_ENVIRONMENT_ID",None);env.pop("__PYVENV_LAUNCHER__",None)
+        env.update(layout.values(db))
+        monkeypatch.setattr(owner_runtime,"_root",lambda:reg)
+        native_owner=owner_return.windows_interactive_file_owner
+        monkeypatch.setattr(owner_return,"windows_interactive_file_owner",lambda path,**_:native_owner(path,interactive=False))
+        with ExitStack() as held:
+            for p,s in [(interpreter,digest(interpreter)),(entry,digest(entry)),(base,spec.base_sha),(cfg,spec.config_sha)]:
+                held.enter_context(source.pinned_read(p,s))
+            with subprocess.Popen(argv,env=env,cwd=db.parent/"runtime-data"/"cwd",stdin=subprocess.PIPE,stdout=subprocess.PIPE) as sub:
+                try:
+                    parent.send(sub.stdin,{"epoch":epoch,"installation":{"python_venv":{"base":str(base),"base_sha":spec.base_sha,"config_sha":spec.config_sha}}})
+                    answer=parent._timed(sub.stdout,25)
+                    # Account ownership proves no interactive sign-in. Keep authentic
+                    # default discovery fail-closed when this runner has no desktop.
+                    if not native_owner(db):
+                        with monkeypatch.context() as m:
+                            m.setattr(owner_return,"windows_interactive_file_owner",native_owner)
+                            with pytest.raises(ValueError,match="owner receipt database identity changed"):
+                                owner_runtime.load(answer["runtime_key"])
+                    pp=answer.pop("ports");assert len(set(pp))==2
+                    birth=source.Birth(db,identity(db),rr["project"],rr["instance"],"a"*40,epoch,tuple(pp))
+                    witness=source.verify_child(sub,birth,answer,argv,interpreter=interpreter,entry=entry,venv=spec)
+                    assert witness["authority"]=="NONE" and witness["pid"]!=witness["launcher_pid"]==sub.pid
+                    assert witness["launch_layout"]=="CPYTHON312_WINDOWS_VENV"
+                    with pytest.raises(Ineligible):source.verify_child(sub,birth,answer,argv,interpreter=interpreter,entry=entry)
+                    assert not Store(db).list("tasks")
+                finally:
+                    sub.stdin.close();sub.wait(timeout=15)
 
 
 def test_venv_layout_only_accepts_receipted_immediate_base_with_original_arguments(tmp_path,monkeypatch):
@@ -292,36 +291,50 @@ def test_venv_layout_only_accepts_receipted_immediate_base_with_original_argumen
         with pytest.raises(Ineligible):verify()
 
 
-@pytest.mark.parametrize(("states","writes","error"),[
-    ([(True,b"a"),(True,b"a")],0,None),
-    ([(False,b"a"),(True,b"a")],1,None),
-    ([(False,b"a"),(False,b"a")],1,"different Windows file owner"),
-    ([(True,b"a"),(True,b"b")],0,"DACL changed"),
-    ([(False,b"a"),(True,b"b")],1,"DACL changed"),
+@pytest.mark.parametrize(("ace","n","control","allowed"),[
+    (b"owner",1,0x1004,True),(b"other",1,0x1004,False),(b"owner",2,0x1004,False),
+    (b"owner",1,0x0004,False),(b"owner",1,0x1000,False),(b"",1,0x1004,False),
 ])
-def test_disposable_fixture_checks_real_postconditions_without_retry(states,writes,error):
-    # Portable decision policy only; it deliberately cannot stand in for the Windows test.
-    from tests.addendum._greenfield_fixture_owner import ensure_account_owner
-    observations=iter(states); calls=[]
-    run=lambda:ensure_account_owner(lambda:next(observations),lambda:calls.append("one"))
-    if error:
-        with pytest.raises(RuntimeError,match=error):run()
+def test_fixture_requires_an_exact_single_private_owner_ace(ace,n,control,allowed):
+    from tests.addendum._greenfield_fixture_owner import validate_dacl
+    if allowed:validate_dacl(ace,b"owner",n,control)
     else:
-        assert run()==(states[0][0],True)
-    assert len(calls)==writes and list(observations)==[]
+        with pytest.raises(RuntimeError,match="wrong initial Windows fixture DACL"):
+            validate_dacl(ace,b"owner",n,control)
 
 
-def test_disposable_fixture_refuses_unrelated_file_before_any_native_access(tmp_path):
-    from tests.addendum._greenfield_fixture_owner import prepare_disposable_db
-    unrelated=tmp_path/"ordinary.sqlite";unrelated.write_bytes(b"unrelated")
-    with pytest.raises(ValueError,match="only the new test database"):prepare_disposable_db(unrelated,tmp_path)
-    assert unrelated.read_bytes()==b"unrelated"
+@pytest.mark.parametrize("case",["new","existing","unrelated","wrong-mode","would-reuse"])
+def test_only_new_original_stage_may_supply_creation_attributes(tmp_path,case):
+    from tests.addendum._greenfield_fixture_owner import check_new_stage
+    folder=tmp_path/".ceo-initialize-test"/"instance";folder.mkdir(parents=True)
+    target=folder/("unrelated.db" if case=="unrelated" else "kernel.sqlite3")
+    if case=="existing":target.write_bytes(b"unchanged")
+    if case=="new":
+        check_new_stage(target,tmp_path,0o600,False)
+    else:
+        with pytest.raises(ValueError,match="only a new original"):
+            check_new_stage(target,tmp_path,0o644 if case=="wrong-mode" else 0o600,case=="would-reuse")
+    if case=="existing":assert target.read_bytes()==b"unchanged"
 
-
-def test_disposable_fixture_propagates_denied_owner_change_without_retry():
-    from tests.addendum._greenfield_fixture_owner import ensure_account_owner
-    ops=[]
-    def snap():ops.append("snapshot");return False,b"dacl"
-    def denied():ops.append("set-owner");raise PermissionError("denied")
-    with pytest.raises(PermissionError):ensure_account_owner(snap,denied)
-    assert ops==["snapshot","set-owner"]
+@pytest.mark.parametrize("late_change",[False,True])
+def test_fixture_binds_initial_file_to_actual_registration_and_final_readback(tmp_path,monkeypatch,late_change):
+    from contextlib import contextmanager, nullcontext
+    from tests.addendum import _greenfield_fixture_owner as fixture
+    # Portable plumbing proof only: use actual Store and atomic no-replace first_instance.
+    events=[];changed=False
+    @contextmanager
+    def pretend_nt_security():
+        def create(path):
+            with path.open("xb"):pass
+            events.append("created");return identity(path),0x1004,b"initial"
+        def observe(path):
+            events.append("observed");return identity(path),0x1004,(b"changed" if changed else b"initial")
+        yield create,observe
+    monkeypatch.setattr(fixture,"owner_at_creation",pretend_nt_security)
+    with (pytest.raises(RuntimeError,match="disagrees with original") if late_change else nullcontext()):
+        with fixture.first_owned_instance(tmp_path,monkeypatch) as result:
+            db=Store(Path(result["database"]))
+            assert result["authority"]=="NONE" and not db.list("tasks") and not db.list("grants")
+            assert db.get("planning_cases",result["project"])["stage"]=="SCOPING"
+            changed=late_change
+    assert events==["created","observed","observed"]
