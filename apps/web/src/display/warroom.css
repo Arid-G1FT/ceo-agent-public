@@ -4,7 +4,7 @@
   --frame:#ec4fae;--frame-hi:#ff7fcb;--frame-deep:#b42f80;--frame-ink:#1b0613;
   --bg:#07080d;--panel:#0b0c12;--panel-raised:#10121a;--line:#1b1e2a;--line-strong:#262a39;
   --text:#eef0f7;--muted:#b8bccb;--dim:#8e93a7;--cyan:#45e6f5;--green:#35e08a;--red:#ff4d5e;--yellow:#ffb020;
-  --selected:#131e28;--cyan-dark:#102a30;--mono:"JetBrains Mono","Noto Sans SC","PingFang SC",ui-monospace,Menlo,monospace;
+  --selected:#131e28;--cyan-dark:#102a30;--on-primary:#07080d;--mono:"JetBrains Mono","Noto Sans SC","PingFang SC",ui-monospace,Menlo,monospace;
   --display:"Archivo","Noto Sans SC","PingFang SC",system-ui,sans-serif;
   --cjk:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   min-height:100dvh;color:var(--text);background:radial-gradient(130% 100% at 50% 0%,var(--frame-hi),var(--frame) 50%,var(--frame-deep));font-family:var(--cjk);color-scheme:dark;
@@ -13,12 +13,12 @@
 .warroom-shell[data-warroom-theme=ops]{
   --frame:#eeede8;--frame-hi:#f6f5f1;--frame-deep:#d2d0c9;--frame-ink:#151515;
   --bg:#eeede8;--panel:#f6f5f1;--panel-raised:#e4e2dc;--line:#d2d0c9;--line-strong:#86857f;
-  --text:#151515;--muted:#4a4a46;--dim:#6a6964;--cyan:#151515;--cyan-dark:#d2d0c9;--green:#16633c;--red:#a51828;--yellow:#755000;--selected:#e4e2dc;color-scheme:light;
+  --text:#151515;--muted:#4a4a46;--dim:#6a6964;--cyan:#151515;--cyan-dark:#d2d0c9;--green:#16633c;--red:#a51828;--yellow:#755000;--selected:#e4e2dc;--on-primary:#f6f5f1;color-scheme:light;
 }
 .warroom-shell[data-warroom-theme=ops-dark]{
   --frame:#030605;--frame-hi:#06100c;--frame-deep:#040a08;--frame-ink:#c3f8e2;
   --bg:#030605;--panel:#06100c;--panel-raised:#040a08;--line:#143327;--line-strong:#4c9f7f;
-  --text:#c3f8e2;--muted:#5fd6a6;--dim:#4c9f7f;--cyan:#7dffd0;--cyan-dark:#143327;--green:#3dffa6;--red:#ff8d98;--yellow:#ffd84a;--selected:#0c1f17;
+  --text:#c3f8e2;--muted:#5fd6a6;--dim:#4c9f7f;--cyan:#7dffd0;--cyan-dark:#143327;--green:#3dffa6;--red:#ff8d98;--yellow:#ffd84a;--selected:#0c1f17;--on-primary:#03100b;
 }
 .warroom-shell :focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
 .warroom-shell .topbar,.warroom-route-header{
@@ -56,7 +56,7 @@
   border-radius:4px;border:1px solid var(--line-strong);padding:8px 11px;font:800 12px/1.4 var(--mono);
   transition:background .2s,border-color .2s,transform .2s;min-height:36px;
 }
-.warroom-shell .button.primary{background:var(--cyan);color:var(--bg);border-color:var(--cyan)}
+.warroom-shell .button.primary,.warroom-shell .personal-compose button[type=submit]{background:var(--cyan);color:var(--on-primary);border-color:var(--cyan)}
 .warroom-shell .button:active:not(:disabled),.warroom-shell button:active:not(:disabled){transform:scale(.985)}
 .warroom-shell .button:disabled,.warroom-shell button:disabled{transform:none}
 .warroom-shell #main-content:not(.ceo-display-page) input,.warroom-shell #main-content:not(.ceo-display-page) select,.warroom-shell #main-content:not(.ceo-display-page) textarea{color:var(--text);background:var(--panel-raised);border-color:var(--line-strong)}
@@ -65,7 +65,7 @@
 .warroom-shell .ceo-display-toolbar{background:var(--bg);border:1px solid var(--line-strong);border-radius:5px;color:var(--text);padding:8px;gap:8px}
 .warroom-shell .ceo-display-toolbar a,.warroom-shell .ceo-display-dialog a,.warroom-shell .ceo-display-accessible summary{color:var(--cyan)}
 .warroom-shell .ceo-display-toolbar button,.warroom-shell .ceo-display-toolbar select,.warroom-shell .ceo-display-dialog button,.warroom-shell .ceo-display-accessible button{background:var(--panel-raised);border-color:var(--line-strong);color:var(--text)}
-.warroom-shell .ceo-display-toolbar button[aria-pressed=true]{background:var(--cyan);color:var(--bg)}
+.warroom-shell .ceo-display-toolbar button[aria-pressed=true]{background:var(--cyan);color:var(--on-primary)}
 .warroom-shell .ceo-display-frame{background:transparent;height:calc(100dvh - 170px);min-height:590px}
 .warroom-shell .ceo-display-source{color:var(--yellow)}.warroom-shell .ceo-display-source.fresh{color:var(--green)}.warroom-shell .ceo-display-source.denied,.warroom-shell .ceo-display-source.stale{color:var(--red)}
 .warroom-shell .ceo-display-accessible,.warroom-shell .ceo-display-footer{background:var(--bg);color:var(--muted);border:1px solid var(--line-strong);border-radius:5px}
@@ -117,10 +117,20 @@
 .warroom-shell .task-row.selected{box-shadow:inset 3px 0 var(--cyan)}
 @media(max-width:640px){.warroom-shell .engineering{width:calc(100% - 12px);padding:10px}.warroom-shell .engineering>.panel,.warroom-shell .engineering>section,.warroom-shell .engineering>#engineering-approval{padding:10px}}
 /* Semantic states keep legible contrast in every approved theme. */
-.warroom-shell .button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--cyan) 85%,var(--text));border-color:var(--cyan)}
+.warroom-shell .button.primary:hover:not(:disabled),.warroom-shell .personal-compose button[type=submit]:hover:not(:disabled){background:color-mix(in srgb,var(--cyan) 85%,var(--text));border-color:var(--cyan);color:var(--on-primary)}
 .warroom-shell .trust-note,.warroom-shell .attempt-list button.selected,.warroom-shell .attempt-detail{background:color-mix(in srgb,var(--cyan) 8%,var(--panel))}
 .warroom-shell .event-section,.warroom-shell .parameter-block pre{background:var(--panel-raised);color:var(--muted)}
 .warroom-shell .metric-strip .metric-attention,.warroom-shell .inline-alert.warning,.warroom-shell .connection-banner{background:color-mix(in srgb,var(--yellow) 10%,var(--panel));color:var(--yellow);border-color:color-mix(in srgb,var(--yellow) 55%,var(--panel))}
 .warroom-shell .global-alert,.warroom-shell .inline-alert.error{background:color-mix(in srgb,var(--red) 10%,var(--panel));color:var(--red);border-color:color-mix(in srgb,var(--red) 55%,var(--panel))}
 .warroom-shell .topbar select option,.warroom-shell .warroom-theme select option{background:var(--frame-hi);color:var(--frame-ink)}
 .warroom-shell .skip-link{background:var(--frame-ink);color:var(--frame-hi)}
+/* Switch linked foreground/background tokens atomically: interpolating one side
+   across paper/ink scenes briefly makes even the correct target theme illegible.
+   Preserve tactile movement, glow and border motion; upstream canvas unchanged. */
+.warroom-shell .button.primary,
+.warroom-shell .personal-compose button[type=submit],
+.warroom-shell .ceo-display-toolbar button[aria-pressed=true],
+.warroom-shell .warroom-nav-button,
+.warroom-shell .desks .ds-main {
+  transition:transform .18s,box-shadow .2s,border-color .2s;
+}

@@ -1,5 +1,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
+import { workbenchPanel } from '../../../plugins/ceo-agent/server/client.js';
+import { auditPrimaryContrast } from './warroom-contrast.mjs';
 const { QA_ORIGIN:origin, QA_TASK:tid, QA_PID:pid, QA_STAGE:stage }=process.env;
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)||!tid||!pid) throw Error('Isolated fixture only');
 const label={CLAIMED:'已领取 / 待开工',RUNNING:'执行中 / 工单状态',SUBMITTED:'待独立复核',DONE:'已验收'}[stage];
@@ -29,7 +31,19 @@ try {
   const line=orderSummary.locator('..').locator('p').filter({hasText:tid});
   // Check the same formal board phase rather than inferring work from a lease.
   await expect(line).toContainText(briefLabel);
-  await page.goto(origin+'/workspace/display?project='+pid);
+  // Exercise official Codex launch pairing against the *real* fixture HTTP
+  // responses. Only the ephemeral fixture port substitutes for fixed installation ports.
+  const launcher=await workbenchPanel(pid,'http://127.0.0.1:8000',(target,options)=>{
+    const paired=new URL(target);
+    assert.ok(['8000','7100'].includes(paired.port)&&paired.hostname==='127.0.0.1');
+    return fetch(origin+paired.pathname+paired.search,options);
+  });
+  assert.equal(launcher.status,'READY');
+  const panelUrl=new URL(launcher.panel.target.url);
+  assert.equal(panelUrl.pathname,'/workspace/display');
+  assert.equal(panelUrl.searchParams.get('project'),pid);
+  await page.goto(origin+panelUrl.pathname+panelUrl.search);
+
   const frame=page.frameLocator('iframe');
   const currentFrame=()=>page.frames().find(f=>f!==page.mainFrame());
   const read=()=>currentFrame().evaluate(()=>window.__qaReadSnapshot);
@@ -83,6 +97,22 @@ try {
     await page.getByRole('button',{name:'重新核实'}).click();
     await verifyTheme('#host-ops');
     assert.equal((await read()).tasks.find(t=>t.id===tid).status,label);
+  }
+  const expectedManagers=Object.entries(board.roles).filter(([key,role])=>key!=='OWNER'&&role==='负责人');
+  const row=frame.locator('#host-ops #code .row[role=button]').filter({hasText:task.title});
+  await row.click();
+  const dialog=page.getByRole('dialog');
+  if(expectedManagers.length===1&&board.project_status!=='COMPLETED'){
+    const link=dialog.getByRole('link',{name:'本项目负责人对话'});
+    const target=new URL(await link.getAttribute('href'),origin);
+    assert.equal(target.pathname,'/decisions');assert.equal(target.searchParams.get('project'),pid);
+    assert.equal(target.searchParams.get('focus'),'role');assert.equal(target.searchParams.get('id'),expectedManagers[0][0]);
+    await link.click();
+    await expect(page.getByRole('region',{name:'目录原项'})).toContainText('负责人');
+    await expect(page.getByText('chief-of-staff',{exact:true})).toHaveCount(0);
+    await auditPrimaryContrast(page);
+  }else{
+    await expect(dialog).toContainText('本项目负责人专属对话入口尚未核实');
   }
   assert.deepEqual(writes,[]);
   assert.deepEqual(external,[]);

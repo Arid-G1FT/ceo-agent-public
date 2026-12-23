@@ -2,7 +2,7 @@
 
 Design source: Cyber Daddy agent-display v2.0.0, MIT, original attribution and source revision documented in [UPSTREAM.md](../apps/web/src/display/UPSTREAM.md). No later proprietary design or external fonts/assets.
 
-The default web entry is the actual upstream tactical surface. Existing Kernel pages are native command-deck destinations of that surface, sharing Spider pink frame / dark panel, OPS paper or OPS dark palette, original font stacks, button treatments and motion. They reuse the actual authenticated React controls; there is no additional API or authorization. No database migrations or service changes.
+The default web entry and the official Codex paired workbench launch target (/workspace/display, optionally with the verified project ID) are the actual upstream tactical surface. Explicit Chat navigation remains /chat and opens the global chief-of-staff. Existing Kernel pages are native command-deck destinations of that surface, sharing Spider pink frame / dark panel, OPS paper or OPS dark palette, original font stacks, button treatments and motion. They reuse the actual authenticated React controls; there is no additional API or authorization. No database migrations or service changes.
 
 | Original element | Actual behavior in Kernel mode |
 | --- | --- |
@@ -13,7 +13,7 @@ The default web entry is the actual upstream tactical surface. Existing Kernel p
 | OPS PENDING | Existing decisions (original permission/owner gates) |
 | Spider rules | Existing read-only permission inspection; authorization via original project controls |
 | Task feed / executed-code sections | Real project brief and task/event history; no invented execution code |
-| Agent seats/cards, task rows, event rows | Verified record dialog; active engineering order opens exact current-round focus only after valid directory token and server revalidation; ordinary task opens original project task detail. Full project, dialogue, decisions and delivery remain available. |
+| Agent seats/cards, task rows, event rows | Verified record dialog; active engineering order opens exact current-round focus only after valid directory token and server revalidation; ordinary task opens original project task detail. The project manager link is shown only for a unique explicit current-round engineering manager, using the original role focus verifier. Ordinary projects or ambiguous/absent roles are labeled unverified, with a project contact check link rather than global chat. Full project, decisions and delivery remain available. |
 | Theme picker and OPS day/night | Original theme control, synchronized with parent workbench. DEMO theme changes do not alter live project theme. |
 | Pause, speed, full screen | Original visual controls only, not agent control; UI explicitly states animation does not pause project. |
 | Particle solver canvas, ADVECT / PROJECT / RERUN | Original explicitly labeled visual experiment, not work order dispatch or model execution. |

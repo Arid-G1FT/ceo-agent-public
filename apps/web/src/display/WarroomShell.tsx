@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import './warroom.css';
+import type { Draft } from '../Engineering';
+import { available, href, token, validBoard } from '../directory/model';
 
 export const displayPath='/workspace/display';
 export const officePath='/workspace/office';
@@ -13,6 +15,15 @@ export function destination(key:unknown, project:string):string|null {
   if(typeof key!=='string'||!Object.prototype.hasOwnProperty.call(destinations,key))return null;
   const path=destinations[key as keyof typeof destinations];
   return path+(project&&key!=='projects'?'?'+new URLSearchParams({project}):'');
+}
+// A project manager is not the global chief-of-staff. Only a unique explicit
+// current engineering manager role may link to the existing guarded role entry.
+export function managerDestination(draft:Draft|undefined,project:string):string|null {
+  if(!draft||!validBoard(draft,project)||draft.revoked)return null;
+  const candidates=Object.entries(draft.board!.roles).filter(([id,name])=>id!=='OWNER'&&name==='负责人');
+  if(candidates.length!==1)return null;
+  const id=candidates[0][0],round=token(draft);
+  return available(draft,{kind:'role',project,id,round})?href(project,'role',id,round):null;
 }
 export type WarroomTheme='spider'|'ops'|'ops-dark';
 export function isTheme(value:unknown):value is WarroomTheme{return value==='spider'||value==='ops'||value==='ops-dark';}

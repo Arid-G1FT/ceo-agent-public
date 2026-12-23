@@ -5,7 +5,7 @@ description: 接受个人 Dot 根协调者经已连接电脑委派的 CEO Agent 
 
 # CEO Agent V2
 
-用户明确启动本机 CEO Agent 时，先用 `ceo_agent_status` 检查连接。有已知工程号时传 `project_id`，不要因打开面板而创建项目或会话。若 `workbench.status` 是 `READY`，核对目标仅为 `http://127.0.0.1:7100/chat` 或带同一工程号的该页，随即用 Codex 宿主 `open_in_codex` 传入 `workbench.panel`，在当前对话右侧打开。重复启动时复用同一地址。检查面板实际可见并绑定正确项目。排队中、外部浏览器、云链接或仅返回地址都不能算已显示。缺少宿主能力或工作台未就绪时单独报告，继续已获授权的 Kernel 流程。
+用户明确启动本机 CEO Agent 时，先用 `ceo_agent_status` 检查连接。有已知工程号时传 `project_id`，不要因打开面板而创建项目或会话。若 `workbench.status` 是 `READY`，核对目标仅为 `http://127.0.0.1:7100/workspace/display` 或带同一工程号的该页，随即用 Codex 宿主 `open_in_codex` 传入 `workbench.panel`，在当前对话右侧打开。重复启动时复用同一地址。检查原版作战大屏实际可见并绑定正确项目；只有明确点击对话入口才进入 /chat。排队中、外部浏览器、云链接或仅返回地址都不能算已显示。缺少宿主能力或工作台未就绪时单独报告，继续已获授权的 Kernel 流程。
 
 Kernel 管理项目状态，当前宿主模型负责对话、规划与执行。使用 `ceo_agent_coordinator`、`ceo_agent_host`，两者接收 action 与 payload（JSON 对象字符串）。工具不可见时先核对任务所在的电脑。禁止使用 Fake 或 Kimi 冒充宿主执行。工程合同见 `packages/contracts/v2.py`、`docs/v2-contracts.md`。
 

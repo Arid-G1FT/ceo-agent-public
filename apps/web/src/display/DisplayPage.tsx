@@ -7,7 +7,7 @@ import vendor from './cyberdaddy-v2.html?raw';
 import scriptUrl from './cyberdaddy-v2.js?url';
 import './display.css';
 import { available, href, token } from '../directory/model';
-import { destination, isTheme, useWarroomTheme, ThemeSelect, WarroomBrand, WarroomNavigation } from './WarroomShell';
+import { destination, managerDestination, isTheme, useWarroomTheme, ThemeSelect, WarroomBrand, WarroomNavigation } from './WarroomShell';
 
 type Detail = { kind: 'task' | 'agent' | 'event'; id: string };
 const readOnly = { networkMode:'always', retry:false, gcTime:0, refetchOnWindowFocus:false, refetchOnReconnect:false } as const;
@@ -130,6 +130,7 @@ export default function DisplayPage(){
   // Use the original directory's current-round focus verifier when an exact active
   // engineering order can be opened. Closed/archived tasks stay evidence only.
   const draft=snapshot.state==='fresh'?file.data?.draft:undefined;
+  const managerLink=managerDestination(draft,id);
   const orderFocus=t&&draft?{kind:'order',project:id,id:t.id,round:token(draft)}:undefined;
   const taskLink=orderFocus&&draft&&available(draft,orderFocus)?href(id,'order',orderFocus.id,orderFocus.round)
     :'/briefing'+base+(t&&!project?.engineering?'&task='+encodeURIComponent(t.id):'');
@@ -179,7 +180,8 @@ export default function DisplayPage(){
       <div className="warroom-detail-actions">
         <NavLink to={taskLink}>查看完整项目及工单</NavLink>
         <NavLink to={'/decisions'+base}>前往原授权入口</NavLink>
-        <NavLink to={'/chat'+base}>负责人对话</NavLink>
+        {managerLink?<NavLink to={managerLink}>本项目负责人对话</NavLink>:
+          <span className="muted">本项目负责人专属对话入口尚未核实；<NavLink to={'/briefing'+base}>核对项目联络</NavLink></span>}
         <NavLink to={'/delivery'+base}>交付与证据</NavLink>
       </div>
     </dialog>
