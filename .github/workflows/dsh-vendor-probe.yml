@@ -25,7 +25,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
-      CEO_REVIEWED_VENDOR_SOURCE: 7d5cbb4bacb5dfe4569ace301e346d28fda7d414
+      CEO_REVIEWED_VENDOR_SOURCE: 40f1afd89fbb910036f19fe1c24b9f93ba15a834
     steps:
       - name: Check exact runner and that this source has no previous qualification run
         shell: pwsh
@@ -53,7 +53,7 @@ jobs:
           if (!$currentVisible) { throw 'Current run unavailable in public source; no vendor download' }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified GitHub commit for v4
         with:
-          ref: 7d5cbb4bacb5dfe4569ace301e346d28fda7d414
+          ref: 40f1afd89fbb910036f19fe1c24b9f93ba15a834
           persist-credentials: false
           submodules: false
       - id: inspection
@@ -62,12 +62,38 @@ jobs:
         run: |
           python -m evaluation.dsh_vendor.hosted
           exit $LASTEXITCODE
-      - name: Preserve only the public result, never the downloaded vendor or runner directory
+      - id: sealed
+        name: Verify exact current-run origin, allowed fields, byte limit and digest before upload
+        shell: pwsh
+        env:
+          CEO_REPORT_DIGEST: ${{ steps.inspection.outputs.report_digest }}
+          CEO_REPORT_RUN: ${{ steps.inspection.outputs.report_run }}
+          CEO_REPORT_SHA: ${{ steps.inspection.outputs.report_sha }}
+          CEO_REPORT_STATUS: ${{ steps.inspection.outputs.report_status }}
+        run: |
+          python -m evaluation.dsh_vendor.hosted --check-report
+          exit $LASTEXITCODE
+      - id: artifact
+        name: Preserve only the validated public result, never an unfinished or pre-existing file
         if: >-
-          !cancelled() && (steps.inspection.outcome == 'success' || steps.inspection.outcome == 'failure')
+          success() && steps.inspection.outcome == 'success' && steps.sealed.outcome == 'success' &&
+          steps.sealed.outputs.report_run == github.run_id && steps.sealed.outputs.report_sha == github.sha &&
+          steps.sealed.outputs.report_digest != '' && steps.sealed.outputs.report_digest == steps.inspection.outputs.report_digest &&
+          (steps.sealed.outputs.report_status == 'REVIEW_REQUIRED' || steps.sealed.outputs.report_status == 'BLOCKED')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # verified GitHub commit for v4
         with:
           name: vendor-qualification-summary-${{ github.run_id }}
           path: ${{ runner.temp }}/ceo-vendor-qualification.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
+      - name: Missing evidence or a preserved refusal is not a successful qualification
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          INSPECTED: ${{ steps.inspection.outcome }}
+          SEALED: ${{ steps.sealed.outcome }}
+          UPLOADED: ${{ steps.artifact.outcome }}
+          STATUS: ${{ steps.sealed.outputs.report_status }}
+        run: |
+          if ($env:INSPECTED -cne 'success' -or $env:SEALED -cne 'success' -or
+              $env:UPLOADED -cne 'success' -or $env:STATUS -cne 'REVIEW_REQUIRED') { exit 1 }

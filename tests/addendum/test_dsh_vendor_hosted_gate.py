@@ -125,3 +125,27 @@ def test_optional_workflow_only_explicit_ref_and_small_public_proof():
     assert "path: ${{ runner.temp }}/"+h.OUTPUT in src and src.count("actions/upload-artifact@")==1
     assert src.count("uses:")==2 and "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" in src
     assert "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" in src and "retention-days: 7" in src
+
+
+def test_workflow_upload_requires_both_positive_current_run_receipts_and_fails_a_preserved_refusal():
+    from pathlib import Path
+    import yaml
+    job=yaml.load((Path(__file__).resolve().parents[2]/h.WORKFLOW).read_text(),Loader=yaml.BaseLoader)["jobs"]["verify"]
+    inspection,seal,upload,outcome=job["steps"][-4:]
+    assert inspection["id"]=="inspection" and seal["id"]=="sealed" and "--check-report" in seal["run"]
+    assert all("continue-on-error" not in x for x in (inspection,seal,upload,outcome))
+    assert "if" not in seal  # no execution upon inspection failure
+    for key in ("digest","run","sha","status"):
+        assert seal["env"]["CEO_REPORT_"+key.upper()]=="${{ steps.inspection.outputs.report_"+key+" }}"
+    assert " ".join(upload["if"].split())==(
+        "success() && steps.inspection.outcome == 'success' && steps.sealed.outcome == 'success' && "
+        "steps.sealed.outputs.report_run == github.run_id && steps.sealed.outputs.report_sha == github.sha && "
+        "steps.sealed.outputs.report_digest != '' && steps.sealed.outputs.report_digest == steps.inspection.outputs.report_digest && "
+        "(steps.sealed.outputs.report_status == 'REVIEW_REQUIRED' || steps.sealed.outputs.report_status == 'BLOCKED')")
+    assert upload["with"]["if-no-files-found"]=="error" and upload["with"]["path"]=='${{ runner.temp }}/'+h.OUTPUT
+    assert upload["id"]=="artifact" and outcome["if"]=="${{ !cancelled() }}"
+    assert outcome["env"]=={"INSPECTED":"${{ steps.inspection.outcome }}","SEALED":"${{ steps.sealed.outcome }}",
+                            "UPLOADED":"${{ steps.artifact.outcome }}","STATUS":"${{ steps.sealed.outputs.report_status }}"}
+    assert all(("$env:"+k+" -cne '"+expected+"'") in outcome["run"] for k,expected in
+               (("INSPECTED","success"),("SEALED","success"),("UPLOADED","success"),("STATUS","REVIEW_REQUIRED")))
+    assert "{ exit 1 }" in outcome["run"]
