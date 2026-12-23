@@ -333,9 +333,5 @@ class _ProbeEvents:
 
 
 def _tokens(raw):
-    if not isinstance(raw, dict):
-        return None
-    keys = ("inputTokens", "outputTokens")
-    if not all(type(raw.get(k)) is int and raw[k] >= 0 for k in keys):
-        return None
-    return {"status": "OBSERVED", "input_tokens": raw[keys[0]], "output_tokens": raw[keys[1]]}
+    from .dsh_reported_tokens import host_counts
+    return host_counts(raw)

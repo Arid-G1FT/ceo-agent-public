@@ -99,6 +99,9 @@ def historical_hold(db, state, team=None):
         if blocked and team is not None and team.pid == pid:
             if result := peek_original_usage(db, team, key):
                 blocked["interruption"]["original_usage"] = result
+        if blocked is not None:
+            from .dsh_historical_accounting import project_report
+            blocked["host_token_report"] = project_report(db,pid)
         return blocked
     except (HTTPException, KeyError, IndexError, ValueError, TypeError, AttributeError):
         return None  # No verified history, not a reason to offer fresh funding.
@@ -129,7 +132,8 @@ def view(db, team, state):
             status = "EXHAUSTED"
         else:
             status = "APPROVED"
-    return dict(status=status, digest=terms["digest"],
+    from .dsh_historical_accounting import project_report
+    return dict(status=status, host_token_report=project_report(db,team.pid) if approved else None, digest=terms["digest"],
                 limits=terms["limits"], provider=terms["provider"], model=terms["model"], reasoning=terms["reasoning"],
                 bill_status=terms["external_cost_status"])
 

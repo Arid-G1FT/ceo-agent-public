@@ -131,6 +131,7 @@ function ObjectionReview({item, draft, url, refresh}: {
 type ExternalWindow = {status: 'NEEDS_CONFIRMATION' | 'APPROVED' | 'UNAVAILABLE' | 'UNSETTLED' | 'EXHAUSTED' | 'CONFIRMING'; digest?: string;
   limits?: {logical_turns:number; sdk_requested_output_max:number; expires_at:string};
   provider?:string; model?:string; reasoning?:string; bill_status?:string;
+  host_token_report?:{observed_turns:number;turns_with_total:number;unresolved_turns:number;observed_complete_turn_total:number|null;started_unsettled_recovery_turns?:number;recovery_reservations_before_send?:number;unverified_recovery_turns?:number;unverified_recovery_returned_turns?:number;unverified_recovery_phase_unknown_turns?:number;unverified_recovery_reported_subtotal?:number|null}|null;
   interruption?:{phase:string; failure_class:string; last_sequence:number|null;
     original_usage?:{input_tokens:number; output_tokens:number}}};
 
@@ -157,6 +158,13 @@ function ExternalFunding({data, url, available, refresh}: {data:ExternalWindow; 
         <button className="button primary" type="button" onClick={()=>send.mutate(crypto.randomUUID())} disabled={!available || !data.digest || send.isPending}>
           核对并批准本项目的 API 用量</button>}
     </>}
+    {data.host_token_report && <p>宿主实报：{data.host_token_report.observed_complete_turn_total == null ? '完整总数未知' : `${data.host_token_report.observed_complete_turn_total} tokens（已核实小计）`}。
+      未核清 {data.host_token_report.unresolved_turns} 轮。
+      {!!data.host_token_report.started_unsettled_recovery_turns && <span>其中 {data.host_token_report.started_unsettled_recovery_turns} 笔恢复调用已到发送边界，但没有终态，送达及用量未知。</span>}
+      {!!data.host_token_report.recovery_reservations_before_send && <span>另有 {data.host_token_report.recovery_reservations_before_send} 笔仅预留，未到发送边界。</span>}
+      {!!data.host_token_report.unverified_recovery_returned_turns && <span>另有 {data.host_token_report.unverified_recovery_returned_turns} 笔返回记录无法核实来源，原始小计：{data.host_token_report.unverified_recovery_reported_subtotal ?? '未知'}，不计入已核实数。</span>}
+      {!!(data.host_token_report.unverified_recovery_phase_unknown_turns ?? (data.host_token_report.unverified_recovery_returned_turns == null ? data.host_token_report.unverified_recovery_turns : 0)) && <span>另有阶段或凭证未核实的记录，不能判断是否发送。</span>}
+      缺失用量不按零计，外部账单待核。</p>}
     {send.error && <p role="alert">{send.error.message}</p>}
   </section>;
 }

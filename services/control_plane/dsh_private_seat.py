@@ -26,6 +26,7 @@ class NativeProposal:
     input_tokens: int
     output_tokens: int
     native_usage_steps: tuple
+    reported_token_steps: tuple = ()
     provider_cost: None = None   # Token evidence is NOT a cash invoice.
 
 
@@ -83,11 +84,14 @@ class _SeatEvents(_ProbeEvents):
                 raise ValueError
         except (ValueError, RecursionError, AttributeError):
             raise DshUnavailable("native reply is not one bounded JSON proposal") from None
+        from .dsh_reported_tokens import detail
         return NativeProposal(self.sid, mid, self.end_turn, result,
                               sum(x["input_tokens"] for _, x in self.messages),
                               sum(x["output_tokens"] for _, x in self.messages),
                               tuple((f"{self.sid}:{self.end_turn}:{i}", row["input_tokens"], row["output_tokens"])
-                                    for i, (_, row) in zip(self.steps, self.messages, strict=True)))
+                                    for i, (_, row) in zip(self.steps, self.messages, strict=True)),
+                              reported_token_steps=tuple(detail(f"{self.sid}:{self.end_turn}:{i}", row)
+                                   for i,(_,row) in zip(self.steps,self.messages,strict=True)))
 
 
 def _invalid_json():

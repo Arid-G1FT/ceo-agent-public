@@ -28,6 +28,7 @@ from .planning.contracts import ImportedUsage
 @dataclass(frozen=True)
 class DshReply(Reply):
     native_usage_steps: tuple = ()
+    reported_token_steps: tuple = ()
 
 
 class ClosedDshSeat(DshTextSeat):
@@ -216,7 +217,8 @@ class DshProjectClient:
         require(value.session == sid, "wrong native DSH seat", 403)
         usage = ImportedUsage(ref="dsh:"+value.message, source_ref=f"dsh:{sid}:{value.message}",
                               status="OBSERVED", input_tokens=value.input_tokens, output_tokens=value.output_tokens)
-        return DshReply(value.message, value.answer, usage, native_usage_steps=value.native_usage_steps)
+        return DshReply(value.message, value.answer, usage, native_usage_steps=value.native_usage_steps,
+                        reported_token_steps=value.reported_token_steps)
 
     def close(self):
         self._closed = True  # invalidate immediately, including racing preflight calls
