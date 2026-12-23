@@ -3,6 +3,8 @@
 Only the trusted broker may supply a native actor. No HTTP route takes a sender,
 an authority assertion or a lease from the browser.
 """
+from services.control_plane.native_admission import original_binding
+
 from contextvars import ContextVar
 from datetime import datetime
 from typing import Annotated, Literal
@@ -126,13 +128,13 @@ def board(db, pid, actor):
                     work.get("development_history"), work.get("acceptance_history"), work.get("correction_history")):
         if not history:
             continue
-        prior = {"iteration": work["iteration"], "succession": work["succession"]}
+        prior = {"iteration": work["iteration"], "succession": original_binding(work)}
         if history["link"]:
             prior["execution_link"] = history["link"]
         archives.append({"spec": state["spec"], "engineering": prior, "messages": history["messages"]})
     outgoing = work.get("execution_link")
     for renewal in work.get("seat_links", []):
-        prior = {"iteration": work["iteration"], "succession": work["succession"], "execution_link": outgoing}
+        prior = {"iteration": work["iteration"], "succession": original_binding(work), "execution_link": outgoing}
         archives.append({"spec": state["spec"], "engineering": prior, "messages": renewal["messages"]})
         outgoing = renewal
     for previous in archives:
@@ -271,7 +273,7 @@ def _original_record(db, state, task, attempt):
         from services.control_plane.native_files import verify_files
         _, page = verify_files(db, state, task["task_id"], attempt["attempt_id"])
         report.update(page)
-    if state["engineering"].get("succession"):
+    if original_binding(state["engineering"]):
         report = native_receipt.verified_record(db, state, task, attempt, report)
         from services.control_plane import native_review_context
         if native_review_context.changed_original(state, native_reconnect.roles(state)["reviewer"],

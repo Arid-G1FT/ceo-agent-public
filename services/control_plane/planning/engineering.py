@@ -1,4 +1,6 @@
 """Registration and versioned scoping only. Neither operation grants execution."""
+from services.control_plane.native_admission import original_binding
+
 from contextlib import closing
 import json
 from pathlib import Path
@@ -151,7 +153,7 @@ def adopt(db, source, pid):
                          (event["event_id"], pid, json.dumps(event)))
         return _draft(db, rows["projects"][pid], digest)
 
-def begin(db, pid, actor, version, spec):
+def begin(db, pid, actor, version, spec, *, private_team=None):
     """Bind existing materials for offline planning. No host task or execution grant."""
     from . import _open, participant
     config = Brief.model_validate(spec)
@@ -172,9 +174,11 @@ def begin(db, pid, actor, version, spec):
         require(actor == config.lead and (len(config.executors) >= 2 or config.staffing is not None)
                 and actor not in config.executors,
                 "distinct coordinator, manager and worker required", 403)
-        people = [actor, config.reviewer, *config.executors, *(e.actor for e in config.experts)]
+        people = [actor, *config.executors, config.reviewer, *(e.actor for e in config.experts)]
         from ..native_admission import require_supported_roster
-        require_supported_roster(participant(db, k) for k in people)
+        if private_team is not None:
+            require(private_team.pid == pid and private_team.actors == people, "wrong engineering project or roster", 403)
+        require_supported_roster((participant(db, k) for k in people), team=private_team)
         draft["scope_version"] = version
         return _open(db, pid, config.model_dump(mode="json"), draft)
 
@@ -204,7 +208,8 @@ def validate_handoff(state, nodes, tasks, assignments):
                     and first[0] in task.dependencies and assignments[key]["receiver"] in workers,
                     "worker must depend on the manager")
         if rule.read or rule.write or "files" in rule.tools:
-            require(rule.harness == "codex" and "files" in rule.tools and (rule.read or rule.write)
+            from ..native_admission import charter_provider
+            require(rule.harness == charter_provider(state) and "files" in rule.tools and (rule.read or rule.write)
                     and {"native_files", "native_tools", "native_network"} <= set(rule.require),
                     "scoped native file, tool and network controls required", 403)
     require(any(t.charter.write for k, t in tasks.items() if k != first[0]), "missing implementation")
@@ -235,7 +240,7 @@ def check_receipt(db, state, task):
         if state["engineering"].get("seat_links") or delegation.retained(state["engineering"], task["task_id"]):
             from services.control_plane.native_receipt import execution_channel
             current = execution_channel(state["engineering"], task["task_id"])
-            if current is state["engineering"]["succession"]:
+            if current is original_binding(state["engineering"]):
                 current = receipt
         proof = proof_for(db, participant(db, actor))
         require(proof and current["proofs"].get(actor) == fingerprint(proof)

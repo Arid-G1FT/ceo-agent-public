@@ -7,6 +7,8 @@ from typing import Literal
 
 from fastapi import HTTPException
 
+from services.control_plane.native_original_binding import require_original
+
 from services.control_plane import local_workbench, native_admission, planning, workbench_roles
 from services.control_plane.codex_session import TurnFailure, TurnNotStarted
 from services.control_plane.host_common import fingerprint, get, locked
@@ -56,7 +58,7 @@ def bound_roster(db, team):
                 "participant changed", 403)
         declarations.append(declaration)
     driver = native_admission.controller_driver(team)
-    require(driver is native_admission.recorded_driver(state["engineering"]["succession"])
+    require(driver is native_admission.recorded_driver(require_original(state["engineering"]))
             and driver.matches_roster(team, declarations),
             "native roster unavailable", 403)
     return state
@@ -64,7 +66,7 @@ def bound_roster(db, team):
 
 @contextmanager
 def session(state, actor):
-    digest = state["engineering"]["succession"]["digest"]
+    digest = require_original(state["engineering"])["digest"]
     token = planning._session.set((state["project_id"], actor, digest))
     try:
         yield
@@ -139,6 +141,10 @@ def command(team, body):
     pid = team.pid
     if request.op == "binding":
         return {"project_id": pid, "build": team.build, "instance": team.instance, "launch_ref": team.launch_ref}
+    from . import native_direct_meter
+    # Only the installed DSH controller owns its root session. Never adopt a client's root answers.
+    if request.op in {"reply", "observe", "resolve", "message", "iteration"} and native_direct_meter.is_dsh(team):
+        require(False, "external input cannot impersonate a native DSH planning root", 403)
     if request.op == "iteration":
         from .planning.iteration import begin
         require(request.ticket is None, "unexpected iteration ticket", 422)
@@ -230,16 +236,24 @@ def command(team, body):
         return result
     actor = step["actor"]
     require(actor in team.actors, "actor has no channel", 403)
-    require(actor == root or not state["pending"], "pending native turn needs reconciliation")
-    if actor != root:
+    direct = native_direct_meter.is_dsh(team)
+    require((actor == root and not direct) or not state["pending"], "pending native turn needs reconciliation")
+    if actor != root or direct:
         thread = participant(db, actor)["identity"]["provider_session_id"]
         team.client.preflight_turn(thread)
     with session(state, actor):
-        work = planning.reserve(db, pid, **step)
-        if actor == root:
-            return work
+        with db.transaction():
+            work = planning.reserve(db, pid, **step)
+            if actor == root and not direct:
+                return work
+            payload = packet(work)
+            if direct:
+                # The ordinary planner's zero cash is only its internal debit, not an external price.
+                payload = native_direct_meter.planning_payload(work)
+                native_direct_meter.reserve(db, team, actor, thread, payload, work["ticket"], "planning")
         try:
-            reply = team.client.turn(thread, packet(work))
+            reply = (native_direct_meter.turn(db, team, work["ticket"], thread, payload) if direct
+                     else team.client.turn(thread, payload))
         except TurnNotStarted as failure:
             return _release_unsent(db, pid, actor, step, work["ticket"], state["authorization"], failure.reason)
         except TurnFailure as failure:

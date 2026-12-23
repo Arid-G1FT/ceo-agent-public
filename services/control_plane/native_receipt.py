@@ -5,8 +5,10 @@ import re
 
 from fastapi import HTTPException
 
+from services.control_plane.native_original_binding import original_binding
+
 from packages.contracts.v2 import Usage
-from services.control_plane import governance, planning
+from services.control_plane import governance, native_admission, planning
 from services.control_plane.codex_account import UNSENT_REASONS
 from services.control_plane.host_common import fingerprint, get
 from services.control_plane.planning import require
@@ -53,15 +55,48 @@ def _events(db, pid):
         after = page["next_cursor"]
 
 
+def receipt_driver(record):
+    """Only the two private broker formats; declarations never install a verifier."""
+    driver = native_admission.recorded_driver(record)
+    require(driver is native_admission.CODEX or driver.harness == "dsh",
+            "unimplemented native receipt format", 403)
+    return driver
+
+
+def usage_refs(driver, sid, turn):
+    # Callers supply the service-selected verifier, never a harness from a reply.
+    return f"{driver.harness}:{turn}", f"{driver.harness}:{sid}:{turn}"
+
+
+def external_metering(driver):
+    # Kernel imported-cash=0 is not an invoice. This format has no verified external price.
+    return ({} if driver is native_admission.CODEX else
+            {**native_admission.source_stamp(driver), "external_cost_status": "PENDING", "external_billed_micros": None})
+
+
+def bound_usage(driver, sid, turn, usage):
+    ref, source = usage_refs(driver, sid, turn)
+    return (isinstance(turn, str) and bool(turn) and usage.ref == ref and
+            usage.from_dot is None and usage.cash_micros == 0 and
+            ((usage.status == "OBSERVED" and usage.source_ref == source) or
+             (usage.status == "UNAVAILABLE" and usage.source_ref is None)))
+
+
 def _channel(db, pid, entry, closed, legacy):
-    usage = entry["usage"]
-    ref = usage["ref"]
-    actor = entry["actor"]
-    sid = planning.participant(db, actor)["identity"]["provider_session_id"]
-    require(ref.startswith("codex:") and ref[6:] and not usage["cash_micros"] and not entry.get("conflict"),
+    usage, driver = entry["usage"], receipt_driver(entry)
+    actor, ref = entry["actor"], usage["ref"]
+    identity = planning.participant(db, actor)["identity"]
+    sid, prefix = identity["provider_session_id"], driver.harness + ":"
+    turn = ref.removeprefix(prefix)
+    require(identity["harness"] == driver.harness and ref.startswith(prefix) and turn
+            and usage.get("from_dot") is None and not usage["cash_micros"] and not entry.get("conflict"),
             "unverified native usage", 403)
+    if driver is not native_admission.CODEX:
+        require(entry.get("external_cost_status") == "PENDING"
+                and "external_billed_micros" in entry and entry["external_billed_micros"] is None
+                and usage["status"] == "OBSERVED", "unverified external metering", 403)
     if usage["status"] == "OBSERVED":
-        require(usage["source_ref"] == f"codex:{sid}:{ref[6:]}"
+        require(usage["source_ref"] == usage_refs(driver, sid, turn)[1]
                 and entry["charged"] == usage["input_tokens"] + usage["output_tokens"],
                 "inconsistent native measurement", 403)
     else:
@@ -71,7 +106,7 @@ def _channel(db, pid, entry, closed, legacy):
     # Only a previous, observed deployment may lack a sealed turn. Never accept an
     # unmeasured legacy turn as proof of an authenticated action.
     if legacy and "receipt" not in closed and "channel" not in entry:
-        require(usage["status"] == "OBSERVED", "unmeasured historical turn", 403)
+        require(driver is native_admission.CODEX and usage["status"] == "OBSERVED", "unmeasured historical turn", 403)
         return
     require(closed["receipt"] == fingerprint(entry), "changed native execution", 403)
     if entry["status"] == "APPLIED":
@@ -277,15 +312,15 @@ def execution_channel(work, tid, *, attempt_id=None):
         if tid in link["prior_bindings"]:
             return link
     if "dispatch_history" in work and tid not in work["delegated"]:
-        return work["dispatch_history"]["link"] or work["succession"]
+        return work["dispatch_history"]["link"] or original_binding(work)
     from .planning.delegation import retained
     if retained(work, tid):
         history = work["development_history"]
         prior = history.get("prior_stage", {})
         if retained(prior, tid):
             history = prior["development_history"]
-        return history["link"] or work["succession"]
-    link = work.get("execution_link", work["succession"])
+        return history["link"] or original_binding(work)
+    link = work.get("execution_link") or original_binding(work)
     if link.get("correction") and tid in link["frozen"]:
         return work["correction_history"]["link"]
     return link
@@ -298,6 +333,8 @@ def _attempt(db, state, task, attempt, events, number):
     binding = state["bindings"][tid]
     actor = binding["handoff"]["receiver"]
     identity = planning.participant(db, actor)["identity"]
+    channel = execution_channel(work, tid, attempt_id=aid)
+    driver = receipt_driver(channel)
     saved = get(db, "host_work_orders", aid)
     order = saved["order"]
     require([name for name, _ in events] == ["claim", "start", "submit"]
@@ -305,7 +342,7 @@ def _attempt(db, state, task, attempt, events, number):
     source, result = events[0][1]["payload"], events[2][1]["payload"]
     require(actor == attempt["capability_id"] == fingerprint(identity)
             and order["identity"] == source["identity"] == result["identity"] == attempt["host_identity"] == identity
-            and identity["harness"] == "codex" and attempt["session_id"] == identity["provider_session_id"]
+            and identity["harness"] == driver.harness and attempt["session_id"] == identity["provider_session_id"]
             and order["project_id"] == task["project_id"] == pid and order["task_input"]["planning"] == binding["handoff"]
             and order["task_id"] == attempt["task_id"] == saved["task_id"] == tid
             and order["attempt_id"] == saved["attempt_id"] == aid == task["attempt_ids"][number - 1]
@@ -338,7 +375,7 @@ def _attempt(db, state, task, attempt, events, number):
               and e["action"] in ("claim", "start", "submit")]
     require([t["action"] for t in ledger] in (["claim", "submit"], ["claim", "start", "submit"])
             and ledger[0]["key"] == saved["claim_key"]
-            and all(t["actor"] == actor and t["task"] == tid for t in ledger), "missing native actions", 403)
+            and all(t["actor"] == actor and t["task"] == tid and receipt_driver(t) is driver for t in ledger), "missing native actions", 403)
     _timing(ledger, attempt, events, work["started"][aid])
     _submission(db, work, attempt, result, ledger[-1])
     return ledger, previous, prior_review

@@ -15,12 +15,15 @@ from services.coordinator.core import require_local
 
 def current(state):
     work = state.get("engineering", {})
+    origin = native_admission.original_binding(work)
+    if work.get("initial_roster") and (work.get("seat_links") or work.get("execution_link")):
+        raise HTTPException(403, "no supported first-roster recovery on a replacement transport")
     if links := work.get("seat_links"):
         owner = work.get("execution_link", {})
         require(owner.get("temporary") and owner.get("method") == "WINDOWS_HELLO"
                 and links[-1].get("grant") == owner["digest"], "missing seat grant", 403)
         return links[-1]
-    return work.get("execution_link") or work.get("succession")
+    return work.get("execution_link") or origin
 
 
 def roles(state):

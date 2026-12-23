@@ -1,4 +1,6 @@
 """Selective consultation. No business leases. Sealed drafts precede anonymous debate."""
+from services.control_plane.native_admission import original_binding
+
 from copy import deepcopy
 
 from pydantic import TypeAdapter
@@ -326,7 +328,7 @@ def stage_test(db, pid, body):
         root = state["spec"]["lead"]
         require_session(state, root)
         work = state.get("engineering", {})
-        require(work.get("iteration") and work.get("succession", {}).get("method") == "PRIVATE_ROOT_PLANNING_ONLY"
+        require(work.get("iteration") and (original_binding(work) or {}).get("method") == "PRIVATE_ROOT_PLANNING_ONLY"
                 and not work.get("receipt") and not state["pending"] and state["stage"] == "PROPOSE",
                 "observation requires an unapproved native iteration", 403)
         issue = next((b for b in state["blockers"] if b["id"] == key), None)
@@ -352,8 +354,8 @@ def signed_tests(state):
     receipt = work.get("receipt") or {}
     tests = pending_tests(state)
     if (tests and not state["revoked"] and receipt.get("test_digest") == fingerprint(tests)
-            and receipt.get("build") == work["succession"]["build"]
-            and receipt.get("instance") == work["succession"]["instance"]
+            and receipt.get("build") == original_binding(work)["build"]
+            and receipt.get("instance") == original_binding(work)["instance"]
             and receipt.get("method") == "WINDOWS_HELLO" and receipt.get("action") == "approve"
             and receipt.get("project_id") == state["project_id"] and receipt.get("iteration") == work["iteration"]
             and receipt.get("decision") == state["decision"] and receipt.get("proposal") == state["proposal"]):
@@ -400,7 +402,7 @@ def resolve(db, pid, objection, method, evidence, rationale, *, experiment=None)
         if experiment is not None:
             # Owner CLI only. A direct request starts with quotes and no test runs.
             # Bind a new observation to this objection without changing the initial grants.
-            require(("direct" in state or state.get("engineering", {}).get("succession"))
+            require(("direct" in state or original_binding(state.get("engineering", {})))
                     and state["stage"] == "PROPOSE" and method == "EXPERIMENT",
                     "unexpected experiment", 403)
             reject_secret(experiment)

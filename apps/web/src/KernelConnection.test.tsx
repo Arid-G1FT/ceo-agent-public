@@ -1209,3 +1209,54 @@ it.each([['DETACHED', /原桌面通道已断开/], ['RECONCILE', /等待核对�
     await screen.findByText(label);
     expect(screen.queryByRole('button', {name:/自动调度/})).toBeNull();
   });
+
+
+it.each(['NO_GRANT','READY'] as const)('keeps a %s initial probe offer distinct from dispatch and succession', async (status) => {
+  const project = {project_id:'p1',title:'Work',goal:'Goal',status:'DRAFT',metadata:{engineering:{}}};
+  const actions: unknown[] = [], digest = 'c'.repeat(64);
+  vi.stubGlobal('EventSource', class { addEventListener() {} close() {} });
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/api/v1/projects') return Response.json([project]);
+    if (path.endsWith('/native')) { actions.push(JSON.parse(String(init.body))); return Response.json({}); }
+    if (path.endsWith('workbench/projects/p1')) return Response.json({
+      project_id:'p1',version:2,scope:'Preserve the selected graph point',stage:actions.length?'BASELINE':'SCOPING',
+      owner_available:true,native:{status:actions.length?'CONNECTED':'INITIAL_BOOTSTRAP_READY',digest,
+        bootstrap_status:status,launch_ref:'private-dsh',expires_at:'2030-01-01T00:00:00Z',
+        roles:[{role:'worker',agent:'fixture-native-agent',model:'fixture-model'}]}
+    });
+    return Response.json([]);
+  });
+  mount();
+  const start = await screen.findByRole('button',{name:status === 'NO_GRANT'?'核对探针用量与首次规划授权':'继续已批准的首次核验'});
+  expect(screen.queryByRole('button',{name:'确认角色接续并开始规划'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'确认实施范围并派单'})).toBeNull();
+  expect(screen.getByText(/实际账单待核/)).toBeTruthy();
+  expect(actions).toEqual([]);
+  fireEvent.click(start);
+  await screen.findByText(/等待根协调者提交基准/);
+  expect(actions).toEqual([{action:'succeed',digest}]);
+});
+
+it('keeps external API funding separate from project or implementation approval', async () => {
+  const project={project_id:'p1',title:'Work',goal:'Goal',status:'DRAFT',metadata:{engineering:{}}};
+  const digest='4'.repeat(64), posts:unknown[]=[];
+  vi.stubGlobal('EventSource',class { addEventListener(){} close(){} });
+  vi.stubGlobal('fetch',async (path:string,init:RequestInit) => {
+    if(path==='/api/v1/projects') return Response.json([project]);
+    if(path.endsWith('/external-funding')){posts.push(JSON.parse(String(init.body)));return Response.json({status:'APPROVED'});}
+    if(path.endsWith('workbench/projects/p1'))return Response.json({project_id:'p1',version:3,scope:'Math',stage:'BASELINE',
+      owner_available:true,native:{status:'CONNECTED', external_window:{status:posts.length?'APPROVED':'NEEDS_CONFIRMATION',
+        digest,provider:'openai-direct',model:'gpt-6.2-astra',reasoning:'max',bill_status:'PENDING',
+        limits:{logical_turns:96,sdk_requested_output_max:5000,expires_at:'2030-01-01T08:00:00Z'}}}});
+    return Response.json([]);
+  });
+  mount();
+  const action=await screen.findByRole('button',{name:'核对并批准本项目的 API 用量'});
+  expect(screen.getByText(/外部账单待核/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'确认实施范围并派单'})).toBeNull();
+  expect(posts).toEqual([]);
+  fireEvent.click(action);
+  await screen.findByText(/用量窗口已批准/);
+  expect(posts).toEqual([{digest,choice_id:expect.stringMatching(/^[a-f0-9-]{36}$/)}]);
+  expect(screen.queryByRole('button',{name:'核对并批准本项目的 API 用量'})).toBeNull();
+});

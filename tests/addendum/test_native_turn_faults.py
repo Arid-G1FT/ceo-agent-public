@@ -22,8 +22,14 @@ def local(tmp_path):
     dispatch = dict(approval="approval-a", batch="batch-a", task="task-a")
     ticket = dict(key="ticket-a", actor=actor, task="task-a", attempt="attempt-a",
                   reserved=64, status="RESERVED", at="2026-01-01", prompt="prompt-a", dispatch=dispatch)
+    # Only the original, unmarked Codex source projection is needed by this
+    # terminal-storage unit. This synthetic record is not a real owner approval;
+    # actual service-generated roster compatibility is tested in test_native_planning.
+    roster = {"project_id": "project-a", "actors": [actor],
+              "roles": [{"actor": actor, "declaration": fingerprint({"identity": who})}]}
     state = dict(project_id="project-a", authorization="auth-a", approval="decision-a", calls=[],
-                 engineering={"execution": [ticket], "receipt": {"digest": "approval-a"}})
+                 engineering={"execution": [ticket], "receipt": {"digest": "approval-a"},
+                              "succession": {**roster, "digest": fingerprint(roster)}})
     db.insert("planning_cases", state)
     emit(db, "project-a", "PLANNING_APPROVED", dict(authorization="auth-a", receipt="approval-a", decision="decision-a"))
     emit(db, "project-a", "WORKBENCH_UPDATED", dict(operation="reserve", key=ticket["key"],
@@ -44,6 +50,23 @@ def inspect(db, key="ticket-a"):
 
 def record(db, ticket, result=None, seat="seat-a"):
     return recover.record_terminal(db, "project-a", "auth-a", ticket, result or reply(), seat=seat)
+
+
+@pytest.mark.parametrize("source", ["absent", "dsh"])
+def test_codex_terminal_needs_its_original_source(local, source):
+    db, ticket = local
+    state = db.get("planning_cases", "project-a")
+    if source == "absent":
+        del state["engineering"]["succession"]
+    else:
+        state["engineering"]["succession"]["seat_source_v1"] = source
+    db.put("planning_cases", state, expected_version=state["version"])
+    before = db.get("planning_cases", "project-a")
+    with pytest.raises(HTTPException) as denied:
+        record(db, ticket)
+    assert denied.value.status_code == 403
+    assert not db.list("native_turn_terminals")
+    assert db.get("planning_cases", "project-a") == before
 
 
 def test_unknown_is_reserved_without_replay_or_publication_across_restarts(local):

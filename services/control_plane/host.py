@@ -40,11 +40,15 @@ def engineering_seat_providers():
 
 @router.post("/capabilities", status_code=201)
 def register_capabilities(body: CapabilityDeclaration):
+    return register_capabilities_in(Store(), body)
+
+
+def register_capabilities_in(db, body: CapabilityDeclaration):
+    """Same validation and operation, on an explicitly selected local service store."""
     data = body.model_dump(mode="json")
     reject_secret(data)
     if body.permission_coverage == 'KERNEL_GATEWAY':
         raise HTTPException(422, 'Native host tools are NATIVE_UNGOVERNED; declare PARTIAL or NONE')
-    db = Store()
     key = fingerprint(data["identity"])
     with db.transaction():
         locked(db)

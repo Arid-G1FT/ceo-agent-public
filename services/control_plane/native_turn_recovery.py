@@ -7,6 +7,8 @@ import json
 
 from fastapi import HTTPException
 
+from services.control_plane.native_original_binding import require_original
+
 from . import native_admission
 from . import governance, native_receipt
 from .codex_session import Reply
@@ -94,7 +96,7 @@ def _existing(db, rid):
     return row
 
 
-def record_terminal(db, project_id, authorization, ticket, reply, *, seat, before_apply=False):
+def record_terminal(db, project_id, authorization, ticket, reply, *, seat, before_apply=False, driver=native_admission.CODEX):
     """Persist evidence, not the answer. Repeated identical notifications are idempotent.
 
     'seat' is the authenticated broker correlation, NOT input from a worker's answer. A
@@ -114,10 +116,11 @@ def record_terminal(db, project_id, authorization, ticket, reply, *, seat, befor
         actor = ticket["actor"]
         identity = participant(db, actor)["identity"]
         usage = reply.usage
-        require(seat and identity["harness"] == "codex" and seat == identity["provider_session_id"]
-                and usage.ref == "codex:" + reply.turn and not usage.cash_micros and usage.from_dot is None
-                and ((usage.status == "OBSERVED" and usage.source_ref == f"codex:{seat}:{reply.turn}") or
-                     (usage.status == "UNAVAILABLE" and usage.source_ref is None)), "unbound native terminal", 403)
+        require(driver is native_receipt.receipt_driver(require_original(state["engineering"]))
+                and seat and identity["harness"] == driver.harness and seat == identity["provider_session_id"]
+                and native_receipt.bound_usage(driver, seat, reply.turn, usage), "unbound native terminal", 403)
+        # Only the original Codex broker has a reviewed late-terminal lookup.
+        require(not late or driver is native_admission.CODEX, "unsupported late terminal source", 403)
         observed_ref = fingerprint([project_id, usage.ref])
         rid = _receipt_id(project_id, authorization, ticket["key"])
         action = reply.action if late else (reply.answer.get("action") if type(reply.answer) is dict else None)
@@ -128,6 +131,8 @@ def record_terminal(db, project_id, authorization, ticket, reply, *, seat, befor
                      action=action if type(action) is str and action in ACTIONS else None,
                      answer_digest=reply.answer_digest if late else fingerprint(reply.answer), usage=dict(status=usage.status,
                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens))
+        if driver is not native_admission.CODEX:
+            proof.update(native_receipt.external_metering(driver), seat=fingerprint([actor, seat]))
         if old is not None and "origin" in old["record"]:
             proof["origin"] = old["record"]["origin"]
         elif old is None and late:
@@ -213,7 +218,16 @@ def inspect_request(db, project_id, authorization, key):
 
 def _observed_once(state,entry,proof,sid):
     from . import planning
-    usage = dict(**proof["usage"], ref="codex:"+proof["turn"], source_ref=f"codex:{sid}:{proof['turn']}", cash_micros=0)
+    driver = native_receipt.receipt_driver(proof)
+    ref, source = native_receipt.usage_refs(driver, sid, proof["turn"])
+    require(driver is native_receipt.receipt_driver(require_original(state["engineering"]))
+            and proof["project"] == state["project_id"] and proof["key"] == entry["key"]
+            and proof["actor"] == entry["actor"] and proof["attempt"] == entry["attempt"]
+            and proof["usage"]["status"] == "OBSERVED"
+            and proof["provider_ref"] == fingerprint([state["project_id"], ref])
+            and (driver is native_admission.CODEX or proof.get("seat") == fingerprint([entry["actor"], sid])),
+            "unbound original usage source", 403)
+    usage = dict(**proof["usage"], ref=ref, source_ref=source, cash_micros=0)
     require(not any(t.get("usage", {}).get("ref") == usage["ref"] for t in
                     [*state["calls"], *state["engineering"]["execution"]]), "turn already accounted", 409)
     charged = usage["input_tokens"] + usage["output_tokens"]
@@ -233,7 +247,8 @@ def reconcile_submit(db, team, verified, key):
     # Do not hold a DB write lock over the pipe and never send a new model turn on cache miss.
     _, candidate, _, _, known = _context(db, pid, authorization, key)
     original = candidate["dispatch"].get("original_broker")
-    if (candidate["status"] == "RESERVED" and not known and original
+    if (native_admission.controller_driver(team) is native_admission.CODEX
+            and candidate["status"] == "RESERVED" and not known and original
             and callable(getattr(team.client,"peek_terminal",None)) and
             callable(getattr(team.client,"receipt_origin",None)) and team.client.receipt_origin() == original):
         from .native_late_receipt import subject
@@ -335,6 +350,7 @@ def reconcile_submit(db, team, verified, key):
         require(fingerprint(answer) == proof["answer_digest"], "submitted bytes do not match broker answer", 403)
         sid = participant(db, actor)["identity"]["provider_session_id"]
         usage,charged = _observed_once(state,entry,proof,sid)
+        entry.update(native_receipt.external_metering(native_receipt.receipt_driver(proof)))
         entry.update(status="APPLIED", usage=usage, charged=charged, settled_at=now().isoformat(),
                      action="submit", reply=proof["answer_digest"], result={"artifacts": attempt["artifact_ids"]},
                      channel=fingerprint([pid, actor, sid, key, usage["ref"], proof["answer_digest"]]))
