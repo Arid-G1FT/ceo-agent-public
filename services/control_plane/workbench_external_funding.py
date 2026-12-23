@@ -54,10 +54,65 @@ def _offer(db, team, state):
     return args, terms, bool(existing)
 
 
+def historical_hold(db, state, team=None):
+    """Read only the exact original, owner-funded, pending planning booking.
+
+    This does not evaluate a fresh offer, call any model, or turn an old approval
+    into authority. A disconnected service (or one with no bank at all) can read it.
+    """
+    import json
+    from .native_dsh_interruption import suspended_planning, peek_original_usage
+    try:
+        pid, key = state["project_id"], state.get("pending")
+        if state.get("revoked") or not state.get("authorization") or not isinstance(key, str):
+            return None
+        roster = native_admission.original_binding(state["engineering"])
+        if not (roster and roster.get("kind") == "INITIAL" and roster.get("seat_source_v1") == "dsh"
+                and roster.get("method") == "WINDOWS_HELLO_INITIAL" and roster.get("owner_bootstrap_digest")
+                and roster.get("project_id") == pid):
+            return None
+        rows = db.list("settings", "setting_id", external._row_id(pid, key))
+        grants = db.list("settings", "setting_id", external._OWNER + pid)
+        if len(rows) != 1 or len(grants) != 1:
+            return None
+        row, owner = rows[0], grants[0]
+        terms, original = owner["terms"], row["original"]
+        if not (row["phase"] == "STARTED" and row["kind"] == "planning" and row["project_id"] == pid
+                and row["key"] == key and terms["mode"] == external.MODE and terms["project_id"] == pid
+                and terms["launch"] == roster["launch_ref"] and terms["build"] == roster["build"]
+                and terms["instance"] == roster["instance"] and terms["authorization"] == state["authorization"]
+                and row["direct_window"] == terms["digest"] == fingerprint({k:v for k,v in terms.items() if k!="digest"})
+                and owner["stamp"] == fingerprint([external.MODE,pid,terms["digest"]])
+                and row["actor"] in roster["actors"]
+                and any(s["actor"] == row["actor"] and s["session"] == row["session"] for s in terms["seats"])):
+            return None
+        calls = [c for c in state["calls"] if c["ticket"] == key]
+        if len(calls) != 1 or calls[0]["actor"] != row["actor"] or calls[0].get("receipt") or fingerprint(calls[0]) != original:
+            return None
+        with db.connect() as conn:
+            hit = conn.execute("SELECT data FROM events WHERE project_id=? AND event_id=?", (pid,owner["stamp"])).fetchone()
+        event = json.loads(hit["data"]) if hit else {}
+        if (event.get("event_type") != "NATIVE_EXTERNAL_WINDOW_APPROVED" or
+                event.get("payload") != {"digest":terms["digest"], "method":"WINDOWS_HELLO"}):
+            return None
+        blocked = suspended_planning(db, state)
+        if blocked and team is not None and team.pid == pid:
+            if result := peek_original_usage(db, team, key):
+                blocked["interruption"]["original_usage"] = result
+        return blocked
+    except (HTTPException, KeyError, IndexError, ValueError, TypeError, AttributeError):
+        return None  # No verified history, not a reason to offer fresh funding.
+
+
 def view(db, team, state):
     if not offered(team, state):
         return None
     try:
+        # A dead seat cannot reconstruct a *live grant*. Its original durable
+        # hold can still be read without authorizing, launching or retrying anything.
+        blocked = historical_hold(db, state, team)
+        if blocked is not None:
+            return blocked
         _, terms, approved = _offer(db, team, state)
     except (HTTPException, KeyError, IndexError, ValueError, TypeError):
         # Do not disclose a stale digest or produce a new funding request on reconnect.

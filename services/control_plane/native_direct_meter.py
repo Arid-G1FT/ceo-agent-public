@@ -193,6 +193,8 @@ def start_for_transport(db, team, key, sid, packet):
                 _original(db, state, row["actor"], key, packet, row["kind"]) == row["original"],
                 "stale, repeated or crossed external dispatch", 409)
         db.update("settings", rid, {"phase": "STARTED"}, expected_version=row["version"])
+        from .native_dsh_interruption import booking_ref
+        return booking_ref(row)
 
 
 def observed_steps(driver, sid, reply):
@@ -217,6 +219,7 @@ def _observe(db, team, key, sid, reply):
         row = get(db, "settings", rid)
         prior = db.list("settings", "direct_window", row["direct_window"])
         require(row["phase"] == "STARTED" and row["session"] == fingerprint(sid)
+                and ("native_prompt_ref" not in row or row["native_prompt_ref"] == fingerprint(reply.turn))
                 and not any(r.get("provider_ref") == reply.usage.ref for r in prior)
                 and not ({fingerprint(s[0]) for s in steps} & {s[0] for r in prior for s in r.get("usage_steps", [])}),
                 "external return not attributable once; hold kept", 409)
@@ -230,7 +233,14 @@ def turn(db, team, key, sid, packet):
     # Bank may not submit without this one-shot closure. Only it owns provider transport.
     grant = _verified_window(db, team)
     def before_send():
-        start_for_transport(db, team, key, sid, packet)
+        before_send.booking_ref = start_for_transport(db, team, key, sid, packet)
+    from . import native_dsh_interruption
+    from .dsh_sdk_pipe import DshUnavailable
+    def on_prompt_ack(received_sid, mid):
+        require(received_sid == sid, "foreign DSH prompt acknowledgement", 403)
+        native_dsh_interruption.prompt_ack(db, team, key, sid, packet, mid)
+    before_send.observation_token = object()  # No prompt, DB handle, capability or grant in the stored token.
+    before_send.on_prompt_ack = on_prompt_ack
     try:
         reply = team.client.turn_metered(sid, packet, sdk_output_tokens=grant["limits"]["sdk_requested_output_max"],
                                          before_send=before_send)
@@ -241,6 +251,9 @@ def turn(db, team, key, sid, packet):
             # Only the service-side CAS, not a provider error message, proves it was never sent.
             require(row["phase"] == "QUEUED", "external request may have started; hold kept", 409)
             db.update("settings", row["setting_id"], {"phase": "NEVER_SENT"}, expected_version=row["version"])
+        raise
+    except DshUnavailable:
+        native_dsh_interruption.record(db, team, key, sid, packet, before_send)
         raise
     except TurnFailure:
         require(False, "external model outcome unverified; hold kept", 409)

@@ -15,6 +15,9 @@ from uuid import uuid4
 
 class DshUnavailable(RuntimeError):
     """Invalid, unavailable, or disputed transport. Do not automatically replay a turn."""
+    def __init__(self, message, *, code="EVIDENCE_REJECTED"):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -123,7 +126,7 @@ class PrivateDshPipe:
     async def _request(self, method, params, *, notify, deadline):
         async with self._call_lock:
             if not self.live():
-                raise DshUnavailable("private DSH transport unavailable")
+                raise DshUnavailable("private DSH transport unavailable", code="PIPE_CLOSED")
             self._seq += 1
             ident = self._seq
             try:
@@ -132,8 +135,16 @@ class PrivateDshPipe:
                                                        "params": params}, allow_nan=False).encode() + b"\n")
                     await self._proc.stdin.drain()
                     for _ in range(8192):
-                        line = await self._proc.stdout.readline()
-                        frame = json.loads(line.decode("utf-8"), object_pairs_hook=_pairs)
+                        try:
+                            line = await self._proc.stdout.readline()
+                        except (ValueError, asyncio.LimitOverrunError):
+                            raise DshUnavailable("native SDK frame exceeded stream limit", code="FRAME_LIMIT") from None
+                        if not line:
+                            raise DshUnavailable("native SDK stdout ended", code="STDOUT_EOF")
+                        try:
+                            frame = json.loads(line.decode("utf-8"), object_pairs_hook=_pairs)
+                        except (ValueError, RecursionError):
+                            raise DshUnavailable("invalid SDK frame encoding", code="FRAME_DECODING") from None
                         if not isinstance(frame, dict) or frame.get("jsonrpc") != "2.0":
                             raise DshUnavailable("invalid native SDK envelope")
                         if "method" in frame:
@@ -143,16 +154,28 @@ class PrivateDshPipe:
                                 raise DshUnavailable("unexpected native SDK request")
                             notify(frame["method"], frame.get("params", {}))
                             continue
-                        if (type(frame.get("id")) is not int or frame["id"] != ident or
-                                "error" in frame or "result" not in frame):
-                            raise DshUnavailable("invalid or unsuccessful native SDK response")
+                        if type(frame.get("id")) is not int or frame["id"] != ident:
+                            raise DshUnavailable("invalid SDK response correlation", code="RESPONSE_CORRELATION")
+                        if isinstance(frame.get("error"), dict) and "result" not in frame:
+                            raise DshUnavailable("SDK reported RPC error", code="SDK_RPC_ERROR")
+                        if "error" in frame or "result" not in frame:
+                            raise DshUnavailable("invalid SDK response envelope", code="FRAME_SCHEMA")
                         return frame["result"]
-                    raise DshUnavailable("excessive native SDK notifications")
+                    raise DshUnavailable("excessive native SDK notifications", code="NOTIFICATION_LIMIT")
             except BaseException as exc:
+                exited_before_close = self._proc.returncode is not None
                 await self.close()
-                if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError, DshUnavailable)):
+                if isinstance(exc, DshUnavailable):
+                    exc.exited_before_local_close = exited_before_close
                     raise
-                raise DshUnavailable("private DSH exchange interrupted; outcome unknown") from None
+                if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
+                    raise
+                code = ("LOCAL_DEADLINE" if isinstance(exc, TimeoutError) else
+                        "PIPE_IO" if isinstance(exc, OSError) else
+                        "FRAME_SCHEMA" if isinstance(exc, (KeyError, TypeError, AttributeError)) else "UNKNOWN")
+                failure = DshUnavailable("private DSH exchange interrupted; outcome unknown", code=code)
+                failure.exited_before_local_close = exited_before_close
+                raise failure from None
 
     async def probe(self, *, provider, model, reasoning_effort, timeout=60):
         """One isolated, content-free native call. Returns metadata only, no business mutation.
@@ -283,9 +306,17 @@ class _ProbeEvents:
             # Never inspect, return, or log the semantic content of the model's message.
             self.messages.append((data.get("turn"), _tokens(data.get("usage"))))
         elif kind == "turn/end":
-            if (self.end_turn is not None or type(data.get("turn")) is not int or
-                    data["turn"] != self.start_turn or data.get("reason", {}).get("kind") != "completed"):
+            if self.end_turn is not None or type(data.get("turn")) is not int or data["turn"] != self.start_turn:
                 raise DshUnavailable("native turn did not complete uniquely")
+            reason = data.get("reason")
+            if not isinstance(reason, dict) or reason.get("kind") != "completed":
+                # A native error event is evidence the SDK reported failure, not an
+                # invoice, a proven network fault, or proof no provider call happened.
+                terminal_codes = {"error":"HOST_REPORTED_ERROR","aborted":"HOST_ABORTED","blocked":"HOST_BLOCKED",
+                                  "max-tokens":"HOST_OUTPUT_LIMIT","interrupted":"HOST_INTERRUPTED","forked":"HOST_FORKED"}
+                kind = reason.get("kind") if isinstance(reason,dict) else None
+                code = terminal_codes.get(kind,"EVIDENCE_REJECTED") if isinstance(kind,str) else "EVIDENCE_REJECTED"
+                raise DshUnavailable("native turn did not complete uniquely", code=code)
             self.end_turn = data.get("turn")
 
     def receipt(self, version, mid):
