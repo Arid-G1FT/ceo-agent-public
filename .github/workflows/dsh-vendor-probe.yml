@@ -1,0 +1,73 @@
+name: One explicitly requested vendor qualification
+on:
+  push:
+    branches:
+      - 'ops/dsh-qualify-v030rc5/*'
+permissions:
+  contents: read
+concurrency:
+  group: dsh-vendor-qualification-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'Arid-G1FT/ceo-agent-public' &&
+      github.repository_id == '1507214110' && github.repository_owner_id == '172525650' &&
+      github.actor_id == '172525650' && github.actor == 'Arid-G1FT' &&
+      github.triggering_actor == github.actor && github.run_attempt == '1' &&
+      github.event_name == 'push' && github.ref_type == 'branch' &&
+      github.ref_name == format('ops/dsh-qualify-v030rc5/{0}', github.sha) &&
+      github.event.repository.fork == false && github.event.repository.private == false &&
+      github.event.created == true && github.event.forced == false && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      CEO_REVIEWED_VENDOR_SOURCE: 7d5cbb4bacb5dfe4569ace301e346d28fda7d414
+    steps:
+      - name: Check exact runner and that this source has no previous qualification run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or
+              $env:GITHUB_WORKFLOW_REF -cne ("Arid-G1FT/ceo-agent-public/.github/workflows/dsh-vendor-probe.yml@" + $env:GITHUB_REF)) {
+            throw 'Unverified hosted workflow context'
+          }
+          $branch=[Uri]::EscapeDataString($env:GITHUB_REF_NAME)
+          $uri='https://api.github.com/repos/Arid-G1FT/ceo-agent-public/actions/runs?' +
+               "head_sha=$env:GITHUB_SHA&branch=$branch&event=push&per_page=100"
+          $currentVisible=$false
+          foreach ($try in 1..3) {
+            $r=Invoke-RestMethod -Uri $uri -MaximumRedirection 0 -TimeoutSec 15 -Headers @{Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+            if ($r.total_count -gt 100 -or $r.total_count -ne @($r.workflow_runs).Count) { throw 'Unverifiable public run history' }
+            $matches=@($r.workflow_runs | Where-Object { $_.path -ceq '.github/workflows/dsh-vendor-probe.yml' })
+            if (@($matches | Where-Object { [string]$_.id -cne $env:GITHUB_RUN_ID }).Count) { throw 'Previous qualification run; no replay' }
+            if ($matches.Count -eq 1 -and [string]$matches[0].id -ceq $env:GITHUB_RUN_ID -and
+                $matches[0].head_sha -ceq $env:GITHUB_SHA -and $matches[0].head_branch -ceq $env:GITHUB_REF_NAME -and
+                $matches[0].run_attempt -eq 1) { $currentVisible=$true; break }
+            Start-Sleep -Seconds 2
+          }
+          if (!$currentVisible) { throw 'Current run unavailable in public source; no vendor download' }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified GitHub commit for v4
+        with:
+          ref: 7d5cbb4bacb5dfe4569ace301e346d28fda7d414
+          persist-credentials: false
+          submodules: false
+      - id: inspection
+        name: Verify vendor source as data and write one constrained JSON report
+        shell: pwsh
+        run: |
+          python -m evaluation.dsh_vendor.hosted
+          exit $LASTEXITCODE
+      - name: Preserve only the public result, never the downloaded vendor or runner directory
+        if: >-
+          !cancelled() && (steps.inspection.outcome == 'success' || steps.inspection.outcome == 'failure')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # verified GitHub commit for v4
+        with:
+          name: vendor-qualification-summary-${{ github.run_id }}
+          path: ${{ runner.temp }}/ceo-vendor-qualification.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -59,3 +59,22 @@ def test_tiny_sanitized_report_only_and_no_repeat(tmp_path,monkeypatch,kind):
     assert [p.name for p in tmp_path.iterdir()]==[h.OUTPUT]
     with pytest.raises(q.Stop):h.perform(ENV,EVENT,SRC,dest)
     assert calls==[1]
+
+
+def test_optional_workflow_only_explicit_ref_and_small_public_proof():
+    from pathlib import Path
+    src=(Path(__file__).resolve().parents[2]/h.WORKFLOW).read_text()
+    assert "on:\n  push:\n    branches:\n      - 'ops/dsh-qualify-v030rc5/*'" in src
+    assert all(x not in src for x in ("workflow_dispatch:","pull_request:","pull_request_target:","tags:","secrets.","write-all","contents: write","id-token:","attestations:"))
+    for expected in ("github.event.before == '"+("0"*40)+"'", "github.event.after == github.sha","github.event.forced == false",
+                     "github.event.deleted == false","github.event.created == true","github.run_attempt == '1'",
+                     "github.repository_id == '"+h.REPO_ID+"'", "github.actor_id == '"+h.OWNER_ID+"'",
+                     "github.event.repository.fork == false","github.event.repository.private == false",
+                     "github.ref_name == format('ops/dsh-qualify-v030rc5/{0}', github.sha)","timeout-minutes: 25",
+                     "runs-on: windows-2025","persist-credentials: false","Previous qualification run; no replay"):
+        assert expected in src
+    pins=[ln.strip().split(": ",1)[1] for ln in src.splitlines() if ln.strip().startswith(("CEO_REVIEWED_VENDOR_SOURCE: ","ref: "))]
+    assert len(pins)==2 and pins[0]==pins[1] and h.exact_sha(pins[0])
+    assert "path: ${{ runner.temp }}/"+h.OUTPUT in src and src.count("actions/upload-artifact@")==1
+    assert src.count("uses:")==2 and "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" in src
+    assert "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" in src and "retention-days: 7" in src
