@@ -42,6 +42,22 @@ jobs:
         run: ./scripts/build_consent.ps1
       - name: Install test dependencies
         run: python -m pip install -r deploy/railway/requirements.txt pytest==9.2.0 httpx2==2.16.0 psutil==7.2.2
+      - name: Early native Windows venv and owner fixture (must execute, not skip)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP ("ceo-native-smoke-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+          $report = Join-Path $stage "result.xml"
+          $env:CEO_AGENT_DB = Join-Path $stage "default.sqlite3"
+          $case = "test_real_windows_readme_venv_uses_original_base_child_and_dedicated_store"
+          python -m pytest -q -rs -p no:cacheprovider --basetemp "$stage/test-tmp" --junitxml "$report" "tests/addendum/test_greenfield_launcher.py::$case"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$junit = Get-Content -LiteralPath $report -Raw -ErrorAction Stop
+          $cases = @($junit.SelectNodes('/testsuites/testsuite/testcase'))
+          if ($cases.Count -ne 1 -or $cases[0].GetAttribute("name") -ne $case -or $cases[0].SelectSingleNode("skipped|failure|error")) {
+            throw "Native Windows smoke must execute the single original test successfully."
+          }
       - name: Kernel, security, planning and host regressions
         run: python scripts/v2_check.py pr-gate -- python -m pytest -q tests/addendum tests/v2_kernel tests/v2_personal
       - name: Install plugin

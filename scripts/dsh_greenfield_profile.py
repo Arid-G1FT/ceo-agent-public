@@ -1,0 +1,78 @@
+"""Native local installer-only enrollment. A profile chooses binaries and a model route; it cannot spend."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from uuid import UUID, uuid4
+
+from scripts import local_kernel
+from services.control_plane import owner_runtime, windows_consent
+from services.control_plane.dsh_cold_scope import check,identity
+from services.control_plane.host_common import fingerprint
+
+KIND="DSH_FIRST_PARTY_INSTALLATION_ONLY_V1"
+
+
+def _path(key):
+    check(os.name=="nt" and str(UUID(key))==key and UUID(key).version==4,"original Windows installation id required")
+    root=Path(os.environ["LOCALAPPDATA"])/"CEO-Agent"/"dsh-first-party-v1"
+    check(root.is_absolute() and root.resolve()==root,"redirected owner installation directory")
+    return root/key/"profile.dpapi"
+
+
+def verify_files(cfg,presenter):
+    check(set(cfg)-{"python_venv"}=={"python_sha","program","program_sha","archive_sha","consent_sha","credential_home","key_env",
+                     "selected_model","effort","sdk_output_tokens"},"unsupported installed profile")
+    from scripts.dsh_greenfield_source import venv_spec
+    venv_spec(cfg)
+    from services.control_plane.native_direct_meter import ROUTE
+    model=cfg["selected_model"]
+    check(type(model) is dict and set(model)=={"id","name","input","reasoningEfforts"} and
+          (model["id"],cfg["effort"])==ROUTE[1:] and type(model["name"]) is str and 0<len(model["name"])<=128
+          and type(model["input"]) is list and bool(model["input"]) and set(model["input"])<={"text","image"}
+          and type(model["reasoningEfforts"]) is dict and model["reasoningEfforts"].get(cfg["effort"])==cfg["effort"]
+          and all(isinstance(k,str) and re.fullmatch("[a-z-]{1,32}",k) and
+                  (v is None or isinstance(v,str) and re.fullmatch("[a-z-]{1,32}",v)) for k,v in model["reasoningEfforts"].items())
+          and type(cfg["sdk_output_tokens"]) is int and 16<=cfg["sdk_output_tokens"]<=120000 and
+          isinstance(cfg["key_env"],str) and re.fullmatch("[A-Z][A-Z0-9_]{2,95}",cfg["key_env"]),
+          "only the installed non-secret provider metadata are accepted")
+    check(cfg["consent_sha"]==presenter and windows_consent.pinned(presenter),
+          "presenter must match the desktop installer's independently verified pin")
+    prog=Path(cfg["program"]); cred=Path(cfg["credential_home"])
+    check(cred.is_dir() and cred.is_absolute() and cred.resolve(strict=True)==cred,"official credential directory required")
+    for file,sha in ((prog,cfg["program_sha"]),(prog.parent/"resources/app.asar",cfg["archive_sha"]),
+                     (Path(sys.executable).resolve(strict=True),cfg["python_sha"])):
+        identity(file)
+        with file.open("rb") as handle:
+            check(re.fullmatch("[a-f0-9]{64}",sha) and hashlib.file_digest(handle,"sha256").hexdigest()==sha,
+                  "installed source does not match an independently enrolled pin")
+
+
+def enroll(cfg, *, build, presenter_sha):
+    """One-time authenticated enrollment by the native installer. Never prompts from HTTP or from mere startup."""
+    local_kernel.verify_release(local_kernel.ROOT,build)
+    verify_files(cfg,presenter_sha)
+    key=str(uuid4());dest=_path(key)
+    terms=dict(kind=KIND,id=key,build=build,installation=cfg,authority="NONE")
+    # Does not display or read API key values. No project, spending or execution is authorized.
+    windows_consent.request(presenter_sha,"登记本机 DSH 安装（不启动项目、不付费）",
+        "只固定列出的解释器、宿主、模型及发行版；项目范围及任何 API 费用须另行核准。\r\n"+
+        json.dumps(terms,ensure_ascii=False,sort_keys=True))
+    verify_files(cfg,presenter_sha);local_kernel.verify_release(local_kernel.ROOT,build)
+    owner_runtime._private_dir(dest.parent)
+    blob=owner_runtime._crypt(json.dumps({**terms,"digest":fingerprint(terms)},sort_keys=True).encode())
+    with dest.open("xb") as out: out.write(blob);out.flush();os.fsync(out.fileno())
+    return key
+
+
+def load(key,build):
+    path=_path(key)
+    raw=owner_runtime._read_file(path)
+    t=json.loads(owner_runtime._crypt(raw,decrypt=True)); stamp=t.pop("digest")
+    check(t.keys()=={"kind","id","build","installation","authority"} and
+          (t["kind"],t["id"],t["build"],t["authority"],stamp)==(KIND,key,build,"NONE",fingerprint(t)),
+          "wrong or changed first-party enrollment")
+    verify_files(t["installation"],t["installation"]["consent_sha"])
+    return t["installation"]
