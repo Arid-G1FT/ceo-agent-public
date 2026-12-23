@@ -26,7 +26,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-      CEO_PSF_SOURCE: e5d62de21b03a01c66c13f47c51a9124d45739bb
+      CEO_PSF_SOURCE: a741923d30d352bab4b9e14ff457fc8c957d82fa
     steps:
       - name: Check exact runner and that this source has no previous qualification run
         shell: pwsh
@@ -54,7 +54,7 @@ jobs:
           if (!$currentVisible) { throw 'Current run unavailable in public source; no vendor download' }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # verified GitHub commit for v4
         with:
-          ref: e5d62de21b03a01c66c13f47c51a9124d45739bb
+          ref: a741923d30d352bab4b9e14ff457fc8c957d82fa
           persist-credentials: false
           submodules: false
       - id: inspection
