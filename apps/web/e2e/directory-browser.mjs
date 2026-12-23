@@ -1,5 +1,6 @@
 import {chromium,expect} from '@playwright/test';
 import assert from 'node:assert/strict';
+import { auditPrimaryContrast } from './warroom-contrast.mjs';
 const f=JSON.parse(process.env.DIRECTORY_FIXTURE || '{}');
 if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(f.url)) throw Error('isolated loopback fixture required');
 const ctx=await chromium.launch({headless:true});
@@ -9,6 +10,18 @@ try {
   page.on('request',r=>{if(r.method()==='POST') writes.push(new URL(r.url()).pathname)});
   const url=(path)=>f.url+path, listing='/workspace/directory', inbox=()=>page.goto(url(listing+'?view=inbox'));
   const row=(id)=>page.locator('article[data-project="'+id+'"]');
+  async function auditAllThemes(button){
+    await expect(button).toBeEnabled();
+    for(const theme of ['spider','ops','ops-dark']){
+      await page.getByLabel('工作台主题').selectOption(theme);
+      await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme',theme);
+      await auditPrimaryContrast(page);
+      await button.hover();
+      await auditPrimaryContrast(page);
+    }
+    await page.getByLabel('工作台主题').selectOption('spider');
+  }
+
   await page.goto(url('/briefing'));
   await page.getByRole('link',{name:/DIRECTORY/i}).click();
   await expect(row(f.a).getByRole('link',{name:/答复原问题/})).toBeVisible();
@@ -73,6 +86,7 @@ try {
   const generic='/delivery?'+new URLSearchParams({project:f.ordinary,focus:'asset',id:f.ordinary_asset,round:''});
   await page.goto(url(generic)); await expect(page.getByRole('heading',{name:'ordinary-record.md'})).toBeVisible();
   await expect(page.locator('a[download]')).toHaveCount(1); // Existing ordinary route; never click it.
+  await auditAllThemes(page.locator('a[download]'));
   await page.goto(url(old)); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
   await expect(page.getByRole('link',{name:/下载/})).toHaveCount(0);
   await page.goto(url(listing+'?view=assets'));
@@ -95,6 +109,7 @@ try {
   await unlock.click();
   await expect(page.locator('select:disabled').filter({has:page.locator('option[value="'+f.manager+'"]')})).toHaveValue(f.manager);
   await page.getByRole('textbox',{name:'要问的问题'}).fill('Question for B only');
+  await auditAllThemes(page.getByRole('button',{name:'提交问题'}));
   await page.getByRole('button',{name:'提交问题'}).click();
   await expect(page.getByText('Question for B only',{exact:true})).toBeVisible();
   await inbox();
@@ -105,6 +120,7 @@ try {
   await remind.click(); await expect(remind).toBeDisabled();
   await inbox(); const choice=await row(f.x).getByRole('link',{name:/Local choice/}).getAttribute('href');
   await row(f.x).getByRole('link',{name:/Local choice/}).click();
+  await auditAllThemes(page.getByRole('button',{name:/批准并恢复/}));
   await page.getByRole('button',{name:'拒绝',exact:true}).click();
   await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
   await page.goto(url(choice)); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();

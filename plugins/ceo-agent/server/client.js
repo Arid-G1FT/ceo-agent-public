@@ -27,7 +27,7 @@ export async function workbenchPanel(project, base = 'http://127.0.0.1:8000', re
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
   if (!/^http:\/\/(127\.0\.0\.1|localhost):8000\/?$/.test(base) || (project !== undefined && !uuid.test(project))) return unavailable
   const ui = 'http://127.0.0.1:7100'
-  const url = ui + '/chat' + (project ? '?project=' + project : '')
+  const url = ui + '/workspace/display' + (project ? '?project=' + project : '')
   const options = { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(3500),
     headers: { 'X-Workbench-View': 'read' } }
   async function load(url, html = false) {

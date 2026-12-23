@@ -11,21 +11,10 @@ import { PersonalAgentPage } from './personal/PersonalAgentPage';
 import { Engineering, RegisterProject, type Draft } from './Engineering';
 import './styles.css';
 
+import { WarroomBrand, WarroomNavigation, WarroomShell, ThemeSelect, displayPath, officePath } from './display/WarroomShell';
 const Office = lazy(() => import('./office/OfficePage'));
 const Display = lazy(() => import('./display/DisplayPage'));
-const displayPath = '/workspace/display';
-const officePath = '/workspace/office';
 
-const paths = [
-  { to: '/chat', label: '对话', en: 'CHAT', icon: '↗' },
-  { to: '/briefing', label: '简报', en: 'BRIEFING', icon: '≡' },
-  { to: '/decisions', label: '待我决策', en: 'DECISIONS', icon: '◇' },
-  { to: '/delivery', label: '可信交付', en: 'DELIVERY', icon: '▣' },
-  { to: '/workspace/organization', label: '工作台', en: 'WORKSPACE', icon: '⌘' },
-  { to: displayPath, label: '作战大屏', en: 'DISPLAY', icon: '◎' },
-  { to: officePath, label: '办公室', en: 'OFFICE', icon: '▤' },
-  { to: directoryPath, label: '项目目录', en: 'DIRECTORY', icon: '⊞' },
-];
 
 const statusLabels: Record<string, string> = {
   DRAFT: '草稿', PLANNING: '规划中', ACTIVE: '活跃', PAUSED: '已暂停', COMPLETED: '已完成', CANCELLED: '已取消',
@@ -202,10 +191,7 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
   return <>
     <a className="skip-link" href="#main-content">跳到主要内容</a>
     <header className="topbar">
-      <NavLink to="/briefing" className="brand" aria-label="CEO Agent 控制台首页">
-        <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
-        <span><strong>CEO<span>/</span>AGENT</strong><small>LOCAL CONTROL PLANE</small></span>
-      </NavLink>
+      <WarroomBrand project={projectId}/>
       <div className="project-select-wrap">
         <span className="eyebrow">当前项目</span>
         <select aria-label="当前项目" value={projectId} onChange={(event) => setProjectId(event.target.value)} disabled={!projects.length}>
@@ -217,17 +203,10 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
         <span className={`connection ${connection}`}><span aria-hidden="true" />{connection === 'live' ? '实时连接' : connection === 'offline' ? '连接中断' : connection === 'connecting' ? '正在连接' : '等待项目'}</span>
         <span className="sync-time">{lastSync ? `同步 ${formatDate(lastSync)}` : '本地模式'}</span>
       </div>
+      <ThemeSelect/>
       <button className="menu-button icon-button" aria-label={menuOpen ? '关闭导航' : '打开导航'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '×' : '☰'}</button>
     </header>
-    <nav className={`main-nav ${menuOpen ? 'is-open' : ''}`} aria-label="主导航">
-      <div className="nav-inner">
-        {paths.map((item, index) => <NavLink key={item.to} to={`${item.to}${projectId && item.to!==directoryPath ? `?project=${encodeURIComponent(projectId)}` : ''}`} className={({ isActive }) => isActive || (item.to === '/workspace/organization' && location.pathname.startsWith('/workspace') && location.pathname!==directoryPath) ? 'nav-link active' : 'nav-link'}>
-          <span className="nav-index">0{index + 1}</span><span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.label}<small>{item.en}</small></span>
-          {item.to === '/decisions' && pendingCount > 0 && <span className="nav-count" aria-label={`${pendingCount} 条待决策`}>{pendingCount}</span>}
-        </NavLink>)}
-      </div>
-      <span className="environment"><span aria-hidden="true">⌁</span> 127.0.0.1 <b>LOCAL</b></span>
-    </nav>
+    <WarroomNavigation project={projectId} pending={pendingCount} open={menuOpen}/>
   </>;
 }
 
@@ -520,12 +499,16 @@ function EmptyProject() {
 }
 
 export default function App() {
-  const { pathname } = useLocation();
-  if (pathname === displayPath) return <Suspense fallback={<main role="status">正在打开作战大屏…</main>}><Display /></Suspense>;
-  if (pathname === officePath) return <Suspense fallback={<main role="status">正在打开办公室…</main>}>
-    <Office />
-  </Suspense>;
-  return <Console />;
+  const { pathname, search } = useLocation();
+  if (pathname === '/') {const project=new URLSearchParams(search).get('project');return <Navigate replace to={displayPath+(project?'?'+new URLSearchParams({project}):'')}/>;}
+  if (pathname === displayPath) return <WarroomShell><Suspense fallback={<main role="status">正在打开作战大屏…</main>}><Display /></Suspense></WarroomShell>;
+  if (pathname === officePath) return <WarroomShell><OfficeRoute/></WarroomShell>;
+  return <WarroomShell><Console /></WarroomShell>;
+}
+
+function OfficeRoute(){
+  const [params]=useSearchParams();
+  return <><div className="warroom-route-header"><WarroomBrand project={params.get('project')||''}/><ThemeSelect/></div><WarroomNavigation project={params.get('project')||''}/><Suspense fallback={<main role="status">正在打开办公室…</main>}><Office /></Suspense></>;
 }
 
 // A directory URL identifies a requested object, never its authority or project type.
@@ -572,7 +555,6 @@ function Console() {
     {connection === 'offline' && <div className="connection-banner" role="status">实时事件连接已中断，正在自动重连；页面不会把缓存数据标记为实时。</div>}
     <main id="main-content" tabIndex={-1}>
       {!missing && !projectsQuery.error && <Routes>
-        <Route path="/" element={<Navigate to="/briefing" replace />} />
         <Route path="/chat" element={<>{engineering}{release && <RegisterProject />}<PersonalAgentPage /><NavLink className="button secondary" to="/projects/new">高级项目创建</NavLink></>} />
         <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} projectsLoading={projectsQuery.isLoading} />} />
         <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage projectId={projectId} project={project} events={events} connection={connection} />} />
@@ -581,7 +563,7 @@ function Console() {
         <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId}/>} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />
         <Route path="/workspace/:section" element={<WorkspacePage />} />
-        <Route path="*" element={<Navigate to="/briefing" replace />} />
+        <Route path="*" element={<Navigate to={displayPath} replace />} />
       </Routes>}
     </main>
     <footer className="app-footer"><span>CEO AGENT <b>V2</b></span><span>{release ? `本机 Kernel · ${release.content.slice(0, 12)}` : '本地可用版 · 非生产环境'}</span><span>状态来自服务端，不由界面推断</span></footer>

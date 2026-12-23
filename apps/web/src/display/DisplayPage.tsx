@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams, NavLink } from 'react-router-dom';
+import { useSearchParams, NavLink, useNavigate } from 'react-router-dom';
 import { inaccessible, readFile, readProjects, type FileData } from '../office/records';
 import { emptyDisplay, projectDisplay, type DisplaySnapshot } from './snapshot';
 import vendor from './cyberdaddy-v2.html?raw';
 import scriptUrl from './cyberdaddy-v2.js?url';
 import './display.css';
+import { available, href, token } from '../directory/model';
+import { destination, managerDestination, isTheme, useWarroomTheme, ThemeSelect, WarroomBrand, WarroomNavigation } from './WarroomShell';
 
 type Detail = { kind: 'task' | 'agent' | 'event'; id: string };
 const readOnly = { networkMode:'always', retry:false, gcTime:0, refetchOnWindowFocus:false, refetchOnReconnect:false } as const;
@@ -19,6 +21,9 @@ const frameHtml = (live:boolean) => {
 
 export default function DisplayPage(){
   const [params,setParams] = useSearchParams();
+  const navigate=useNavigate();
+  const {theme,choose}=useWarroomTheme();
+  const themeRef=useRef(theme);themeRef.current=theme;
   const queryClient=useQueryClient();
   const [demo,setDemo]=useState(false);
   const [rechecking,setRechecking]=useState(false);
@@ -66,6 +71,8 @@ export default function DisplayPage(){
     : file.data?.project.project_id===id ? projectDisplay(file.data)
     : emptyDisplay();
   latest.current=snapshot;
+  function sendTheme(){if(demo)return;frame.current?.contentWindow?.postMessage({type:'ceo-warroom-set-theme',theme:themeRef.current},'*');}
+  useEffect(()=>{sendTheme();},[theme]);
   function send(){
     if(!demo) frame.current?.contentWindow?.postMessage({type:'ceo-display-snapshot',snapshot:latest.current},'*');
   }
@@ -81,8 +88,18 @@ export default function DisplayPage(){
   useEffect(()=>{setDetail(null);setDetailOpen(false);},[id,demo]);
   useEffect(()=>{
     function receive(e:MessageEvent){
-      if(e.source!==frame.current?.contentWindow||e.origin!=='null'||demo) return;
-      if(e.data?.type==='ceo-display-ready'){send();return;}
+      if(e.source!==frame.current?.contentWindow||e.origin!=='null') return;
+      if(e.data?.type==='ceo-display-ready'){sendTheme();send();return;}
+      if(demo)return;
+      if(e.data?.type==='ceo-warroom-theme'&&isTheme(e.data.theme)){choose(e.data.theme);return;}
+      // Fixed visual navigation only: no URLs, IDs, methods, payloads, or authority from the sandbox.
+      if(e.data?.type==='ceo-warroom-route'){
+        if(Object.keys(e.data).sort().join(',')!=='route,type')return;
+        const target=destination(e.data.route,latest.current.state==='fresh'?id:'');
+        // Project-scoped navigation must not silently select another project when stale or denied.
+        if(target&&(latest.current.state==='fresh'||e.data.route==='projects'))navigate(target);
+        return;
+      }
       const d=e.data as Partial<Detail>&{type?:string};
       const s=latest.current;
       if(d.type!=='ceo-display-select'||s.state!=='fresh'||typeof d.id!=='string')return;
@@ -93,7 +110,7 @@ export default function DisplayPage(){
       }
     }
     window.addEventListener('message',receive); return ()=>window.removeEventListener('message',receive);
-  },[demo,id]);
+  },[demo,id,navigate]);
   useEffect(()=>{
     if(detailOpen&&!dialog.current?.open)dialog.current?.showModal();
     else if(!detailOpen&&dialog.current?.open)dialog.current.close();
@@ -110,13 +127,24 @@ export default function DisplayPage(){
   const t=detail?.kind==='task'?snapshot.tasks.find(x=>x.id===detail.id):undefined;
   const e=detail?.kind==='event'?snapshot.events.find(x=>x.id===detail.id):undefined;
   const base=id?'?project='+encodeURIComponent(id):'';
+  // Use the original directory's current-round focus verifier when an exact active
+  // engineering order can be opened. Closed/archived tasks stay evidence only.
+  const draft=snapshot.state==='fresh'?file.data?.draft:undefined;
+  const managerLink=managerDestination(draft,id);
+  const orderFocus=t&&draft?{kind:'order',project:id,id:t.id,round:token(draft)}:undefined;
+  const taskLink=orderFocus&&draft&&available(draft,orderFocus)?href(id,'order',orderFocus.id,orderFocus.round)
+    :'/briefing'+base+(t&&!project?.engineering?'&task='+encodeURIComponent(t.id):'');
+
   const status=demo?'DEMO · 模拟数据，不是 Kernel 状态':snapshot.state==='fresh'
     ? 'Kernel 只读快照 · 核实 '+new Date(snapshot.checked!).toLocaleTimeString('zh-CN',{hour12:false})
     : snapshot.state==='stale'?'状态陈旧 / 连接失败，最后核实 '+(snapshot.checked?new Date(snapshot.checked).toLocaleTimeString():'—')
     : snapshot.state==='denied'?'项目不可访问 / 权限未核实':snapshot.state==='empty'?'暂无项目':'正在核实 Kernel 状态';
-  return <main className="ceo-display-page">
+  return <main className="ceo-display-page" id="main-content" tabIndex={-1}>
+    <a className="skip-link" href="#warroom-visual">跳到主要内容</a>
+    <div className="warroom-route-header"><WarroomBrand project={id}/><ThemeSelect/></div>
+    <WarroomNavigation project={id}/>
     <header className="ceo-display-toolbar">
-      <NavLink to={'/briefing'+base}>← 返回工作台</NavLink>
+      <NavLink to={'/briefing'+base}>← 返回工作台 · 项目简报</NavLink>
       <label>项目 <select aria-label="大屏项目" value={id} onChange={e=>pick(e.target.value)} disabled={demo||inaccessible(list.error)}>
         {!project&&<option value={id}>{id?'当前项目不可用':'暂无项目'}</option>}
         {projects.map(p=><option value={p.project_id} key={p.project_id}>{p.title}</option>)}
@@ -129,8 +157,8 @@ export default function DisplayPage(){
       <button type="button" onClick={()=>{setDetail(null);setDetailOpen(true);}} disabled={demo||snapshot.state!=='fresh'}>全部记录</button>
       <output className={'ceo-display-source '+snapshot.state} role={snapshot.state==='denied'||snapshot.state==='stale'?'alert':'status'}>{status}</output>
     </header>
-    <iframe key={(demo?'demo':'kernel')+id+(snapshot.state==='denied'?'/denied':'')} ref={frame} title={demo?'Cyber Daddy v2 original simulation':'Cyber Daddy v2 Kernel read-only display'}
-      srcDoc={frameHtml(!demo)} sandbox="allow-scripts" allowFullScreen onLoad={send} className="ceo-display-frame"/>
+    <iframe id="warroom-visual" key={(demo?'demo':'kernel')+id+(snapshot.state==='denied'?'/denied':'')} ref={frame} title={demo?'Cyber Daddy v2 original simulation':'Cyber Daddy v2 Kernel read-only display'}
+      srcDoc={frameHtml(!demo)} sandbox="allow-scripts" allowFullScreen onLoad={()=>{sendTheme();send();}} className="ceo-display-frame"/>
     <footer className="ceo-display-footer">Visual design: Cyber Daddy / 赛博老爸 · MIT v2.0.0 · CEO Agent 数据适配 ·
       {demo?' 模拟演示':' 所有实际数据取自 Kernel；未知指标不估算；动画暂停不暂停项目'}
     </footer>
@@ -149,7 +177,13 @@ export default function DisplayPage(){
       {!a&&!t&&!e&&<><h2>职责</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>setDetail({kind:'agent',id:x.id})}>{x.title}</button>)}
         <h2>工单</h2>{snapshot.tasks.map(x=><button key={x.id} onClick={()=>setDetail({kind:'task',id:x.id})}>{x.title} · {x.status}</button>)}
         <h2>事件</h2>{snapshot.events.map(x=><button key={x.id} onClick={()=>setDetail({kind:'event',id:x.id})}>{x.time} · {x.type}</button>)}</>}
-      <p><NavLink to={'/workspace/office'+base+(base?'&':'?')+'page=project'}>查看完整项目及工单</NavLink> · <NavLink to={'/decisions'+base}>前往原授权入口</NavLink></p>
+      <div className="warroom-detail-actions">
+        <NavLink to={taskLink}>查看完整项目及工单</NavLink>
+        <NavLink to={'/decisions'+base}>前往原授权入口</NavLink>
+        {managerLink?<NavLink to={managerLink}>本项目负责人对话</NavLink>:
+          <span className="muted">本项目负责人专属对话入口尚未核实；<NavLink to={'/briefing'+base}>核对项目联络</NavLink></span>}
+        <NavLink to={'/delivery'+base}>交付与证据</NavLink>
+      </div>
     </dialog>
   </main>
 }
