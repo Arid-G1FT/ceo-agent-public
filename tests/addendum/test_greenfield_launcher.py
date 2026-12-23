@@ -221,41 +221,10 @@ def test_real_windows_readme_venv_uses_original_base_child_and_dedicated_store(t
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     spec=source.Venv(base,cfg,digest(base),digest(cfg))
     rr=first_instance(tmp_path/"project","synthetic");db=Path(rr["database"]);layout.make(db)
-    # A CI service account can create a file with a default group owner. This test
-    # needs a genuinely account-owned file, never a production exception for one.
-    assert db==tmp_path/"project"/"kernel.sqlite3" and db.resolve(strict=True)==db and db.stat().st_nlink==1
-    before_id=identity(db)
+    # Set up a genuinely owner-matched disposable file, not a substitute owner check.
+    from tests.addendum._greenfield_fixture_owner import prepare_disposable_db
     assert rr["authority"]=="NONE" and not Store(db).list("tasks")
-    system=Path(os.environ["SYSTEMROOT"])/"System32"
-    # Query only this test file. Keep SIDs and ACL contents out of all CI output.
-    # PowerShell is used only to read standard Windows account/file metadata.
-    reader=str(system/"WindowsPowerShell/v1.0/powershell.exe")
-    query=("$ErrorActionPreference='Stop';"
-           "$f=Get-Item -LiteralPath $env:CEO_TEST_NEW_DATABASE;"
-           "$acl=Get-Acl -LiteralPath $f.FullName;"
-           "$user=[Security.Principal.WindowsIdentity]::GetCurrent().User;"
-           "$fixed=[IO.DriveInfo]::new($f.PSDrive.Root).DriveType -eq [IO.DriveType]::Fixed;"
-           "[Console]::WriteLine(($fixed.ToString()+','+$user.Equals($acl.GetOwner("
-           "[Security.Principal.SecurityIdentifier])).ToString()+','+$user.Value));"
-           "[Console]::Write($acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access))")
-    def fixture_owner():
-        import re
-        proc=subprocess.run([reader,"-NoLogo","-NoProfile","-NonInteractive","-Command",query],
-                            env={**os.environ,"CEO_TEST_NEW_DATABASE":str(db)},capture_output=True)
-        line,sep,dacl=proc.stdout.partition(b"\n");m=re.fullmatch(rb"(True|False),(True|False),(S-1-[0-9-]+)",line.strip())
-        if proc.returncode or not (sep and dacl and m):pytest.fail("could not inspect disposable Windows file owner/DACL")
-        return m[1]==b"True",m[2]==b"True",m[3].decode("ascii"),hashlib.sha256(dacl).digest()
-    fixed,before,sid,original_dacl=fixture_owner()
-    if not fixed:pytest.fail("disposable test DB requires a local fixed volume")
-    if not before:
-        # No group allowance, grants, privilege changes, inheritance or recursive edits.
-        # /setowner on this fresh synthetic file only; never a product recovery action.
-        rc=subprocess.run([str(system/"icacls.exe"),str(db),"/setowner","*"+sid],
-                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
-        if rc:pytest.fail("could not prepare the disposable database for the current CI account")
-    fixed,after,_,final_dacl=fixture_owner();unchanged=original_dacl==final_dacl
-    print(f"disposable owner: local_fixed={fixed} same_user_before={before} same_user_after={after} dacl_unchanged={unchanged}")
-    assert fixed and after and unchanged and identity(db)==before_id
+    prepare_disposable_db(db, tmp_path)
     assert owner_return.windows_interactive_file_owner(db,interactive=False), "native physical file-owner check failed"
     entry=Path(__file__).resolve().with_name("_greenfield_windows_venv.py")
     argv=[str(interpreter),"-I","-B",str(entry)]
@@ -321,3 +290,38 @@ def test_venv_layout_only_accepts_receipted_immediate_base_with_original_argumen
     with monkeypatch.context() as m:
         m.setattr(direct,"net_connections",host.net_connections)
         with pytest.raises(Ineligible):verify()
+
+
+@pytest.mark.parametrize(("states","writes","error"),[
+    ([(True,b"a"),(True,b"a")],0,None),
+    ([(False,b"a"),(True,b"a")],1,None),
+    ([(False,b"a"),(False,b"a")],1,"different Windows file owner"),
+    ([(True,b"a"),(True,b"b")],0,"DACL changed"),
+    ([(False,b"a"),(True,b"b")],1,"DACL changed"),
+])
+def test_disposable_fixture_checks_real_postconditions_without_retry(states,writes,error):
+    # Portable decision policy only; it deliberately cannot stand in for the Windows test.
+    from tests.addendum._greenfield_fixture_owner import ensure_account_owner
+    observations=iter(states); calls=[]
+    run=lambda:ensure_account_owner(lambda:next(observations),lambda:calls.append("one"))
+    if error:
+        with pytest.raises(RuntimeError,match=error):run()
+    else:
+        assert run()==(states[0][0],True)
+    assert len(calls)==writes and list(observations)==[]
+
+
+def test_disposable_fixture_refuses_unrelated_file_before_any_native_access(tmp_path):
+    from tests.addendum._greenfield_fixture_owner import prepare_disposable_db
+    unrelated=tmp_path/"ordinary.sqlite";unrelated.write_bytes(b"unrelated")
+    with pytest.raises(ValueError,match="only the new test database"):prepare_disposable_db(unrelated,tmp_path)
+    assert unrelated.read_bytes()==b"unrelated"
+
+
+def test_disposable_fixture_propagates_denied_owner_change_without_retry():
+    from tests.addendum._greenfield_fixture_owner import ensure_account_owner
+    ops=[]
+    def snap():ops.append("snapshot");return False,b"dacl"
+    def denied():ops.append("set-owner");raise PermissionError("denied")
+    with pytest.raises(PermissionError):ensure_account_owner(snap,denied)
+    assert ops==["snapshot","set-owner"]
