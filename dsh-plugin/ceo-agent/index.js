@@ -1,4 +1,5 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { attachNativeObservation } from './l1-native-events.js'
 import { runHelper } from './client.js'
 import { createCloudProjectClient } from './cloud-project.js'
 import { managedBranches, runtimeInvoker } from './routing.js'
@@ -18,7 +19,7 @@ function cardTitle(name, args) {
   if (name === 'ceo_agent_open_dashboard') return '云工作台'
 }
 
-function tool(name, description, parameters, command, timeoutMs = 25000, runCloud, branches) {
+function tool(name, description, parameters, command, timeoutMs = 25000, runCloud, branches, nativeObservation) {
   const longRunning = timeoutMs > 25000
   const listMetadata = name === 'ceo_agent_decisions' || name === 'ceo_agent_artifacts' ? new WeakMap() : null
   return defineTool({
@@ -69,6 +70,7 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
     },
     timeoutMs,
     async execute(args, exec) {
+      if (name === 'ceo_agent_host' && args.action === 'l1-native-events') return nativeObservation(args, exec)
       if (name === 'ceo_agent_coordinator' && args.action.startsWith('draft-')) {
         throw new Error('Local draft dispatch is Codex only')
       }
@@ -119,6 +121,7 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
 
 export function apply(ctx, config = {}) {
   const legacy = config.legacy === true
+  const nativeObservation = attachNativeObservation(ctx, config.nativeObservations === true)
   const branches = config.managedRoutes === true ? managedBranches(ctx, runtimeInvoker(runHelper)) : null
   if (branches) {
     for (const { providers, adapter, offline = false } of config.managedAdapters ?? []) {
@@ -179,12 +182,12 @@ export function apply(ctx, config = {}) {
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
       ? 'V2 Personal Agent 持久对话与用户记忆；宿主模型生成回复，禁止隐式 Kimi 调用。'
-      : 'engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
+      : 'l1-native-events ({}) reads previous local native turn diagnostics only (opt-in); no authority. engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
       action: { type: 'string', required: true, description: branches && kind === 'host'
         ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
         : '冻结 V2 合同中的动作名' },
       payload: { type: 'string', default: '{}', description: 'V2 合同 JSON 对象字符串' },
-    }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches))
+    }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation))
   }
   const projectId = { type: 'string', required: true, description: '项目 UUID' }
   const target = { type: 'string', enum: ['local', 'cloud'], default: 'local',
