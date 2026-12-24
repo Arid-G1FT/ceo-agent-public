@@ -154,6 +154,30 @@ test('V2 coordinator and host use the actual Cordis Native tool pipeline', { tim
     assert.deepEqual(allDecisions.value, { items: [{ title: '原生合同传输', status: 'APPROVED' }] })
     assert.equal(allDecisions.meta.authority, 'LOCAL_KERNEL')
     assert.equal(allDecisions.meta.detail_url, undefined)
+    // The native model-facing payload guide makes both previously rejected shapes discoverable.
+    const guide = ctx.tools.get('ceo_agent_host').parameters.properties.payload.description
+    assert.match(guide, /identity: \{harness, provider_session_id, agent_id\}/)
+    assert.match(guide, /findings 是对象数组/)
+    assert.match(guide, /GET \/openapi\.json/)
+    const nativeIdentity = { harness: 'dsh', provider_session_id: agent.id, agent_id: agent.id }
+    const declared = {
+      identity: nativeIdentity, model: 'fixture-model',
+      sessions: 'SUPPORTED', subagents: 'UNVERIFIED', cancel: 'UNVERIFIED',
+      resume: 'UNVERIFIED', events: 'PARTIAL', workspace: 'fixture',
+      permission_coverage: 'PARTIAL', permission_gaps: ['NATIVE_UNGOVERNED'],
+      source_refs: ['fixture-native-tool'],
+    }
+    const reviewed = {
+      attempt_id: 'a1', identity: nativeIdentity, evidence_refs: ['e1'],
+      conclusion: 'PASSED', trace_id: 'review', idempotency_key: 'review',
+      findings: [{ severity: 'info', reason: 'fixture proof' }], unverified: [],
+    }
+    assert.equal((await invoke('host', { action: 'declare', payload: JSON.stringify(declared) }, agent)).isError, false)
+    assert.deepEqual(calls.at(-1).body, declared)
+    assert.equal((await invoke('host', { action: 'review', payload: JSON.stringify(reviewed) }, agent)).isError, false)
+    const { attempt_id, ...reviewBody } = reviewed
+    assert.equal(calls.at(-1).url, '/api/v2/host/attempts/' + attempt_id + '/review')
+    assert.deepEqual(calls.at(-1).body, reviewBody)
   } finally {
     for (let i = 0; i < names.length; i++) {
       if (previous[i] === undefined) delete process.env[names[i]]

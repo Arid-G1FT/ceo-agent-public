@@ -85,6 +85,28 @@ def test_host_close_loop_idempotency_hashes_and_independent_review(client):
     assert checked.json()["review_note"] == "未经人工抽验"
 
 
+def test_native_v2_declare_and_review_payload_shapes(client):
+    _, task, order = setup_work(client)
+    declaration = Store().list("host_capabilities")[0]["declaration"]
+    reviewer = {**identity("native-reviewer"), "harness": "dsh"}
+    declaration["identity"] = reviewer
+    flattened = {**declaration, **declaration["identity"]}
+    del flattened["identity"]
+    assert client.post("/api/v2/host/capabilities", json=flattened).status_code == 422
+    assert len(Store().list("host_capabilities")) == 1
+    assert client.post("/api/v2/host/capabilities", json=declaration).status_code == 201
+
+    saved = client.post("/api/v2/host/results", json=result(order)).json()
+    url = f"/api/v2/host/attempts/{order['attempt_id']}/review"
+    body = {"identity": reviewer, "evidence_refs": saved["evidence_ids"],
+            "conclusion": "PASSED", "trace_id": "native-review", "idempotency_key": "native-review"}
+    assert client.post(url, json={**body, "findings": ["verified"]}).status_code == 422
+    assert not Store().list("host_reviews")
+    assert Store().get("tasks", task["task_id"])["status"] == "UNVERIFIED"
+    assert client.post(url, json={**body, "findings": [{"severity": "info", "reason": "verified"}]}).status_code == 201
+    assert Store().get("tasks", task["task_id"])["status"] == "DONE"
+
+
 @pytest.mark.parametrize("field,value", [("fencing_token", "old"), ("lease_id", "old"),
                                          ("identity", identity("imposter")), ("status", "DONE")])
 def test_invalid_result_rejected_without_artifact(client, field, value):
