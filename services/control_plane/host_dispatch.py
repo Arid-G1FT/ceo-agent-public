@@ -14,6 +14,8 @@ class DispatchInput(Contract):
     identity: HostIdentity
     request_key: Text
     native_workspace: Text | None = None
+    retry_task_id: Text | None = None
+    retry_attempt_id: Text | None = None
 
 
 class ActivationInput(Contract):
@@ -106,7 +108,7 @@ def _slots(db,pid):
     return db.list("settings", "native_dispatch_project", pid)
 
 
-def _select(db,pid,bound,current):
+def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None):
     nodes, contracts, tasks = current
     by_node = {n["node_id"]:n for n in nodes}
     active = {n["node_id"] for n in nodes if n["status"] == "ACTIVE"}
@@ -114,6 +116,8 @@ def _select(db,pid,bound,current):
     rights = {n["node_id"]:[c for c in contracts if c["node_id"]==n["node_id"]][-1] for n in nodes}
     existing = {(s["phase"],s["task_id"],s["attempt_id"]) for s in _slots(db,pid)}
     for task in tasks:
+        if retry_task_id is not None and task["task_id"] != retry_task_id:
+            continue
         node = by_node[task["node_id"]]
         if (node["node_id"] not in active or node["node_id"]==bound["root_node_id"]
                 or node["runtime_profile"] not in ("workflow_worker","explore_worker","project_manager","router")):
@@ -122,8 +126,17 @@ def _select(db,pid,bound,current):
         if (spec.harness not in (None,"dsh") or spec.require or spec.require_native_receipt or spec.network!="deny"
                 or task.get("routing_policy") or task.get("deerflow_context") or task.get("deerflow_output_files")):
             continue
-        if (task["status"] == "READY" and not task["attempt_ids"] and
-                all(by_task[d]["status"] == "DONE" for d in task["dependencies"]) and
+        upstream_ready = all(by_task[d]["status"] == "DONE" for d in task["dependencies"])
+        if retry_task_id is not None:
+            if (task["status"] not in ("READY","UNVERIFIED") or not task["attempt_ids"] or
+                    task["attempt_ids"][-1] != retry_attempt_id or task.get("recovery_key") or not upstream_ready or
+                    ("worker",task["task_id"],retry_attempt_id) in existing):
+                continue
+            attempts = [get(db,"attempts",aid) for aid in task["attempt_ids"]]
+            if any(a["status"] in ("RUNNING","SUSPENDED") or (a["status"]=="SUBMITTED" and not a.get("review_id")) for a in attempts):
+                continue
+            return task,node,rights[node["node_id"]],"worker",attempts[-1],spec
+        if (task["status"] == "READY" and not task["attempt_ids"] and upstream_ready and
                 ("worker",task["task_id"],None) not in existing):
             return task,node,rights[node["node_id"]],"worker",None,spec
         if task["status"] != "UNVERIFIED" or not task["attempt_ids"]:
@@ -156,7 +169,8 @@ def dispatch_next(pid,body):
                  "native root workspace differs from operator-bound path",403)
         if any(s["request_key"]==body.request_key for s in _slots(db,pid)):
             return {"dispatch":False,"status":"ALREADY_RESERVED"}
-        selected=_select(db,pid,bound,current)
+        need((body.retry_task_id is None)==(body.retry_attempt_id is None),"retry requires exact task and latest ended attempt",400)
+        selected=_select(db,pid,bound,current,body.retry_task_id,body.retry_attempt_id)
         if not selected:
             return {"dispatch":False,"status":"NO_ELIGIBLE_ACTIVATION"}
         task,node,contract,phase,attempt,spec=selected
@@ -166,7 +180,7 @@ def dispatch_next(pid,body):
         need("text" in contract["permissions"] and "text" in tools and set(tools) <= set(cap["tools"]), "native scope exceeds root or role tools",403)
         need(not (spec.read or spec.write) or bound["workspace"] is not None, "file scope requires operator-bound native workspace",403)
         review=None
-        if attempt:
+        if phase=="reviewer":
             artifacts=[]; remaining=64_000
             for aid in attempt["artifact_ids"]:
                 a=get(db,"artifacts",aid); data=governance.host_artifact_bytes(a,attempt,task,max_bytes=remaining)
@@ -206,9 +220,19 @@ def require_seat(db, task, identity, key, phase, cap, attempt_id=None):
     pid=task["project_id"];bound=_bound(db,pid)
     if not bound:return
     _current(db,pid,bound)
-    matches=[s for s in _slots(db,pid) if (s["phase"],s["task_id"],s["attempt_id"],s["dispatch_id"])==(phase,task["task_id"],attempt_id,key)]
+    matches=[s for s in _slots(db,pid) if (s["phase"],s["task_id"],s["dispatch_id"])==(phase,task["task_id"],key)]
+    if phase=="reviewer":
+        matches=[s for s in matches if s["attempt_id"]==attempt_id]
     need(len(matches)==1,"no matching Kernel native activation",403)
     row=matches[0];sid=row["child_id"]
+    if phase=="worker":
+        # A retry reservation names its predecessor, not its as-yet-uncreated claim.
+        # For subsequent calls, only the latest actual order may use this seat.
+        attempts=task["attempt_ids"]
+        latest=attempts[-1] if attempts else None
+        claimed=any(o["attempt_id"]==latest and o["claim_key"]==key for o in db.list("host_work_orders","task_id",task["task_id"]))
+        predecessor=attempts[-2] if claimed and len(attempts)>1 else (None if claimed else latest)
+        need(row["attempt_id"]==predecessor,"native retry predecessor is no longer current",403)
     need(row["status"]=="STARTED" and identity=={"harness":"dsh","provider_session_id":sid,"agent_id":sid}
          and sorted(cap["tools"])==row["tools"] and cap["model"]==root_capability(db,bound["root_capability_id"])["model"],"native seat or declared scope mismatch",403)
     return row
