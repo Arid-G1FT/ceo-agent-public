@@ -64,6 +64,8 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.equal(starts.length,1)
     assert.equal((await run(child,'review',{})).isError,true)
     assert.equal((await run(child,'declare',{identity:{agent_id:'root'}})).isError,true)
+    await assert.rejects(auto.child(child,'declare',{identity:{agent_id:'root'}},{signal,callId:'bad-declare'}), /action=declare requires payload '\{\}'/)
+    assert.match(starts[0].prompt[0].text,/each with the literal empty-object payload \{\}/)
     assert.equal((await run(child,'declare',{})).isError,false)
     assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,true)
     assert.equal((await run(child,'claim',{})).isError,false)

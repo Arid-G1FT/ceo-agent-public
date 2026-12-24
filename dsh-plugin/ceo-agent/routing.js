@@ -228,7 +228,7 @@ export function ordinaryDispatch(ctx, invoke) {
   const children = new Map()
   const identity = agent => ({ harness: 'dsh', agent_id: agent.id, provider_session_id: agent.id })
   const insist = (value, message) => { if (!value) throw new Error(message) }
-  const empty = value => insist(value && !Array.isArray(value) && Object.keys(value).length === 0, 'no caller-selected identity or role')
+  const empty = (value,action) => insist(value && !Array.isArray(value) && Object.keys(value).length === 0, `Automatically dispatched child: action=${action} requires payload '{}'; omit all identity, capability, task and role fields (the adapter binds them).`)
   const toolsFor = command => ['ceo_agent_host', ...(command.tools.includes('files') && command.charter.read.length ? ['read'] : []),
     ...(command.phase === 'worker' && command.tools.includes('files') && command.charter.write.length ? ['write','edit'] : [])]
   const actual = agent => !!agent && ctx.get('agents')?.get(agent.id) === agent
@@ -302,8 +302,8 @@ export function ordinaryDispatch(ctx, invoke) {
     const r={command,agent:null,order:null,capability:null}
     r.ready=new Promise(resolve=>{r.finish=resolve});children.set(command.child_id,r)
     const instructions=command.phase==='worker'
-      ? 'Use ceo_agent_host identity {}, declare {}, claim {} under your own native identity. Read the actual claim before file work. Use only its approved read/write paths with native file tools, then submit {status,summary,artifacts,evidence}. No other tasks.'
-      : 'Independently review the frozen original artifact content and evidence below. Use ceo_agent_host identity {}, declare {}, then review {conclusion,findings,unverified}. Do not write files or claim work; report uncertainty honestly.'
+      ? 'You are an automatically dispatched child. Call ceo_agent_host with action identity, declare, then claim, each with the literal empty-object payload {}. The adapter supplies all identity, task, role and lease fields; do not provide these yourself. Read the actual claim before file work. Use only its approved read/write paths with native file tools, then submit {status,summary,artifacts,evidence}. No other tasks.'
+      : 'Independently review the frozen original artifact content and evidence below. You are an automatically dispatched child. Call ceo_agent_host with action identity then declare, each with the literal empty-object payload {}; the adapter supplies all identity and assignment fields. Then review {conclusion,findings,unverified}. Do not write files or claim work; report uncertainty honestly.'
     try {
       const activation=await subagents.startActivation({parent,childId:command.child_id,provider:'spawn',
         label:command.role_profile+' '+command.title,signal:exec.signal,delivery:'parent',maxDepth:1,
@@ -328,10 +328,10 @@ export function ordinaryDispatch(ctx, invoke) {
     insist(await r.ready,'native activation has no retained Kernel observation')
     insist(actual(agent) && r.agent===agent,'native child is no longer live')
     const c=r.command, ident=identity(agent)
-    if (action==='identity') {empty(payload);return {status:'OBSERVED',identity:ident,
+    if (action==='identity') {empty(payload,action);return {status:'OBSERVED',identity:ident,
       source_ref:'ToolRunContext.agent.id',identity_assurance:'HOST_RUNTIME_OBSERVED_NOT_CRYPTOGRAPHIC'}}
     if (action==='declare') {
-      empty(payload)
+      empty(payload,action)
       insist(agent.model?.current()?.model===c.model,'native child model differs from reservation')
       const declared=await call(action,{identity:ident,model:c.model,tools:c.tools,sessions:'SUPPORTED',
         subagents:'UNAVAILABLE',cancel:'COOPERATIVE',resume:'UNVERIFIED',events:'PARTIAL',
@@ -342,7 +342,7 @@ export function ordinaryDispatch(ctx, invoke) {
     }
     insist(r.capability,'native child must declare its own capability first')
     if (action==='claim') {
-      empty(payload)
+      empty(payload,action)
       r.order=await call(action,{task_id:c.task_id,identity:ident,capability_id:r.capability,idempotency_key:c.dispatch_id},exec.signal)
       return r.order
     }

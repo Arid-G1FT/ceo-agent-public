@@ -37,7 +37,12 @@ test('default and installed profiles expose V2 without V1 mutation tools', () =>
     'ceo_agent_pause_project', 'ceo_agent_resume_project',
   ]
   for (const config of [undefined, { v2: true }, { legacy: false }, { legacy: 'true' }]) {
-    assert.deepEqual(registry(config).map(tool => tool.name), names)
+    const tools = registry(config)
+    assert.deepEqual(tools.map(tool => tool.name), names)
+    const guide = tools.find(tool => tool.name === 'ceo_agent_host').parameters.properties.payload.description
+    assert.match(guide, /identity, declare and claim each require payload \`\{\}\`/)
+    assert.match(guide, /reviewer review accepts only conclusion, findings, unverified/)
+    assert.match(guide, /仅适用于普通手动会话。declare：.*identity: \{harness, provider_session_id, agent_id\}/)
   }
 })
 
