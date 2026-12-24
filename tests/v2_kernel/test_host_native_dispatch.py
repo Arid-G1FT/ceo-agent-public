@@ -143,3 +143,54 @@ def test_scope_drift_before_submission_cannot_write_and_replay_afterwards_is_rea
         assert replay.status_code==(201 if complete else 403),replay.text
         if complete:assert replay.json()==first.json()
         assert len(db.list("artifacts"))==before
+
+
+def test_explicit_retry_preserves_ended_attempt_and_requires_fresh_native_seat(client,tmp_path):
+    pid,task=plan(client,tmp_path,declare(client,"root"))
+    first=dispatch(client,pid,tmp_path).json()
+    old_cap=declare(client,first["child_id"]);observed(client,pid,first)
+    old=claim(client,task,old_cap,first["child_id"],first["dispatch_id"]).json()
+    url=f"/api/v2/host/projects/{pid}/dispatch-next"
+    def retry(key="retry",root="root",tid=task["task_id"],aid=old["attempt_id"]):
+        return client.post(url,json={"identity":ident(root),"request_key":key,
+            "native_workspace":str(tmp_path.resolve()),"retry_task_id":tid,"retry_attempt_id":aid})
+    assert not retry().json()["dispatch"]
+    assert client.post(url,json={"identity":ident("root"),"request_key":"partial",
+        "native_workspace":str(tmp_path.resolve()),"retry_task_id":task["task_id"]}).status_code==400
+    blocked={**result(old),"status":"BLOCKED","artifacts":[],"evidence":[]}
+    saved=client.post("/api/v2/host/results",json=blocked)
+    assert saved.status_code==201,saved.text
+    assert not dispatch(client,pid,tmp_path,key="normal").json()["dispatch"]
+    assert not retry(aid="stale").json()["dispatch"]
+    assert not retry(tid="other").json()["dispatch"]
+    declare(client,"other")
+    assert retry(root="other").status_code==403
+    fresh=retry().json()
+    assert fresh["dispatch"] and fresh["phase"]=="worker" and fresh["attempt_id"]==old["attempt_id"]
+    assert fresh["child_id"]!=first["child_id"] and fresh["dispatch_id"]!=first["dispatch_id"]
+    assert fresh["review"] is None
+    assert not retry().json()["dispatch"]
+    assert not retry(key="other-key").json()["dispatch"]
+    new_cap=declare(client,fresh["child_id"]);observed(client,pid,fresh)
+    assert claim(client,task,old_cap,first["child_id"],fresh["dispatch_id"]).status_code==403
+    new=claim(client,task,new_cap,fresh["child_id"],fresh["dispatch_id"])
+    assert new.status_code==201,new.text
+    new=new.json()
+    assert new["attempt_id"]!=old["attempt_id"]
+    assert file_check(client,pid,first,tmp_path,"proof.txt","write",old).status_code in (403,409)
+    assert file_check(client,pid,fresh,tmp_path,"proof.txt","write",new).status_code==200
+    assert claim(client,task,old_cap,first["child_id"],first["dispatch_id"]).status_code in (403,409)
+    assert client.post("/api/v2/host/results",json=blocked).json()==saved.json()
+    assert Store().get("attempts",old["attempt_id"])["status"]=="BLOCKED"
+    assert Store().get("tasks",task["task_id"])["attempt_ids"]==[old["attempt_id"],new["attempt_id"]]
+    assert not retry(key="stale-after-new").json()["dispatch"]
+    assert client.post("/api/v2/host/results",json=result(new)).status_code==201
+    review=dispatch(client,pid,tmp_path,key="review-new").json()
+    assert review["review"]["attempt_id"]==new["attempt_id"]
+    assert not retry(key="unreviewed",aid=new["attempt_id"]).json()["dispatch"]
+    declare(client,review["child_id"],("text",));observed(client,pid,review)
+    checked=client.post(f"/api/v2/host/attempts/{new['attempt_id']}/review",json={
+        "identity":ident(review["child_id"]),"idempotency_key":review["dispatch_id"],"trace_id":"review",
+        "conclusion":"UNVERIFIED","evidence_refs":[e["evidence_id"] for e in review["review"]["evidence"]]})
+    assert checked.status_code==201,checked.text
+    assert retry(key="reviewed-failure",aid=new["attempt_id"]).json()["dispatch"]

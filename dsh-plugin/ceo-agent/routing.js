@@ -287,17 +287,20 @@ export function ordinaryDispatch(ctx, invoke) {
   })
 
   async function next(parent,payload,exec) {
-    insist(payload && !Array.isArray(payload) && Object.keys(payload).length===1 && typeof payload.project_id==='string','dispatch-next takes only project_id')
+    const retry=payload?.retry_task_id!==undefined || payload?.retry_attempt_id!==undefined
+    insist(payload && !Array.isArray(payload) && typeof payload.project_id==='string' &&
+      (retry ? Object.keys(payload).length===3 && typeof payload.retry_task_id==='string' && typeof payload.retry_attempt_id==='string'
+        : Object.keys(payload).length===1),'dispatch-next takes project_id, optionally both retry_task_id and retry_attempt_id')
     const subagents=ctx.get('subagents')
     insist(subagents && actual(parent) && subagents.rootOf(parent)===parent && subagents.resolveMaxDepth()!==0,
       'native root or spawn unavailable')
     const current=await cwd(parent)
     const command=await call('dispatch-next',{project_id:payload.project_id,identity:identity(parent),
-      request_key:exec.callId,native_workspace:current},exec.signal)
+      request_key:exec.callId,native_workspace:current,...(retry?{retry_task_id:payload.retry_task_id,retry_attempt_id:payload.retry_attempt_id}:{})},exec.signal)
     if (!command.dispatch) return command
     const route=parent.model?.current()
     insist(route?.provider && route.model===command.model && command.project_id===payload.project_id &&
-      ['worker','reviewer'].includes(command.phase) && isOrdinaryDispatchChild({id:command.child_id}) && !children.has(command.child_id)
+      ['worker','reviewer'].includes(command.phase) && (!retry || (command.phase==='worker' && command.task_id===payload.retry_task_id && command.attempt_id===payload.retry_attempt_id)) && isOrdinaryDispatchChild({id:command.child_id}) && !children.has(command.child_id)
       && (command.workspace===null || command.workspace===current),'reserved project, native route or workspace mismatch; reconcile without respawn')
     const r={command,agent:null,order:null,capability:null}
     r.ready=new Promise(resolve=>{r.finish=resolve});children.set(command.child_id,r)
