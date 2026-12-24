@@ -38,6 +38,14 @@ V2由当前DSH模型担任chief-of-staff，不使用下方V1 Fake/Kimi流程代�
 
 执行工具默认使用 Fake，不消耗模型额度；只有显式选择 `kimi` 才进行真实执行。`ceo_agent_auto_review` 会真实调用 Kimi 独立评审并消耗模型额度，调用前必须已有证据且尚未最终评审。每个 attempt 只能最终评审一次；阻塞后必须重新执行新 attempt，不能覆盖旧评审。重复附加同一交付物会返回已有证据；没有 READY 任务时返回空集。所有 AI 结论均附加“未经人工抽验”，不提供人工批准入口。业务审批仍须在 CEO Agent 控制台完成。
 
+## Ordinary L1 native activation (opt-in per new project)
+
+At the existing local kickoff, declare the real coordinator root first, then the owner-approved ordinary host plan can include its `root_capability_id` and, for native file work, the exact canonical absolute `dispatch_workspace`. These fields do not replace protected engineering planning or native admission. They express the ordinary local single-user operator's project binding, not a cryptographic owner receipt.
+
+In that same live native root, call `ceo_agent_host` with `action=dispatch-next,payload={"project_id":"..."}`. The Kernel selects an eligible worker task or an independent review, reserves one activation, and the plugin uses the stock spawn API. The returned native child must be observed before its own declaration/claim or review. Repeated calls cannot recreate the same reservation; incomplete observation stays held for reconciliation. Call again on native completion to advance eligible work.
+
+The child uses the existing work-order lease and charter; native file tools are constrained to the bound workspace and permitted paths, and the independent reviewer cannot write. This is model-facing ordinary L1 control, not verified OS/network isolation or a private SDK seat. Other existing projects are unchanged. Unsupported managed routes, stronger native proof requirements, ambiguous reviewer assignment, or changed project scope receive no automatic creation.
+
 ## Versioned kickoff report (V2)
 
 After planning, call `ceo_agent_host` with action `kickoff-report` and

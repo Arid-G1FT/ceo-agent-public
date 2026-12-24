@@ -27,7 +27,7 @@ from packages.contracts.deerflow_context import (
 from packages.contracts.deerflow_report import retained_report_outputs
 from services.control_plane.foundation import PermissionInput, evaluate_permission
 from services.control_plane.store import Store
-from services.control_plane import governance, kickoff_report, planning, routing
+from services.control_plane import governance, kickoff_report, planning, routing, host_dispatch
 
 router = APIRouter(prefix="/api/v2/host")
 
@@ -113,11 +113,28 @@ class TaskProposal(Contract):
 class PlanProposal(Contract):
     nodes: list[NodeProposal] = Field(min_length=1, max_length=50)
     tasks: list[TaskProposal] = Field(min_length=1, max_length=200)
+    root_capability_id: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+    dispatch_workspace: Text | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 @router.post("/projects/{project_id}/plan", status_code=201)
 def host_plan(project_id: str, body: PlanProposal):
     return apply_plan(Store(), project_id, body)
+
+
+@router.post("/projects/{project_id}/dispatch-next")
+def dispatch_next(project_id: str, body: host_dispatch.DispatchInput):
+    return host_dispatch.dispatch_next(project_id, body)
+
+
+@router.post("/projects/{project_id}/dispatch-observed")
+def dispatch_observed(project_id: str, body: host_dispatch.ActivationInput):
+    return host_dispatch.observe_activation(project_id, body)
+
+
+@router.post("/projects/{project_id}/dispatch-file-check")
+def dispatch_file_check(project_id: str, body: host_dispatch.FileCheckInput):
+    return host_dispatch.file_check(project_id, body)
 
 
 @router.get("/projects/{project_id}/kickoff-report", response_class=HTMLResponse)
@@ -218,6 +235,10 @@ def _materialize(db, project_id, definitions, orders, nodes, node_ids, task_ids)
 
 def apply_plan(db, project_id, body, *, decision=None, continuation_digest=None):
     nodes, tasks = validate_plan(body)
+    if body.dispatch_workspace is not None and body.root_capability_id is None:
+        raise HTTPException(422, "native workspace requires a bound dispatch root")
+    if body.root_capability_id is not None and (decision is not None or continuation_digest is not None):
+        raise HTTPException(403, "ordinary native dispatch does not replace protected planning")
     with db.transaction():
         locked(db)
         project = get(db, "projects", project_id)
@@ -249,6 +270,8 @@ def apply_plan(db, project_id, body, *, decision=None, continuation_digest=None)
             **project.get("metadata", {}), "execution_mode": "host", "contract": "v2.1", "kickoff_report": report}})
         emit(db, project_id, "HOST_PLAN_VALIDATED", {"node_ids": list(node_ids.values()), "task_ids": list(task_ids.values()),
                                                     "kickoff": kickoff})
+        if body.root_capability_id is not None:
+            host_dispatch.bind_plan(db, project_id, body.root_capability_id, body.dispatch_workspace)
         return {"nodes": saved_nodes, "contracts": contracts, "tasks": saved_tasks, "kickoff_report": report}
 
 
@@ -274,6 +297,7 @@ def claim(task_id: str, body: ClaimInput):
         cap = cap["declaration"]
         task = get(db, "tasks", task_id)
         require_channel(db, task, body.capability_id)
+        host_dispatch.require_seat(db, task, identity, body.idempotency_key, "worker", cap)
         binding = planning.delivery.authority(db, task, body.capability_id)
         if body.managed_route and (body.managed_route.model_dump() not in task.get("routing_policy", {}).get("routes", [])
                                    or body.managed_route.model != cap["model"]):
@@ -500,6 +524,7 @@ def heartbeat(attempt_id: str, body: HeartbeatInput):
             raise HTTPException(403, 'Responsibility revoked')
         expires = (now() + timedelta(seconds=body.lease_seconds)).isoformat()
         record = get(db, 'host_work_orders', attempt_id)
+        host_dispatch.require_claimed_seat(db, task, body.identity.model_dump(), record)
         db.update('attempts', attempt_id, {'lease_expires_at': expires, 'heartbeat_at': now().isoformat(),
             'heartbeat_source': body.source_ref, 'reconciliation_status': 'PENDING' if costs_pending(record) else 'RECONCILED'})
         order = {**record['order'], 'lease_expires_at': expires}
@@ -597,6 +622,7 @@ def submit_result(body: ExecutionResult):
         if body.status == "SUBMITTED":
             require_closed_threads(db, task)
         work = get(db, "host_work_orders", body.attempt_id)
+        host_dispatch.require_claimed_seat(db, task, data["identity"], work)
         order = work["order"]
         if task["attempt_ids"][-1] != body.attempt_id or any(
                 not row["enabled"] for row in db.list("settings", "setting_id", "execution")):
@@ -663,7 +689,7 @@ def review(attempt_id: str, body: ReviewSubmission):
     db = Store()
     with db.transaction():
         locked(db)
-        registered(db, data["identity"])
+        reviewer_cap = registered(db, data["identity"])["declaration"]
         attempt = get(db, "attempts", attempt_id)
         if attempt.get("provider") != "host" or attempt["status"] != "SUBMITTED":
             raise HTTPException(409, "host review requires a submitted host attempt")
@@ -677,6 +703,7 @@ def review(attempt_id: str, body: ReviewSubmission):
             if prior[0]["fingerprint"] != fingerprint(data):
                 raise HTTPException(409, "review idempotency conflict")
             return prior[0]["response"]
+        host_dispatch.require_seat(db, task, data["identity"], body.idempotency_key, "reviewer", reviewer_cap, attempt_id)
         if get(db, 'projects', task['project_id'])['status'] != 'ACTIVE' or task['status'] != 'UNVERIFIED' or task['attempt_ids'][-1] != attempt_id:
             raise HTTPException(409, 'Review context is no longer active')
         if get(db, 'responsibility_nodes', task['node_id'])['status'] != 'ACTIVE':

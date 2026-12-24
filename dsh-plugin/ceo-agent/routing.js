@@ -1,5 +1,7 @@
 /** Opt-in local DSH branch owner. This middleware never rewrites the parent route. */
 import { createHash, randomUUID } from 'node:crypto'
+import path from 'node:path'
+import { lstat, realpath } from 'node:fs/promises'
 
 const prefix = 'ceo-managed-'
 const same = (x, y) => x?.provider === y.provider && x.model === y.model
@@ -215,5 +217,171 @@ export function managedBranches(ctx, invoke) {
     async status(parent, { child_id }) {
       return invoke('route-status', lease(owned(parent, child_id).order))
     },
+  }
+}
+
+/** Reserved local native child IDs must not fall back to ordinary tools on reload/resume. */
+export const isOrdinaryDispatchChild = agent => typeof agent?.id==='string' && agent.id.startsWith('ceo-l1-')
+
+/** Ordinary L1 activation, separate from managed-route metering and private SDK admission. */
+export function ordinaryDispatch(ctx, invoke) {
+  const children = new Map()
+  const identity = agent => ({ harness: 'dsh', agent_id: agent.id, provider_session_id: agent.id })
+  const insist = (value, message) => { if (!value) throw new Error(message) }
+  const empty = value => insist(value && !Array.isArray(value) && Object.keys(value).length === 0, 'no caller-selected identity or role')
+  const toolsFor = command => ['ceo_agent_host', ...(command.tools.includes('files') && command.charter.read.length ? ['read'] : []),
+    ...(command.phase === 'worker' && command.tools.includes('files') && command.charter.write.length ? ['write','edit'] : [])]
+  const actual = agent => !!agent && ctx.get('agents')?.get(agent.id) === agent
+  const role = agent => children.get(agent?.id)
+  const allowed = (r, action) => ['identity','declare',...(r.command.phase === 'worker' ? ['claim','submit'] : ['review'])].includes(action)
+  const call = (action,payload,signal) => invoke(action,payload,signal)
+  const cwd = async agent => {
+    const wd = ctx.get('workingDirectory')
+    insist(wd && actual(agent), 'native working directory unavailable')
+    return wd.ensure(agent)
+  }
+
+  // The actual local native Agent is announced before its first queued prompt.
+  ctx.on('agent/created', ({agent}) => {
+    const r=role(agent)
+    if (!isOrdinaryDispatchChild(agent)) return
+    insist(r, 'unbound native child cannot be resumed')
+    insist(!r.agent && actual(agent), 'reserved native child identity changed')
+    r.agent=agent
+    agent.ctx.tools.restrict({allow:toolsFor(r.command)})
+  })
+  ctx.on('agent/pre-step', async ({agent},next) => {
+    if (isOrdinaryDispatchChild(agent)) {
+      const r=role(agent)
+      insist(r && r.agent===agent && actual(agent) && await r.ready,'unbound native child cannot request a model')
+    }
+    return next()
+  })
+  ctx.on('tools/pre-execute', async (exec,next) => {
+    if (!isOrdinaryDispatchChild(exec.agent)) return next()
+    const r=role(exec.agent)
+    try {
+      insist(r && r.agent===exec.agent && actual(exec.agent), 'not the live reserved native child')
+      if (exec.name==='ceo_agent_host') {
+        insist(allowed(r,exec.arguments.action), 'operation outside assigned role')
+        return next()
+      }
+      insist(toolsFor(r.command).includes(exec.name), 'native file operation outside role')
+      insist(r.capability && await r.ready,'native child has no retained role')
+      const current=await cwd(exec.agent)
+      insist(current===r.command.workspace,'native child cwd changed')
+      const op=exec.name==='read'?'read':'write'
+      const rel=nativeRelative(current,exec.arguments.file_path)
+      const order=r.order
+      if(r.command.phase==='worker') insist(order,'no native file authority before claim')
+      else insist(op==='read','independent reviewer is read-only')
+      // One current Kernel-only authorization check for worker or reviewer;
+      // no parallel path policy or filesystem access by the helper.
+      const result=await call('dispatch-file-check',{project_id:r.command.project_id,identity:identity(exec.agent),
+        dispatch_id:r.command.dispatch_id,native_workspace:current,path:rel,operation:op,
+        ...(order?{attempt_id:order.attempt_id,lease_id:order.lease_id,fencing_token:order.fencing_token}:{})},exec.signal)
+      insist(result.status==='ALLOWED','native file scope unavailable')
+      await nativeFileWithin(current,rel)
+      return next()
+    } catch (error) { return {kind:'deny',reason:error.message} }
+  })
+
+  async function next(parent,payload,exec) {
+    insist(payload && !Array.isArray(payload) && Object.keys(payload).length===1 && typeof payload.project_id==='string','dispatch-next takes only project_id')
+    const subagents=ctx.get('subagents')
+    insist(subagents && actual(parent) && subagents.rootOf(parent)===parent && subagents.resolveMaxDepth()!==0,
+      'native root or spawn unavailable')
+    const current=await cwd(parent)
+    const command=await call('dispatch-next',{project_id:payload.project_id,identity:identity(parent),
+      request_key:exec.callId,native_workspace:current},exec.signal)
+    if (!command.dispatch) return command
+    const route=parent.model?.current()
+    insist(route?.provider && route.model===command.model && command.project_id===payload.project_id &&
+      ['worker','reviewer'].includes(command.phase) && isOrdinaryDispatchChild({id:command.child_id}) && !children.has(command.child_id)
+      && (command.workspace===null || command.workspace===current),'reserved project, native route or workspace mismatch; reconcile without respawn')
+    const r={command,agent:null,order:null,capability:null}
+    r.ready=new Promise(resolve=>{r.finish=resolve});children.set(command.child_id,r)
+    const instructions=command.phase==='worker'
+      ? 'Use ceo_agent_host identity {}, declare {}, claim {} under your own native identity. Read the actual claim before file work. Use only its approved read/write paths with native file tools, then submit {status,summary,artifacts,evidence}. No other tasks.'
+      : 'Independently review the frozen original artifact content and evidence below. Use ceo_agent_host identity {}, declare {}, then review {conclusion,findings,unverified}. Do not write files or claim work; report uncertainty honestly.'
+    try {
+      const activation=await subagents.startActivation({parent,childId:command.child_id,provider:'spawn',
+        label:command.role_profile+' '+command.title,signal:exec.signal,delivery:'parent',maxDepth:1,
+        cwd:command.workspace??current, agentOptions:{provider:route.provider,model:route.model,...(route.reasoningEffort===undefined?{}:{reasoningEffort:route.reasoningEffort})},
+        prompt:[{type:'text',text:instructions+'\nKernel assignment: '+JSON.stringify({
+          project_id:command.project_id,task_id:command.task_id,description:command.description,
+          responsibility:command.responsibility,charter:command.charter,review:command.review})}]})
+      // Never create a declaration or claim on the child's behalf.
+      activation.result.catch(()=>{}) // Native delivery owns terminal reporting; never auto-retry.
+      insist(activation.childId===command.child_id && activation.messageId && r.agent && actual(r.agent),
+        'native activation identity was not observed; reconcile')
+      const observed=await call('dispatch-observed',{project_id:command.project_id,identity:identity(parent),
+        dispatch_id:command.dispatch_id,child_id:activation.childId,message_id:activation.messageId},exec.signal)
+      insist(observed.status==='STARTED','native activation was not retained by Kernel')
+      r.finish(true);return observed
+    } catch { r.finish(false);return {dispatch_id:command.dispatch_id,status:'RESERVED_OUTCOME_UNKNOWN',retry:false} }
+  }
+
+  async function child(agent,action,payload,exec) {
+    const r=role(agent)
+    insist(r && r.agent===agent && actual(agent) && allowed(r,action),'not the assigned live native role')
+    insist(await r.ready,'native activation has no retained Kernel observation')
+    insist(actual(agent) && r.agent===agent,'native child is no longer live')
+    const c=r.command, ident=identity(agent)
+    if (action==='identity') {empty(payload);return {status:'OBSERVED',identity:ident,
+      source_ref:'ToolRunContext.agent.id',identity_assurance:'HOST_RUNTIME_OBSERVED_NOT_CRYPTOGRAPHIC'}}
+    if (action==='declare') {
+      empty(payload)
+      insist(agent.model?.current()?.model===c.model,'native child model differs from reservation')
+      const declared=await call(action,{identity:ident,model:c.model,tools:c.tools,sessions:'SUPPORTED',
+        subagents:'UNAVAILABLE',cancel:'COOPERATIVE',resume:'UNVERIFIED',events:'PARTIAL',
+        workspace:'operator-bound native project workspace',permission_coverage:'PARTIAL',
+        permission_gaps:['Ordinary L1 model-facing tool scope; native OS enforcement not independently verified'],
+        source_refs:['ToolRunContext.agent.id','dsh:subagents.startActivation']},exec.signal)
+      r.capability=declared.capability_id;return declared
+    }
+    insist(r.capability,'native child must declare its own capability first')
+    if (action==='claim') {
+      empty(payload)
+      r.order=await call(action,{task_id:c.task_id,identity:ident,capability_id:r.capability,idempotency_key:c.dispatch_id},exec.signal)
+      return r.order
+    }
+    const permitted=action==='submit'?['status','summary','artifacts','evidence','open_questions','cleanup_status']:['conclusion','findings','unverified']
+    insist(payload && !Array.isArray(payload) && Object.keys(payload).every(k=>permitted.includes(k)),'caller cannot override Kernel binding or usage')
+    if (action==='submit') {
+      insist(r.order,'native child has not claimed work')
+      const o=r.order
+      return call(action,{...payload,identity:ident,attempt_id:o.attempt_id,lease_id:o.lease_id,
+        fencing_token:o.fencing_token,idempotency_key:c.dispatch_id,trace_id:exec.callId},exec.signal)
+    }
+    return call(action,{...payload,identity:ident,attempt_id:c.review.attempt_id,
+      evidence_refs:c.review.evidence.map(e=>e.evidence_id),idempotency_key:c.dispatch_id,trace_id:exec.callId},exec.signal)
+  }
+  return {next, child, owns:isOrdinaryDispatchChild}
+}
+
+// This is a model-facing native tool constraint, not a hostile-OS filesystem sandbox.
+function nativeRelative(root,file) {
+  if (typeof file!=='string'||!file||!path.isAbsolute(root)||(/^[A-Za-z]:/.test(file)&&!path.isAbsolute(file))||file.split(/[\\/]/).some(part=>part==='.'||part==='..')||file.includes('\0'))
+    throw new Error('invalid native workspace or path')
+  const target=path.resolve(root,file), rel=path.relative(root,target).split(path.sep).join('/')
+  if (!rel||rel==='..'||rel.startsWith('../')||path.isAbsolute(rel)) throw new Error('native file outside workspace')
+  return rel
+}
+
+async function nativeFileWithin(root,rel) {
+  if (await realpath(root)!==root) throw new Error('redirected native workspace')
+  let current=root
+  const parts=rel.split('/')
+  for (const [i,part] of parts.entries()) {
+    current=path.join(current,part)
+    try {
+      const info=await lstat(current)
+      if (info.isSymbolicLink()||await realpath(current)!==current ||
+          (i===parts.length-1 ? !info.isFile()||info.nlink!==1 : !info.isDirectory()))
+        throw new Error('redirected or shared native file')
+    } catch (error) {
+      if (error.code!=='ENOENT'||i!==parts.length-1) throw error
+    }
   }
 }

@@ -196,6 +196,9 @@ def v2_request(kind, action, payload):
         },
         "host": {
             "declare": ("POST", "capabilities"), "team": ("GET", "projects/{project_id}/team"),
+            "dispatch-next": ("POST", "projects/{project_id}/dispatch-next"),
+            "dispatch-observed": ("POST", "projects/{project_id}/dispatch-observed"),
+            "dispatch-file-check": ("POST", "projects/{project_id}/dispatch-file-check"),
             "plan": ("POST", "projects/{project_id}/plan"), "claim": ("POST", "tasks/{task_id}/claim"),
             "kickoff-report": ("GET", "projects/{project_id}/kickoff-report"),
             "submit": ("POST", "results"), "review": ("POST", "attempts/{attempt_id}/review"),
