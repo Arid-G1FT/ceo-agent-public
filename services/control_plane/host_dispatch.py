@@ -1,0 +1,259 @@
+"""Ordinary local L1 native activation. No private host admission or new runtime."""
+from pathlib import Path
+from typing import Literal
+from fastapi import HTTPException
+from packages.contracts.schemas import new_id
+from packages.contracts.v2 import Contract, HostIdentity, Text
+from services.control_plane import governance
+from services.control_plane.host_common import emit, fingerprint, get, locked, registered, reject_secret
+from services.control_plane.store import Store
+from services.coordinator.core import require_local
+
+
+class DispatchInput(Contract):
+    identity: HostIdentity
+    request_key: Text
+    native_workspace: Text | None = None
+
+
+class ActivationInput(Contract):
+    identity: HostIdentity
+    dispatch_id: Text
+    child_id: Text
+    message_id: Text
+
+
+class FileCheckInput(Contract):
+    identity: HostIdentity
+    dispatch_id: Text
+    native_workspace: Text
+    path: Text
+    operation: Literal["read", "write"]
+    attempt_id: Text | None = None
+    lease_id: Text | None = None
+    fencing_token: Text | None = None
+
+
+def need(condition, detail, status=409):
+    if not condition:
+        raise HTTPException(status, detail)
+
+
+def root_capability(db, cap_id):
+    cap = get(db, "host_capabilities", cap_id)["declaration"]
+    ident = cap["identity"]
+    need(ident["harness"] == "dsh" and ident["agent_id"] == ident["provider_session_id"]
+         and cap["subagents"] == "SUPPORTED", "expected declared native DSH root", 403)
+    return cap
+
+
+def _plan_key(pid):
+    return "ordinary-dsh-dispatch:" + pid
+
+
+def _scope(db, pid):
+    project = get(db, "projects", pid)
+    nodes = sorted(db.list("responsibility_nodes", "project_id", pid), key=lambda n: n["node_id"])
+    ids = {n["node_id"] for n in nodes}
+    contracts = sorted((c for c in db.list("responsibility_contracts") if c["node_id"] in ids), key=lambda c:c["contract_id"])
+    tasks = sorted(db.list("tasks", "project_id", pid), key=lambda t:t["task_id"])
+    static_tasks = [{k:v for k,v in t.items() if k not in {"status","attempt_ids","updated_at","version","recovery_key"}} for t in tasks]
+    stamp = fingerprint([project["goal"], project["constraints"], project["expected_deliverables"],
+                         (project.get("metadata",{}).get("kickoff_report") or {}).get("revision"), nodes, contracts, static_tasks])
+    return stamp, nodes, contracts, tasks
+
+
+def bind_plan(db, pid, cap_id, workspace):
+    # Existing local kickoff operator selects the observed root once. Not an authenticated owner digest.
+    need(db.backend=="sqlite","ordinary native dispatch requires the local Kernel",403)
+    require_local(db,pid)
+    root_capability(db, cap_id)
+    if workspace is not None:
+        path=Path(workspace)
+        need(path.is_absolute() and not path.drive.startswith("\\\\") and path.is_dir() and str(path.resolve(strict=True))==workspace,
+             "select the original absolute native project workspace",403)
+    stamp, nodes, _, _ = _scope(db,pid)
+    roots = [n for n in nodes if n["parent_node_id"] is None]
+    need(len(roots) == 1 and roots[0]["runtime_profile"] in ("router", "project_manager"), "one logical coordinating root required")
+    row = {"setting_id":_plan_key(pid), "root_capability_id":cap_id, "root_node_id":roots[0]["node_id"], "scope_ref":stamp,"workspace":workspace}
+    db.insert("settings",row)
+    emit(db,pid,"HOST_NATIVE_DISPATCH_BOUND",row)
+
+
+def _bound(db, pid):
+    rows = db.list("settings", "setting_id", _plan_key(pid))
+    return rows[0] if rows else None
+
+
+def _current(db, pid, bound):
+    require_local(db,pid)
+    need(get(db,"projects",pid)["status"] == "ACTIVE" and
+         not any(not s["enabled"] for s in db.list("settings","setting_id","execution")), "project or execution inactive")
+    stamp, nodes, contracts, tasks = _scope(db,pid)
+    need(stamp == bound["scope_ref"], "dispatch scope changed; no automatic creation", 403)
+    return nodes, contracts, tasks
+
+
+def _root(db,pid,identity):
+    bound = _bound(db,pid)
+    need(bound is not None, "native dispatch was not bound at ordinary kickoff", 403)
+    cap = root_capability(db,bound["root_capability_id"])
+    need(cap["identity"] == identity.model_dump(), "not the bound native root", 403)
+    return bound, cap
+
+
+def _slots(db,pid):
+    return db.list("settings", "native_dispatch_project", pid)
+
+
+def _select(db,pid,bound,current):
+    nodes, contracts, tasks = current
+    by_node = {n["node_id"]:n for n in nodes}
+    active = {n["node_id"] for n in nodes if n["status"] == "ACTIVE"}
+    by_task = {t["task_id"]:t for t in tasks}
+    rights = {n["node_id"]:[c for c in contracts if c["node_id"]==n["node_id"]][-1] for n in nodes}
+    existing = {(s["phase"],s["task_id"],s["attempt_id"]) for s in _slots(db,pid)}
+    for task in tasks:
+        node = by_node[task["node_id"]]
+        if (node["node_id"] not in active or node["node_id"]==bound["root_node_id"]
+                or node["runtime_profile"] not in ("workflow_worker","explore_worker","project_manager","router")):
+            continue
+        spec = governance.Charter.model_validate(task.get("charter_spec") or {})
+        if (spec.harness not in (None,"dsh") or spec.require or spec.require_native_receipt or spec.network!="deny"
+                or task.get("routing_policy") or task.get("deerflow_context") or task.get("deerflow_output_files")):
+            continue
+        if (task["status"] == "READY" and not task["attempt_ids"] and
+                all(by_task[d]["status"] == "DONE" for d in task["dependencies"]) and
+                ("worker",task["task_id"],None) not in existing):
+            return task,node,rights[node["node_id"]],"worker",None,spec
+        if task["status"] != "UNVERIFIED" or not task["attempt_ids"]:
+            continue
+        attempt = get(db,"attempts",task["attempt_ids"][-1])
+        if (attempt["status"] != "SUBMITTED" or attempt.get("review_id") or
+                ("reviewer",task["task_id"],attempt["attempt_id"]) in existing):
+            continue
+        ancestor = node["parent_node_id"]
+        while ancestor is not None:
+            reviewers = [n for n in nodes if n["parent_node_id"]==ancestor and n["node_id"] in active
+                         and n["runtime_profile"]=="independent_reviewer" and n["node_id"]!=node["node_id"]]
+            if reviewers:
+                need(len(reviewers)==1,"ambiguous independent reviewer; no automatic creation")
+                return task,reviewers[0],rights[reviewers[0]["node_id"]],"reviewer",attempt,spec
+            ancestor=by_node[ancestor]["parent_node_id"]
+    return None
+
+
+def dispatch_next(pid,body):
+    db=Store()
+    reject_secret(body.model_dump())
+    with db.transaction():
+        locked(db)
+        bound,cap=_root(db,pid,body.identity)
+        current=_current(db,pid,bound)
+        if bound["workspace"] is not None:
+            path=Path(bound["workspace"])
+            need(path.is_dir() and str(path.resolve(strict=True))==bound["workspace"]==body.native_workspace,
+                 "native root workspace differs from operator-bound path",403)
+        if any(s["request_key"]==body.request_key for s in _slots(db,pid)):
+            return {"dispatch":False,"status":"ALREADY_RESERVED"}
+        selected=_select(db,pid,bound,current)
+        if not selected:
+            return {"dispatch":False,"status":"NO_ELIGIBLE_ACTIVATION"}
+        task,node,contract,phase,attempt,spec=selected
+        if phase=="reviewer":
+            need(set(contract["permissions"]) <= {"text","read","review","files"}, "reviewer must be read-only",403)
+        tools=sorted(set(spec.tools if spec.tools is not None else contract["permissions"]) & set(contract["permissions"]) & {"text","files"}) if phase=="worker" else sorted({"text"} | ({"files"} if spec.read and {"files","read"} & set(contract["permissions"]) and "files" in cap["tools"] else set()))
+        need("text" in contract["permissions"] and "text" in tools and set(tools) <= set(cap["tools"]), "native scope exceeds root or role tools",403)
+        need(not (spec.read or spec.write) or bound["workspace"] is not None, "file scope requires operator-bound native workspace",403)
+        review=None
+        if attempt:
+            artifacts=[]; remaining=64_000
+            for aid in attempt["artifact_ids"]:
+                a=get(db,"artifacts",aid); data=governance.host_artifact_bytes(a,attempt,task,max_bytes=remaining)
+                remaining-=len(data)
+                artifacts.append({"artifact_id":aid,"name":a["name"],"sha256":a["sha256"],"content":data.decode("utf-8")})
+            evidence=[get(db,"evidence",eid) for eid in attempt["evidence_ids"]]
+            need(evidence and {e["artifact_id"] for e in evidence}==set(attempt["artifact_ids"]),"incomplete independent review input")
+            review={"attempt_id":attempt["attempt_id"],"evidence":[{k:e[k] for k in ("evidence_id","artifact_id","statement")} for e in evidence],"artifacts":artifacts}
+            reject_secret(review)
+        dispatch_id=new_id(); child_id="ceo-l1-"+new_id()
+        row={"setting_id":"ordinary-dsh-activation:"+dispatch_id,"native_dispatch_project":pid,"dispatch_id":dispatch_id,
+             "request_key":body.request_key,"scope_ref":bound["scope_ref"],"phase":phase,"task_id":task["task_id"],
+             "node_id":node["node_id"],"role_profile":node["runtime_profile"],"contract_id":contract["contract_id"],"attempt_id":attempt["attempt_id"] if attempt else None,
+             "child_id":child_id,"tools":tools,"status":"RESERVED"}
+        db.insert("settings",row);emit(db,pid,"HOST_NATIVE_ACTIVATION_RESERVED",row)
+        return {**row,"dispatch":True,"project_id":pid,"model":cap["model"],"title":task["title"],
+                "description":task["description"],"responsibility":contract,
+                "charter":spec.model_dump() if phase=="worker" else {**spec.model_dump(),"write":[],"tools":tools},
+                "workspace":bound["workspace"],"review":review}
+
+
+def observe_activation(pid,body):
+    db=Store()
+    with db.transaction():
+        locked(db);bound,_=_root(db,pid,body.identity)
+        row=get(db,"settings","ordinary-dsh-activation:"+body.dispatch_id)
+        need((row["native_dispatch_project"],row["scope_ref"],row["child_id"])==(pid,bound["scope_ref"],body.child_id),"activation does not match reservation",403)
+        if row["status"]=="STARTED":
+            need(row["message_id"]==body.message_id,"changed activation observation")
+        else:
+            db.update("settings",row["setting_id"],{"status":"STARTED","message_id":body.message_id})
+            emit(db,pid,"HOST_NATIVE_ACTIVATION_OBSERVED",{"dispatch_id":body.dispatch_id,"child_id":body.child_id,"message_id":body.message_id})
+        return {"status":"STARTED","dispatch_id":body.dispatch_id,"child_id":body.child_id,"identity_assurance":"HOST_RUNTIME_OBSERVED_NOT_CRYPTOGRAPHIC"}
+
+
+def require_seat(db, task, identity, key, phase, cap, attempt_id=None):
+    pid=task["project_id"];bound=_bound(db,pid)
+    if not bound:return
+    _current(db,pid,bound)
+    matches=[s for s in _slots(db,pid) if (s["phase"],s["task_id"],s["attempt_id"],s["dispatch_id"])==(phase,task["task_id"],attempt_id,key)]
+    need(len(matches)==1,"no matching Kernel native activation",403)
+    row=matches[0];sid=row["child_id"]
+    need(row["status"]=="STARTED" and identity=={"harness":"dsh","provider_session_id":sid,"agent_id":sid}
+         and sorted(cap["tools"])==row["tools"] and cap["model"]==root_capability(db,bound["root_capability_id"])["model"],"native seat or declared scope mismatch",403)
+    return row
+
+
+def require_claimed_seat(db, task, identity, record):
+    if _bound(db, task["project_id"]):
+        require_seat(db, task, identity, record["claim_key"], "worker",
+                     registered(db, identity)["declaration"])
+
+
+def file_check(pid, body):
+    """Check-only admission of a model-facing native file call; never read or write content."""
+    db = Store()
+    with db.transaction():
+        locked(db)
+        row = get(db, "settings", "ordinary-dsh-activation:" + body.dispatch_id)
+        need(row["native_dispatch_project"] == pid, "activation belongs to another project", 403)
+        bound = _bound(db, pid)
+        need(bound and bound["workspace"] == body.native_workspace, "native workspace differs from binding", 403)
+        path = Path(body.native_workspace)
+        need(path.is_dir() and str(path.resolve(strict=True)) == body.native_workspace, "native workspace changed", 403)
+        task = get(db, "tasks", row["task_id"])
+        need(task["project_id"] == pid and task["attempt_ids"], "no current task attempt", 403)
+        actor = body.identity.model_dump()
+        cap = registered(db, actor)["declaration"]
+        phase = row["phase"]
+        attempt_id = task["attempt_ids"][-1]
+        require_seat(db, task, actor, body.dispatch_id, phase, cap,
+                     attempt_id if phase == "reviewer" else None)
+        if phase == "worker":
+            need(body.attempt_id == attempt_id and body.lease_id and body.fencing_token,
+                 "native file check requires current lease", 403)
+            order = governance.active(db, attempt_id, body)
+            need(order["claim_key"] == body.dispatch_id, "native claim differs from reservation", 403)
+            rules = order["order"]["charter"]["rules"]
+        else:
+            need(phase == "reviewer" and body.operation == "read" and
+                 body.attempt_id is None and body.lease_id is None and body.fencing_token is None,
+                 "independent reviewer is read-only", 403)
+            attempt = get(db, "attempts", attempt_id)
+            need(task["status"] == "UNVERIFIED" and attempt["status"] == "SUBMITTED"
+                 and not attempt.get("review_id"), "review source is no longer current", 409)
+            order = get(db, "host_work_orders", attempt_id)["order"]
+            governance.check_proof(db, order)
+            rules = {"tools": row["tools"], "read": order["charter"]["rules"]["read"], "write": []}
+        governance.allowed_path(rules, body.operation, body.path)
+        return {"status": "ALLOWED"}

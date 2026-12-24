@@ -2,7 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { attachNativeObservation } from './l1-native-events.js'
 import { runHelper } from './client.js'
 import { createCloudProjectClient } from './cloud-project.js'
-import { managedBranches, runtimeInvoker } from './routing.js'
+import { managedBranches, runtimeInvoker, ordinaryDispatch, isOrdinaryDispatchChild } from './routing.js'
 
 export const name = 'dsh-ceo-agent'
 export const inject = ['tools']
@@ -19,7 +19,7 @@ function cardTitle(name, args) {
   if (name === 'ceo_agent_open_dashboard') return '云工作台'
 }
 
-function tool(name, description, parameters, command, timeoutMs = 25000, runCloud, branches, nativeObservation) {
+function tool(name, description, parameters, command, timeoutMs = 25000, runCloud, branches, nativeObservation, autoDispatch) {
   const longRunning = timeoutMs > 25000
   const listMetadata = name === 'ceo_agent_decisions' || name === 'ceo_agent_artifacts' ? new WeakMap() : null
   return defineTool({
@@ -70,6 +70,10 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
     },
     timeoutMs,
     async execute(args, exec) {
+      if (name === 'ceo_agent_host' && isOrdinaryDispatchChild(exec.agent)) {
+        if (!autoDispatch) throw new Error('unbound native child')
+        return autoDispatch.child(exec.agent,args.action,JSON.parse(args.payload || '{}'),exec)
+      }
       if (name === 'ceo_agent_host' && args.action === 'l1-native-events') return nativeObservation(args, exec)
       if (name === 'ceo_agent_coordinator' && args.action.startsWith('draft-')) {
         throw new Error('Local draft dispatch is Codex only')
@@ -79,6 +83,11 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
       }
       if (name === 'ceo_agent_host') {
         const payload = JSON.parse(args.payload || '{}')
+        if (args.action === 'dispatch-next') {
+          if (!autoDispatch) throw new Error('native dispatch unavailable')
+          return autoDispatch.next(exec.agent,payload,exec)
+        }
+        if (['dispatch-observed','dispatch-file-check'].includes(args.action)) throw new Error('native adapter control is emitted by the adapter only')
         if (args.action.startsWith('branch-')) {
           if (!branches || !exec.agent?.id) throw new Error('managed DSH branch execution not enabled')
           if (args.action === 'branch-order') return branches.order(exec.agent)
@@ -123,6 +132,8 @@ export function apply(ctx, config = {}) {
   const legacy = config.legacy === true
   const nativeObservation = attachNativeObservation(ctx, config.nativeObservations === true)
   const branches = config.managedRoutes === true ? managedBranches(ctx, runtimeInvoker(runHelper)) : null
+  const autoDispatch = typeof ctx.on === 'function' && typeof ctx.get === 'function'
+    ? ordinaryDispatch(ctx,(action,payload,signal)=>runHelper(['host',action,'--payload',JSON.stringify(payload)],{signal})) : null
   if (branches) {
     for (const { providers, adapter, offline = false } of config.managedAdapters ?? []) {
       branches.register(providers, adapter, { offline })
@@ -182,14 +193,14 @@ export function apply(ctx, config = {}) {
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
       ? 'V2 Personal Agent 持久对话与用户记忆；宿主模型生成回复，禁止隐式 Kimi 调用。'
-      : 'l1-native-events ({}) reads previous local native turn diagnostics only (opt-in); no authority. engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
+      : 'l1-native-events ({}) reads previous local native turn diagnostics only (opt-in); no authority. engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. dispatch-next ({project_id}) starts the next Kernel-selected native role on an explicitly bound ordinary L1 plan; no caller-selected task or roles. V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
       action: { type: 'string', required: true, description: branches && kind === 'host'
         ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
         : '冻结 V2 合同中的动作名' },
       payload: { type: 'string', default: '{}', description: kind === 'host'
-        ? 'V2 JSON 对象字符串。declare：将 identity 动作返回的真实 identity 对象嵌入 identity: {harness, provider_session_id, agent_id}，不要平铺身份字段；填写 model、实际 tools、sessions、subagents、cancel、resume、events、workspace、permission_coverage、permission_gaps、source_refs。review：attempt_id、identity、evidence_refs、conclusion、trace_id、idempotency_key；findings 是对象数组，例如 [{"severity":"info","reason":"核验依据"}]，不是字符串数组；无发现用 []，未核实项填 unverified。以本机 Kernel GET /openapi.json 的 CapabilityDeclaration、ReviewSubmission 及 packages/contracts/v2.py 为准。不得编造身份、能力或核验结果。'
+        ? 'V2 JSON 对象字符串。Automatically created dispatch-next child: identity, declare and claim each require payload `{}` (empty JSON object); the adapter supplies identity, role, attempt and lease from the actual reservation. Never supply those fields. Worker submit accepts only status, summary, artifacts, evidence, open_questions, cleanup_status; reviewer review accepts only conclusion, findings, unverified. 以上自动派发子会话规则优先，下面的完整声明和评审参数仅适用于普通手动会话。declare：将 identity 动作返回的真实 identity 对象嵌入 identity: {harness, provider_session_id, agent_id}，不要平铺身份字段；填写 model、实际 tools、sessions、subagents、cancel、resume、events、workspace、permission_coverage、permission_gaps、source_refs。review：attempt_id、identity、evidence_refs、conclusion、trace_id、idempotency_key；findings 是对象数组，例如 [{"severity":"info","reason":"核验依据"}]，不是字符串数组；无发现用 []，未核实项填 unverified。以本机 Kernel GET /openapi.json 的 CapabilityDeclaration、ReviewSubmission 及 packages/contracts/v2.py 为准。不得编造身份、能力或核验结果。'
         : 'V2 合同 JSON 对象字符串' },
-    }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation))
+    }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation, autoDispatch))
   }
   const projectId = { type: 'string', required: true, description: '项目 UUID' }
   const target = { type: 'string', enum: ['local', 'cloud'], default: 'local',

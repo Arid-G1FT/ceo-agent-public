@@ -1,0 +1,92 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,mkdirSync,rmSync,realpathSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {Context} from '@deepseek-ai/cordis'
+import {SessionStore} from '@deepseek-ai/dsh-session'
+import {ToolsService,defineTool} from '@deepseek-ai/dsh-tools'
+import * as native from '@deepseek-ai/dsh-tool-executor-native'
+import {ordinaryDispatch} from '../routing.js'
+
+test('actual native ToolsService calls select Kernel intent, deny copied root or child role and do not repeat spawn', async () => {
+  const ctx=new Context(), signal=new AbortController().signal, agents=new Map(), calls=[], starts=[]
+  const id='ceo-l1-reserved-child', rootId='root'
+  let reserved=false, nativeWrites=0
+  const workspace=realpathSync(mkdtempSync(join(tmpdir(),'ceo-l1-native-test-')));mkdirSync(join(workspace,'src'))
+  ctx.provide('systemPrompt',{tools:()=>{}})
+  try {
+    await ctx.plugin(SessionStore);await ctx.plugin(ToolsService);await ctx.plugin(native)
+    const root={id:rootId,session:ctx.sessions.create(rootId),ctx,model:{current:()=>({provider:'fixture',model:'fixture'})}}
+    agents.set(rootId,root)
+    ctx.provide('agents',{get:id=>agents.get(id)})
+    ctx.provide('workingDirectory',{ensure:async()=>workspace})
+    const child={id,session:ctx.sessions.create(id),ctx:{tools:{restrict:filter=>{child.filter=filter}}},model:root.model}
+    ctx.provide('subagents',{rootOf:a=>a===root?root:root,resolveMaxDepth:()=>1,
+      async startActivation(spec){starts.push(spec);agents.set(id,child);await ctx.serial('agent/created',{agent:child});
+        return {childId:id,messageId:'native-message',result:Promise.resolve({})}}})
+    const auto=ordinaryDispatch(ctx,async(action,payload)=>{
+      calls.push({action,payload})
+      if(action==='dispatch-next') {
+        if(reserved)return {dispatch:false,status:'ALREADY_RESERVED'}
+        reserved=true
+        return {dispatch:true,project_id:'p',task_id:'t',dispatch_id:'reservation',child_id:id,phase:'worker',role_profile:'workflow_worker',
+          model:'fixture',title:'task',description:'fixture',responsibility:{},charter:{read:['src'],write:['src']},workspace,tools:['files','text'],review:null}
+      }
+      if(action==='dispatch-observed')return {status:'STARTED',child_id:id}
+      if(action==='declare')return {capability_id:'child-cap'}
+      if(action==='claim')return {attempt_id:'a',identity:payload.identity,lease_id:'l',fencing_token:'f'}
+      if(action==='dispatch-file-check') {
+        assert.equal(payload.identity.agent_id,id);assert.equal(payload.dispatch_id,'reservation');assert.equal(payload.lease_id,'l')
+        assert.equal(payload.native_workspace,workspace)
+        if(payload.path==='src/.env')throw Error('Kernel rejected protected descendant')
+        assert.equal(payload.path,'src/output.txt');return {status:'ALLOWED'}
+      }
+      throw Error('unexpected action')
+    })
+    ctx.tools.register(defineTool({name:'ceo_agent_host',description:'fixture native tool',parameters:{action:{type:'string',required:true},payload:{type:'string',required:true}},
+      output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'fixture'}]},
+      execute:(args,exec)=>auto.owns(exec.agent)?auto.child(exec.agent,args.action,JSON.parse(args.payload),exec):auto.next(exec.agent,JSON.parse(args.payload),exec)}))
+    for (const name of ['read','write','edit'])ctx.tools.register(defineTool({
+      name,description:'inert native file-call fixture',parameters:{file_path:{type:'string',required:true}},
+      output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'fixture'}]},
+      execute:async()=>{nativeWrites++;return {ok:true}}}))
+    const toolSet=async agent=>ctx.tools.resolve({agent,signal,model:{provider:'fixture',model:'fixture'}})
+    const runTool=async(agent,name,args)=>{const set=await toolSet(agent);try{return (await ctx.tools.execute({agent,toolSet:set,signal,
+      calls:[{type:'tool-call',id:'call-'+name,name,arguments:JSON.stringify(args)}]})).results[0].result}finally{set.dispose()}}
+    const run=(agent,action,payload)=>runTool(agent,'ceo_agent_host',{action,payload:JSON.stringify(payload)})
+    assert.equal((await run({...root},'dispatch-next',{project_id:'p'})).isError,true)
+    assert.equal((await run(root,'dispatch-next',{project_id:'p',task_id:'forge'})).isError,true)
+    assert.equal((await run(root,'dispatch-next',{project_id:'p'})).value.status,'STARTED')
+    assert.equal(starts.length,1)
+    assert.deepEqual(child.filter,{allow:['ceo_agent_host','read','write','edit']})
+    assert.equal((await run(root,'dispatch-next',{project_id:'p'})).value.dispatch,false)
+    assert.equal(starts.length,1)
+    assert.equal((await run(child,'review',{})).isError,true)
+    assert.equal((await run(child,'declare',{identity:{agent_id:'root'}})).isError,true)
+    await assert.rejects(auto.child(child,'declare',{identity:{agent_id:'root'}},{signal,callId:'bad-declare'}), /action=declare requires payload '\{\}'/)
+    assert.match(starts[0].prompt[0].text,/each with the literal empty-object payload \{\}/)
+    assert.equal((await run(child,'declare',{})).isError,false)
+    assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,true)
+    assert.equal((await run(child,'claim',{})).isError,false)
+    assert.equal(calls.at(-1).payload.identity.agent_id,id)
+    assert.equal(calls.at(-1).payload.idempotency_key,'reservation')
+    assert.equal((await runTool(child,'write',{file_path:'src/.env'})).isError,true)
+    assert.equal(nativeWrites,0)
+    assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,false)
+    assert.equal(nativeWrites,1)
+
+    // Existing native object after plugin reload has the reserved ID but no live reservation map.
+    const orphan={...child,id:'ceo-l1-orphan',session:ctx.sessions.create('ceo-l1-orphan')}
+    agents.set(orphan.id,orphan)
+    const before=calls.length
+    assert.equal((await run(orphan,'declare',{})).isError,true)
+    assert.equal((await runTool(orphan,'write',{file_path:'src/output.txt'})).isError,true)
+    assert.equal(nativeWrites,1)
+    await assert.rejects(auto.child(orphan,'declare',{}, {signal,callId:'orphan'}), /not the assigned live native role/)
+    await assert.rejects(ctx.serial('agent/created',{agent:orphan}), /unbound native child/)
+    await assert.rejects(ctx.waterfall('agent/pre-step',{agent:orphan},async()=>({kind:'enter'})), /unbound native child/)
+    assert.equal(calls.length,before)
+
+  }finally{await ctx.fiber.dispose();rmSync(workspace,{recursive:true,force:true})}
+})
