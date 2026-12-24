@@ -23,6 +23,7 @@
   "files": [
     "index.js",
     "routing.js",
+    "l1-native-events.js",
     "client.js",
     "cloud-project.js",
     "client-view.js",

@@ -10,6 +10,8 @@ DSH每个执行者/Reviewer先调用 `ceo_agent_host` 的 `action=identity,paylo
 
 V2由当前DSH模型担任chief-of-staff，不使用下方V1 Fake/Kimi流程代替。先session映射实际宿主身份，threads/thread-read/profile/memories恢复上下文；send保存消息，宿主实际回答后respond，简单请求不建项目。复杂目标才project/host plan。原生Agent Teams物化节点，Worker各自declare→claim→宿主执行→submit，真正独立的只读Reviewer declare→review。AGENT_SELF_REVIEW不能作为V2独立验收。
 
+可选本地 L1 诊断：机主通过 DSH 的插件配置设置 `nativeObservations: true` 后，从新建原生会话调用 `ceo_agent_host` 的 `action=l1-native-events,payload={}`。仅观察当前存活 Session 对象的连续提交事件，返回同一会话上一个已结束轮次的事件配对计数（包括失败或未派发的调用，并非实际执行次数）。仅复用宿主公开 `@deepseek-ai/dsh-token-meter/client` 的 `deriveTurnTokenUsage`，将必要的生命周期和用量字段交给其计算，缺少导出、重试不完整、事件矛盾或用量未知时不估算。计量是本机未认证观察；不保存原文、提供方名、模型名或上传历史。未知、断序、未观察到创建、错误来源或当前工具回调无法配对时返回 `UNAVAILABLE`。原生事件并非真实提供方或持久化证明，统计不能用于计费、派工、领取、提交、复核；没有可信席位，正式写入回执明确不可用。旧插件运行和审批链路保持不变。
+
 当前会话和各 Worker 的模型由 DSH 决定，Kernel 不选模型。`identity` 只观测原生 Agent 身份，不证明实际模型；有 DSH 运行回执才可确认，若不可得则标未验证。
 
 合同见工程 `docs/v2-contracts.md` 和 `packages/contracts/v2.py`。Codex插件Skill的V2流程同样适用于DSH，但填写实际harness=dsh及原生session/agent回执；不可编造、不可用Codex模型替代DSH产物。权限PARTIAL/NATIVE_UNGOVERNED；用量不可得UNAVAILABLE。503 UNCONFIGURED仍已保存消息，宿主自己respond，不回退独立Kimi。
