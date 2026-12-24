@@ -12,7 +12,7 @@ import {ordinaryDispatch} from '../routing.js'
 test('actual native ToolsService calls select Kernel intent, deny copied root or child role and do not repeat spawn', async () => {
   const ctx=new Context(), signal=new AbortController().signal, agents=new Map(), calls=[], starts=[]
   const id='ceo-l1-reserved-child', rootId='root'
-  let reserved=false, nativeWrites=0
+  let reserved=false, reviewReady=false, nativeWrites=0
   const workspace=realpathSync(mkdtempSync(join(tmpdir(),'ceo-l1-native-test-')));mkdirSync(join(workspace,'src'))
   ctx.provide('systemPrompt',{tools:()=>{}})
   try {
@@ -22,12 +22,16 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     ctx.provide('agents',{get:id=>agents.get(id)})
     ctx.provide('workingDirectory',{ensure:async()=>workspace})
     const child={id,session:ctx.sessions.create(id),ctx:{tools:{restrict:filter=>{child.filter=filter}}},model:root.model}
+    const reviewer={id:'ceo-l1-reviewer',session:ctx.sessions.create('ceo-l1-reviewer'),ctx:{tools:{restrict:()=>{}}},model:root.model}
     ctx.provide('subagents',{rootOf:a=>a===root?root:root,resolveMaxDepth:()=>1,
-      async startActivation(spec){starts.push(spec);agents.set(id,child);await ctx.serial('agent/created',{agent:child});
-        return {childId:id,messageId:'native-message',result:Promise.resolve({})}}})
+      async startActivation(spec){starts.push(spec);const agent=spec.childId===reviewer.id?reviewer:child;agents.set(agent.id,agent);await ctx.serial('agent/created',{agent});
+        return {childId:agent.id,messageId:'native-message',result:Promise.resolve({})}}})
     const auto=ordinaryDispatch(ctx,async(action,payload)=>{
       calls.push({action,payload})
       if(action==='dispatch-next') {
+        if(reviewReady){reviewReady=false;return {dispatch:true,project_id:'p',task_id:'t',dispatch_id:'review-reservation',child_id:reviewer.id,
+          phase:'reviewer',role_profile:'independent_reviewer',model:'fixture',title:'task',description:'fixture',responsibility:{},
+          charter:{read:['src'],write:[]},workspace,tools:['text'],review:{attempt_id:'a',artifacts:[],evidence:[]}}}
         if(reserved)return {dispatch:false,status:'ALREADY_RESERVED'}
         reserved=true
         return {dispatch:true,project_id:'p',task_id:'t',dispatch_id:'reservation',child_id:id,phase:'worker',role_profile:'workflow_worker',
@@ -92,6 +96,10 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     await assert.rejects(ctx.serial('agent/created',{agent:orphan}), /unbound native child/)
     await assert.rejects(ctx.waterfall('agent/pre-step',{agent:orphan},async()=>({kind:'enter'})), /unbound native child/)
     assert.equal(calls.length,before)
+
+    reviewReady=true
+    assert.equal((await run(root,'dispatch-next',{project_id:'p'})).value.status,'STARTED')
+    assert.match(starts.at(-1).prompt[0].text,/current frozen task, charter and acceptance requirements.*unverified lists material current requirements.*independently produced machine receipt.*scope, source, identifiers, counts and hashes match.*never claim you personally ran.*own-run requirement.*not material to current acceptance.*Do not downgrade material defects/)
 
   }finally{await ctx.fiber.dispose();rmSync(workspace,{recursive:true,force:true})}
 })
