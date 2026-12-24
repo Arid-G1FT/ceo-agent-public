@@ -290,10 +290,13 @@ export function ordinaryDispatch(ctx, invoke) {
     const retry=payload?.retry_task_id!==undefined || payload?.retry_attempt_id!==undefined
     const recoveryKeys=['recover_reviewer_dispatch_id','recover_reviewer_child_id','recover_reviewer_attempt_id']
     const recover=recoveryKeys.some(k=>payload?.[k]!==undefined)
-    insist(payload && !Array.isArray(payload) && typeof payload.project_id==='string' && !(retry && recover) &&
-      (recover ? Object.keys(payload).length===4 && recoveryKeys.every(k=>typeof payload[k]==='string' && payload[k].length)
+    const rework=payload?.rework!==undefined
+    const reworkKeys=['task_id','attempt_id','review_id','qa_attempt_id','qa_review_id']
+    insist(payload && !Array.isArray(payload) && typeof payload.project_id==='string' && Number(retry)+Number(recover)+Number(rework)<=1 &&
+      (rework ? Object.keys(payload).length===2 && payload.rework && !Array.isArray(payload.rework) && Object.keys(payload.rework).length===5 && reworkKeys.every(k=>typeof payload.rework[k]==='string' && payload.rework[k].length)
+        : recover ? Object.keys(payload).length===4 && recoveryKeys.every(k=>typeof payload[k]==='string' && payload[k].length)
         : retry ? Object.keys(payload).length===3 && typeof payload.retry_task_id==='string' && typeof payload.retry_attempt_id==='string'
-        : Object.keys(payload).length===1),'dispatch-next takes project_id, optionally the exact worker retry pair or reviewer recovery triple')
+        : Object.keys(payload).length===1),'dispatch-next takes project_id, optionally the exact worker retry pair or reviewer recovery triple or exact QA rework object')
     const subagents=ctx.get('subagents')
     insist(subagents && actual(parent) && subagents.rootOf(parent)===parent && subagents.resolveMaxDepth()!==0,
       'native root or spawn unavailable')
@@ -307,16 +310,16 @@ export function ordinaryDispatch(ctx, invoke) {
     }
     const command=await call('dispatch-next',{project_id:payload.project_id,identity:identity(parent),
       request_key:exec.callId,native_workspace:current,...(retry?{retry_task_id:payload.retry_task_id,retry_attempt_id:payload.retry_attempt_id}:{}),
-      ...(recover?Object.fromEntries(recoveryKeys.map(k=>[k,payload[k]])):{})},exec.signal)
+      ...(recover?Object.fromEntries(recoveryKeys.map(k=>[k,payload[k]])):{}),...(rework?{rework:payload.rework}:{})},exec.signal)
     if (!command.dispatch) return command
     const route=parent.model?.current()
     insist(route?.provider && route.model===command.model && command.project_id===payload.project_id &&
-      ['worker','reviewer'].includes(command.phase) && (!retry || (command.phase==='worker' && command.task_id===payload.retry_task_id && command.attempt_id===payload.retry_attempt_id)) && (!recover || (command.phase==='reviewer' && command.attempt_id===payload.recover_reviewer_attempt_id && command.child_id!==payload.recover_reviewer_child_id)) && isOrdinaryDispatchChild({id:command.child_id}) && !children.has(command.child_id)
+      ['worker','reviewer'].includes(command.phase) && (!retry || (command.phase==='worker' && command.task_id===payload.retry_task_id && command.attempt_id===payload.retry_attempt_id)) && (!recover || (command.phase==='reviewer' && command.attempt_id===payload.recover_reviewer_attempt_id && command.child_id!==payload.recover_reviewer_child_id)) && (!rework || (command.phase==='worker' && command.task_id===payload.rework.task_id && command.attempt_id===payload.rework.attempt_id && reworkKeys.every(k=>command.rework?.[k]===payload.rework[k]))) && isOrdinaryDispatchChild({id:command.child_id}) && !children.has(command.child_id)
       && (command.workspace===null || command.workspace===current),'reserved project, native route or workspace mismatch; reconcile without respawn')
     const r={command,agent:null,order:null,capability:null}
     r.ready=new Promise(resolve=>{r.finish=resolve});children.set(command.child_id,r)
     const instructions=command.phase==='worker'
-      ? 'You are an automatically dispatched child. Call ceo_agent_host with action identity, declare, then claim, each with the literal empty-object payload {}. The adapter supplies all identity, task, role and lease fields; do not provide these yourself. Read the actual claim before file work. Use only its approved read/write paths with native file tools, then submit {status,summary,artifacts,evidence}. No other tasks.'
+      ? 'You are an automatically dispatched child. Call ceo_agent_host with action identity, declare, then claim, each with the literal empty-object payload {}. The adapter supplies all identity, task, role and lease fields; do not provide these yourself. Read the actual claim before file work. Use only its approved read/write paths with native file tools, then submit {status,summary,artifacts,evidence}. No other tasks. If Kernel assignment includes rework, correct the retained QA findings within this same frozen charter; do not expand scope or rewrite earlier receipts.'
       : 'Independently review the frozen original artifact content and evidence below. You are an automatically dispatched child. Call ceo_agent_host with action identity then declare, each with the literal empty-object payload {}; the adapter supplies all identity and assignment fields. Then review {conclusion,findings,unverified}. Judge the current frozen task, charter and acceptance requirements, not future-stage work. Record real defects at their actual severity; unverified lists material current requirements that are unmet or not established by evidence (missing, ambiguous or mismatched). Independently inspect the original artifact and evidence. A credible independently produced machine receipt may support a requirement when its scope, source, identifiers, counts and hashes match; never claim you personally ran those checks, and honor any current own-run requirement. Informational limitations or future-stage work belong in nonblocking findings only when not material to current acceptance. Do not downgrade material defects or conceal uncertainty. Do not write files or claim work.'
     try {
       const activation=await subagents.startActivation({parent,childId:command.child_id,provider:'spawn',
@@ -324,7 +327,7 @@ export function ordinaryDispatch(ctx, invoke) {
         cwd:command.workspace??current, agentOptions:{provider:route.provider,model:route.model,...(route.reasoningEffort===undefined?{}:{reasoningEffort:route.reasoningEffort})},
         prompt:[{type:'text',text:instructions+'\nKernel assignment: '+JSON.stringify({
           project_id:command.project_id,task_id:command.task_id,description:command.description,
-          responsibility:command.responsibility,charter:command.charter,review:command.review})}]})
+          responsibility:command.responsibility,charter:command.charter,review:command.review,rework:command.rework})}]})
       // Never create a declaration or claim on the child's behalf.
       activation.result.catch(()=>{}) // Native delivery owns terminal reporting; never auto-retry.
       insist(activation.childId===command.child_id && activation.messageId && r.agent && actual(r.agent),
