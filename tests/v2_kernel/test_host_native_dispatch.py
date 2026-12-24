@@ -194,3 +194,57 @@ def test_explicit_retry_preserves_ended_attempt_and_requires_fresh_native_seat(c
         "conclusion":"UNVERIFIED","evidence_refs":[e["evidence_id"] for e in review["review"]["evidence"]]})
     assert checked.status_code==201,checked.text
     assert retry(key="reviewed-failure",aid=new["attempt_id"]).json()["dispatch"]
+
+
+def test_recover_lost_reviewer_only_for_exact_pending_submission(client,tmp_path):
+    root=declare(client,"root")
+    declare(client,"other")
+    for completed in (False,True):
+        pid,task=plan(client,tmp_path,root,reviewer_files=True)
+        worker=dispatch(client,pid,tmp_path).json();cap=declare(client,worker["child_id"]);observed(client,pid,worker)
+        order=claim(client,task,cap,worker["child_id"],worker["dispatch_id"]).json()
+        saved=client.post("/api/v2/host/results",json=result(order));assert saved.status_code==201
+        prior=dispatch(client,pid,tmp_path,key="review").json()
+        oldcap=declare(client,prior["child_id"])
+        url=f"/api/v2/host/projects/{pid}/dispatch-next"
+        fields={"recover_reviewer_dispatch_id":prior["dispatch_id"],"recover_reviewer_child_id":prior["child_id"],
+                "recover_reviewer_attempt_id":order["attempt_id"]}
+        def recover(key="recover",root_id="root",**changes):
+            return client.post(url,json={"identity":ident(root_id),"request_key":key,"native_workspace":str(tmp_path.resolve()),**fields,**changes})
+        assert recover().status_code==409  # not observed yet
+        observed(client,pid,prior)
+        assert recover(root_id="other").status_code==403
+        assert recover(recover_reviewer_child_id="wrong").status_code==403
+        assert recover(recover_reviewer_attempt_id="wrong").status_code==403
+        assert recover(recover_reviewer_attempt_id=None).status_code==400
+        review={"identity":ident(prior["child_id"]),"idempotency_key":prior["dispatch_id"],"trace_id":"review",
+                "conclusion":"PASSED","evidence_refs":saved.json()["evidence_ids"]}
+        review_url=f"/api/v2/host/attempts/{order['attempt_id']}/review"
+        if completed:
+            assert client.post(review_url,json=review).status_code==201
+            assert recover().status_code==409  # accepted project is terminal
+            continue
+        db=Store();before=db.get("attempts",order["attempt_id"])
+        fresh=recover().json()
+        assert fresh["dispatch"] and fresh["phase"]=="reviewer" and fresh["attempt_id"]==order["attempt_id"]
+        assert fresh["child_id"]!=prior["child_id"] and fresh["dispatch_id"]!=prior["dispatch_id"]
+        assert fresh["review"]==prior["review"]
+        assert db.get("attempts",order["attempt_id"])==before
+        assert db.get("settings","ordinary-dsh-activation:"+prior["dispatch_id"])["status"]=="SUPERSEDED"
+        assert not recover().json()["dispatch"]
+        assert not recover(key="duplicate").json()["dispatch"]
+        assert not dispatch(client,pid,tmp_path,key="normal-again").json()["dispatch"]
+        assert client.post(f"/api/v2/host/projects/{pid}/dispatch-observed",json={
+            "identity":ident("root"),"dispatch_id":prior["dispatch_id"],"child_id":prior["child_id"],"message_id":"native"}).status_code==409
+        assert file_check(client,pid,prior,tmp_path,"proof.txt").status_code==403
+        assert client.post(review_url,json=review).status_code==403
+        newcap=declare(client,fresh["child_id"])
+        observed(client,pid,fresh)
+        assert claim(client,task,newcap,fresh["child_id"],fresh["dispatch_id"]).status_code==403
+        assert file_check(client,pid,fresh,tmp_path,"proof.txt").status_code==200
+        assert file_check(client,pid,fresh,tmp_path,"proof.txt","write").status_code==403
+        review.update(identity=ident(fresh["child_id"]),idempotency_key=fresh["dispatch_id"])
+        passed=client.post(review_url,json=review);assert passed.status_code==201,passed.text
+        assert passed.json()["reviewer_type"]=="HOST_INDEPENDENT"
+        assert db.get("tasks",task["task_id"])["attempt_ids"]==[order["attempt_id"]]
+        assert db.get("tasks",task["task_id"])["status"]=="DONE"

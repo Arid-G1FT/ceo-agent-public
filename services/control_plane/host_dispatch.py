@@ -16,6 +16,9 @@ class DispatchInput(Contract):
     native_workspace: Text | None = None
     retry_task_id: Text | None = None
     retry_attempt_id: Text | None = None
+    recover_reviewer_dispatch_id: Text | None = None
+    recover_reviewer_child_id: Text | None = None
+    recover_reviewer_attempt_id: Text | None = None
 
 
 class ActivationInput(Contract):
@@ -108,15 +111,17 @@ def _slots(db,pid):
     return db.list("settings", "native_dispatch_project", pid)
 
 
-def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None):
+def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None,recover=None):
     nodes, contracts, tasks = current
     by_node = {n["node_id"]:n for n in nodes}
     active = {n["node_id"] for n in nodes if n["status"] == "ACTIVE"}
     by_task = {t["task_id"]:t for t in tasks}
     rights = {n["node_id"]:[c for c in contracts if c["node_id"]==n["node_id"]][-1] for n in nodes}
-    existing = {(s["phase"],s["task_id"],s["attempt_id"]) for s in _slots(db,pid)}
+    existing = {(s["phase"],s["task_id"],s["attempt_id"]) for s in _slots(db,pid)
+                if s["status"]!="SUPERSEDED" and (recover is None or s["dispatch_id"]!=recover["dispatch_id"])}
     for task in tasks:
-        if retry_task_id is not None and task["task_id"] != retry_task_id:
+        if (retry_task_id is not None and task["task_id"] != retry_task_id or
+                recover is not None and task["task_id"] != recover["task_id"]):
             continue
         node = by_node[task["node_id"]]
         if (node["node_id"] not in active or node["node_id"]==bound["root_node_id"]
@@ -136,13 +141,14 @@ def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None):
             if any(a["status"] in ("RUNNING","SUSPENDED") or (a["status"]=="SUBMITTED" and not a.get("review_id")) for a in attempts):
                 continue
             return task,node,rights[node["node_id"]],"worker",attempts[-1],spec
-        if (task["status"] == "READY" and not task["attempt_ids"] and upstream_ready and
+        if (recover is None and task["status"] == "READY" and not task["attempt_ids"] and upstream_ready and
                 ("worker",task["task_id"],None) not in existing):
             return task,node,rights[node["node_id"]],"worker",None,spec
         if task["status"] != "UNVERIFIED" or not task["attempt_ids"]:
             continue
         attempt = get(db,"attempts",task["attempt_ids"][-1])
         if (attempt["status"] != "SUBMITTED" or attempt.get("review_id") or
+                recover is not None and (attempt["attempt_id"]!=recover["attempt_id"] or db.list("reviews","attempt_id",attempt["attempt_id"])) or
                 ("reviewer",task["task_id"],attempt["attempt_id"]) in existing):
             continue
         ancestor = node["parent_node_id"]
@@ -170,7 +176,19 @@ def dispatch_next(pid,body):
         if any(s["request_key"]==body.request_key for s in _slots(db,pid)):
             return {"dispatch":False,"status":"ALREADY_RESERVED"}
         need((body.retry_task_id is None)==(body.retry_attempt_id is None),"retry requires exact task and latest ended attempt",400)
-        selected=_select(db,pid,bound,current,body.retry_task_id,body.retry_attempt_id)
+        recovery=(body.recover_reviewer_dispatch_id,body.recover_reviewer_child_id,body.recover_reviewer_attempt_id)
+        need(not any(recovery) or all(recovery) and body.retry_task_id is None,
+             "review recovery requires the exact prior activation, child and attempt, never a worker retry",400)
+        recover=None
+        if all(recovery):
+            recover=get(db,"settings","ordinary-dsh-activation:"+recovery[0])
+            need((recover.get("native_dispatch_project"),recover.get("scope_ref"),recover.get("phase"),
+                  recover.get("child_id"),recover.get("attempt_id"))==(pid,bound["scope_ref"],"reviewer",recovery[1],recovery[2]),
+                 "review recovery does not match original activation",403)
+            if recover["status"]=="SUPERSEDED":
+                return {"dispatch":False,"status":"ALREADY_RESERVED"}
+            need(recover["status"]=="STARTED","review recovery requires an observed prior reviewer")
+        selected=_select(db,pid,bound,current,body.retry_task_id,body.retry_attempt_id,recover)
         if not selected:
             return {"dispatch":False,"status":"NO_ELIGIBLE_ACTIVATION"}
         task,node,contract,phase,attempt,spec=selected
@@ -179,6 +197,10 @@ def dispatch_next(pid,body):
         tools=sorted(set(spec.tools if spec.tools is not None else contract["permissions"]) & set(contract["permissions"]) & {"text","files"}) if phase=="worker" else sorted({"text"} | ({"files"} if spec.read and {"files","read"} & set(contract["permissions"]) and "files" in cap["tools"] else set()))
         need("text" in contract["permissions"] and "text" in tools and set(tools) <= set(cap["tools"]), "native scope exceeds root or role tools",403)
         need(not (spec.read or spec.write) or bound["workspace"] is not None, "file scope requires operator-bound native workspace",403)
+        if recover is not None:
+            need(phase=="reviewer" and (node["node_id"],contract["contract_id"],tools)==
+                 (recover["node_id"],recover["contract_id"],recover["tools"]), "review recovery role differs from original",403)
+            governance.check_proof(db,get(db,"host_work_orders",attempt["attempt_id"])["order"])
         review=None
         if phase=="reviewer":
             artifacts=[]; remaining=64_000
@@ -195,6 +217,11 @@ def dispatch_next(pid,body):
              "request_key":body.request_key,"scope_ref":bound["scope_ref"],"phase":phase,"task_id":task["task_id"],
              "node_id":node["node_id"],"role_profile":node["runtime_profile"],"contract_id":contract["contract_id"],"attempt_id":attempt["attempt_id"] if attempt else None,
              "child_id":child_id,"tools":tools,"status":"RESERVED"}
+        if recover is not None:
+            db.update("settings",recover["setting_id"],{"status":"SUPERSEDED","replacement_dispatch_id":dispatch_id})
+            emit(db,pid,"HOST_NATIVE_REVIEWER_SUPERSEDED",{"dispatch_id":recover["dispatch_id"],"child_id":recover["child_id"],
+                 "attempt_id":attempt["attempt_id"],"replacement_dispatch_id":dispatch_id,
+                 "source":"LOCAL_NATIVE_REGISTRY_ABSENCE_REPORTED"})
         db.insert("settings",row);emit(db,pid,"HOST_NATIVE_ACTIVATION_RESERVED",row)
         return {**row,"dispatch":True,"project_id":pid,"model":cap["model"],"title":task["title"],
                 "description":task["description"],"responsibility":contract,
@@ -211,6 +238,7 @@ def observe_activation(pid,body):
         if row["status"]=="STARTED":
             need(row["message_id"]==body.message_id,"changed activation observation")
         else:
+            need(row["status"]=="RESERVED","activation is no longer reserved",409)
             db.update("settings",row["setting_id"],{"status":"STARTED","message_id":body.message_id})
             emit(db,pid,"HOST_NATIVE_ACTIVATION_OBSERVED",{"dispatch_id":body.dispatch_id,"child_id":body.child_id,"message_id":body.message_id})
         return {"status":"STARTED","dispatch_id":body.dispatch_id,"child_id":body.child_id,"identity_assurance":"HOST_RUNTIME_OBSERVED_NOT_CRYPTOGRAPHIC"}
