@@ -12,14 +12,14 @@ import {ordinaryDispatch} from '../routing.js'
 test('actual native ToolsService calls select Kernel intent, deny copied root or child role and do not repeat spawn', async () => {
   const ctx=new Context(), signal=new AbortController().signal, agents=new Map(), calls=[], starts=[]
   const id='ceo-l1-reserved-child', rootId='root'
-  let reserved=false, reviewReady=false, nativeWrites=0
+  let reserved=false, reviewReady=false, registryFault=false, nativeWrites=0
   const workspace=realpathSync(mkdtempSync(join(tmpdir(),'ceo-l1-native-test-')));mkdirSync(join(workspace,'src'))
   ctx.provide('systemPrompt',{tools:()=>{}})
   try {
     await ctx.plugin(SessionStore);await ctx.plugin(ToolsService);await ctx.plugin(native)
     const root={id:rootId,session:ctx.sessions.create(rootId),ctx,model:{current:()=>({provider:'fixture',model:'fixture'})}}
     agents.set(rootId,root)
-    ctx.provide('agents',{get:id=>agents.get(id)})
+    ctx.provide('agents',{get:id=>{if(registryFault && id==='ceo-l1-missing')throw Error('registry unavailable');return agents.get(id)}})
     ctx.provide('workingDirectory',{ensure:async()=>workspace})
     const child={id,session:ctx.sessions.create(id),ctx:{tools:{restrict:filter=>{child.filter=filter}}},model:root.model}
     const reviewer={id:'ceo-l1-reviewer',session:ctx.sessions.create('ceo-l1-reviewer'),ctx:{tools:{restrict:()=>{}}},model:root.model}
@@ -71,6 +71,18 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.equal(calls.at(-1).payload.retry_task_id,'t')
     assert.equal(calls.at(-1).payload.retry_attempt_id,'old')
     assert.equal(starts.length,1)
+    const recovery={project_id:'p',recover_reviewer_dispatch_id:'old-dispatch',recover_reviewer_child_id:id,recover_reviewer_attempt_id:'a'}
+    const beforeRecovery=calls.length
+    assert.equal((await run(root,'dispatch-next',recovery)).isError,true)
+    assert.equal((await run(root,'dispatch-next',{...recovery,recover_reviewer_child_id:undefined})).isError,true)
+    assert.equal(calls.length,beforeRecovery)
+    registryFault=true
+    assert.equal((await run(root,'dispatch-next',{...recovery,recover_reviewer_child_id:'ceo-l1-missing'})).isError,true)
+    assert.equal(calls.length,beforeRecovery)
+    registryFault=false
+    assert.equal((await run(root,'dispatch-next',{...recovery,recover_reviewer_child_id:'ceo-l1-missing'})).value.dispatch,false)
+    assert.equal(calls.at(-1).payload.recover_reviewer_child_id,'ceo-l1-missing')
+    assert.equal(calls.at(-1).payload.recover_reviewer_attempt_id,'a')
     assert.equal((await run(child,'review',{})).isError,true)
     assert.equal((await run(child,'declare',{identity:{agent_id:'root'}})).isError,true)
     await assert.rejects(auto.child(child,'declare',{identity:{agent_id:'root'}},{signal,callId:'bad-declare'}), /action=declare requires payload '\{\}'/)

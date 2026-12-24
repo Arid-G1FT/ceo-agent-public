@@ -288,19 +288,30 @@ export function ordinaryDispatch(ctx, invoke) {
 
   async function next(parent,payload,exec) {
     const retry=payload?.retry_task_id!==undefined || payload?.retry_attempt_id!==undefined
-    insist(payload && !Array.isArray(payload) && typeof payload.project_id==='string' &&
-      (retry ? Object.keys(payload).length===3 && typeof payload.retry_task_id==='string' && typeof payload.retry_attempt_id==='string'
-        : Object.keys(payload).length===1),'dispatch-next takes project_id, optionally both retry_task_id and retry_attempt_id')
+    const recoveryKeys=['recover_reviewer_dispatch_id','recover_reviewer_child_id','recover_reviewer_attempt_id']
+    const recover=recoveryKeys.some(k=>payload?.[k]!==undefined)
+    insist(payload && !Array.isArray(payload) && typeof payload.project_id==='string' && !(retry && recover) &&
+      (recover ? Object.keys(payload).length===4 && recoveryKeys.every(k=>typeof payload[k]==='string' && payload[k].length)
+        : retry ? Object.keys(payload).length===3 && typeof payload.retry_task_id==='string' && typeof payload.retry_attempt_id==='string'
+        : Object.keys(payload).length===1),'dispatch-next takes project_id, optionally the exact worker retry pair or reviewer recovery triple')
     const subagents=ctx.get('subagents')
     insist(subagents && actual(parent) && subagents.rootOf(parent)===parent && subagents.resolveMaxDepth()!==0,
       'native root or spawn unavailable')
     const current=await cwd(parent)
+    if(recover) {
+      const id=payload.recover_reviewer_child_id, registry=ctx.get('agents')
+      // Stock AgentRegistry.get returns undefined only when no live agent has that ID.
+      // An in-process reservation or a live/unknown registry cannot recover it.
+      insist(isOrdinaryDispatchChild({id}) && !children.has(id) && registry && registry.get(parent.id)===parent &&
+        registry.get(id)===undefined,'prior reviewer is live, locally reserved, or native registry unavailable')
+    }
     const command=await call('dispatch-next',{project_id:payload.project_id,identity:identity(parent),
-      request_key:exec.callId,native_workspace:current,...(retry?{retry_task_id:payload.retry_task_id,retry_attempt_id:payload.retry_attempt_id}:{})},exec.signal)
+      request_key:exec.callId,native_workspace:current,...(retry?{retry_task_id:payload.retry_task_id,retry_attempt_id:payload.retry_attempt_id}:{}),
+      ...(recover?Object.fromEntries(recoveryKeys.map(k=>[k,payload[k]])):{})},exec.signal)
     if (!command.dispatch) return command
     const route=parent.model?.current()
     insist(route?.provider && route.model===command.model && command.project_id===payload.project_id &&
-      ['worker','reviewer'].includes(command.phase) && (!retry || (command.phase==='worker' && command.task_id===payload.retry_task_id && command.attempt_id===payload.retry_attempt_id)) && isOrdinaryDispatchChild({id:command.child_id}) && !children.has(command.child_id)
+      ['worker','reviewer'].includes(command.phase) && (!retry || (command.phase==='worker' && command.task_id===payload.retry_task_id && command.attempt_id===payload.retry_attempt_id)) && (!recover || (command.phase==='reviewer' && command.attempt_id===payload.recover_reviewer_attempt_id && command.child_id!==payload.recover_reviewer_child_id)) && isOrdinaryDispatchChild({id:command.child_id}) && !children.has(command.child_id)
       && (command.workspace===null || command.workspace===current),'reserved project, native route or workspace mismatch; reconcile without respawn')
     const r={command,agent:null,order:null,capability:null}
     r.ready=new Promise(resolve=>{r.finish=resolve});children.set(command.child_id,r)
