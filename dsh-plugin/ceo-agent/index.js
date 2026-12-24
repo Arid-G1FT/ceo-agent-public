@@ -186,7 +186,9 @@ export function apply(ctx, config = {}) {
       action: { type: 'string', required: true, description: branches && kind === 'host'
         ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
         : '冻结 V2 合同中的动作名' },
-      payload: { type: 'string', default: '{}', description: 'V2 合同 JSON 对象字符串' },
+      payload: { type: 'string', default: '{}', description: kind === 'host'
+        ? 'V2 JSON 对象字符串。declare：将 identity 动作返回的真实 identity 对象嵌入 identity: {harness, provider_session_id, agent_id}，不要平铺身份字段；填写 model、实际 tools、sessions、subagents、cancel、resume、events、workspace、permission_coverage、permission_gaps、source_refs。review：attempt_id、identity、evidence_refs、conclusion、trace_id、idempotency_key；findings 是对象数组，例如 [{"severity":"info","reason":"核验依据"}]，不是字符串数组；无发现用 []，未核实项填 unverified。以本机 Kernel GET /openapi.json 的 CapabilityDeclaration、ReviewSubmission 及 packages/contracts/v2.py 为准。不得编造身份、能力或核验结果。'
+        : 'V2 合同 JSON 对象字符串' },
     }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation))
   }
   const projectId = { type: 'string', required: true, description: '项目 UUID' }
