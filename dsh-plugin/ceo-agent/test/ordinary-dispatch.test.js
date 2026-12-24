@@ -83,6 +83,14 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.equal((await run(root,'dispatch-next',{...recovery,recover_reviewer_child_id:'ceo-l1-missing'})).value.dispatch,false)
     assert.equal(calls.at(-1).payload.recover_reviewer_child_id,'ceo-l1-missing')
     assert.equal(calls.at(-1).payload.recover_reviewer_attempt_id,'a')
+    const rework={task_id:'t',attempt_id:'a',review_id:'r',qa_attempt_id:'qa-a',qa_review_id:'qa-r'}
+    const beforeRework=calls.length
+    assert.equal((await run(root,'dispatch-next',{project_id:'p',rework:{...rework,path:'forged'}})).isError,true)
+    assert.equal((await run(root,'dispatch-next',{project_id:'p',rework,retry_task_id:'t',retry_attempt_id:'a'})).isError,true)
+    assert.equal((await run(child,'dispatch-next',{project_id:'p',rework})).isError,true)
+    assert.equal(calls.length,beforeRework)
+    assert.equal((await run(root,'dispatch-next',{project_id:'p',rework})).value.dispatch,false)
+    assert.deepEqual(calls.at(-1).payload.rework,rework)
     assert.equal((await run(child,'review',{})).isError,true)
     assert.equal((await run(child,'declare',{identity:{agent_id:'root'}})).isError,true)
     await assert.rejects(auto.child(child,'declare',{identity:{agent_id:'root'}},{signal,callId:'bad-declare'}), /action=declare requires payload '\{\}'/)

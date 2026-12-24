@@ -1,3 +1,7 @@
+import pytest
+from fastapi import HTTPException
+from services.control_plane import governance
+from pathlib import Path
 from tests.v2_kernel.test_host import client, result
 from services.control_plane.store import Store
 
@@ -16,7 +20,7 @@ def declare(client,sid,tools=("files","text")):
     return response.json()["capability_id"]
 
 
-def plan(client,tmp_path,root_cap=None,file_scope="proof.txt",reviewer_files=False):
+def plan(client,tmp_path,root_cap=None,file_scope="proof.txt",reviewer_files=False,qa_graph=False,extra_consumer=False):
     pid=client.post("/api/v1/projects",json={"title":"Ordinary L1","goal":"One small artifact"}).json()["project_id"]
     body={"nodes":[
         {"key":"root","title":"Root","profile":"router","mission":"Coordinate","reason":"ownership","permissions":["text","files","review"]},
@@ -24,6 +28,13 @@ def plan(client,tmp_path,root_cap=None,file_scope="proof.txt",reviewer_files=Fal
         {"key":"review","parent":"root","title":"Reviewer","profile":"independent_reviewer","mission":"Review","reason":"independence","permissions":["text","review"] + (["files"] if reviewer_files else [])}],
         "tasks":[{"key":"task","node":"worker","title":"Deliver","description":"One text file",
                   "charter":{"read":[file_scope],"write":[file_scope],"tools":["text","files"],"harness":"dsh"}}]}
+    if qa_graph:
+        body["nodes"].append({"key":"qa","parent":"root","title":"QA","profile":"workflow_worker","mission":"Validate","reason":"acceptance","permissions":["text","files"]})
+        body["tasks"].append({"key":"qa-task","node":"qa","title":"QA","description":"Validate integration","dependencies":["task"],
+            "charter":{"read":["proof.txt"],"write":["qa.txt"],"tools":["text","files"],"harness":"dsh"}})
+        if extra_consumer:
+            body["tasks"].append({"key":"other-task","node":"qa","title":"Other","description":"Other consumer","dependencies":["task"],
+                "charter":{"read":["proof.txt"],"write":["other.txt"],"tools":["text","files"],"harness":"dsh"}})
     if root_cap:body.update(root_capability_id=root_cap,dispatch_workspace=str(tmp_path.resolve()))
     resp=client.post(f"/api/v2/host/projects/{pid}/plan",json=body)
     assert resp.status_code==201,resp.text
@@ -248,3 +259,98 @@ def test_recover_lost_reviewer_only_for_exact_pending_submission(client,tmp_path
         assert passed.json()["reviewer_type"]=="HOST_INDEPENDENT"
         assert db.get("tasks",task["task_id"])["attempt_ids"]==[order["attempt_id"]]
         assert db.get("tasks",task["task_id"])["status"]=="DONE"
+
+
+@pytest.mark.parametrize("case",["success","pending","broader","release-pending"])
+def test_final_qa_rework_reopens_only_original_accepted_predecessor(client,tmp_path,case):
+    root=declare(client,"root");declare(client,"other")
+    pid,source=plan(client,tmp_path,root,qa_graph=True,extra_consumer=case=="broader")
+    db=Store()
+    qa=next(t for t in db.list("tasks","project_id",pid) if t["task_id"]!=source["task_id"])
+    def run(key,task,retry=None):
+        payload={"identity":ident("root"),"request_key":key,"native_workspace":str(tmp_path.resolve())}
+        if retry:payload.update(retry_task_id=task["task_id"],retry_attempt_id=retry)
+        seat=client.post(f"/api/v2/host/projects/{pid}/dispatch-next",json=payload).json()
+        if task is None:task=db.get("tasks",seat["task_id"])
+        assert seat["task_id"]==task["task_id"]
+        cap=declare(client,seat["child_id"]);observed(client,pid,seat)
+        order=claim(client,task,cap,seat["child_id"],seat["dispatch_id"]).json()
+        output=client.post("/api/v2/host/results",json=result(order));assert output.status_code==201
+        return order,output.json()
+    def assess(key,order,output,passed=True):
+        seat=dispatch(client,pid,tmp_path,key=key).json()
+        declare(client,seat["child_id"],("text",));observed(client,pid,seat)
+        payload={"identity":ident(seat["child_id"]),"idempotency_key":seat["dispatch_id"],"trace_id":"review",
+                 "conclusion":"PASSED" if passed else "UNVERIFIED","evidence_refs":output["evidence_ids"],
+                 "findings":[] if passed else [{"severity":"major","reason":"actual final QA defect"}]}
+        rev=client.post(f"/api/v2/host/attempts/{order['attempt_id']}/review",json=payload)
+        assert rev.status_code==201,rev.text
+        return rev.json()
+    original,output=run("source",source);accepted=assess("source-review",original,output)
+    qa_order,qa_output=run("qa",None if case=="broader" else qa)
+    qa=db.get("tasks",qa_order["task_id"])
+    url=f"/api/v2/host/projects/{pid}/dispatch-next"
+    correction={"task_id":source["task_id"],"attempt_id":original["attempt_id"],"review_id":accepted["review_id"],
+                "qa_attempt_id":qa_order["attempt_id"],"qa_review_id":"missing"}
+    def reopen(key="correct",root_id="root",**changes):
+        return client.post(url,json={"identity":ident(root_id),"request_key":key,"native_workspace":str(tmp_path.resolve()),
+                                     "rework":{**correction,**changes}})
+    assert reopen().status_code==409
+    refused=assess("qa-review",qa_order,qa_output,False);correction["qa_review_id"]=refused["review_id"]
+    assert reopen(root_id="other").status_code==403
+    assert reopen(attempt_id=qa_order["attempt_id"]).status_code==409
+    assert reopen(qa_review_id=accepted["review_id"]).status_code==409
+    old_source=db.get("attempts",original["attempt_id"]);old_qa=db.get("attempts",qa_order["attempt_id"])
+    if case=="broader":
+        assert reopen().status_code==409
+        return
+    if case=="release-pending":
+        governance.release_request(db,output["artifact_ids"][0])
+        assert reopen().status_code==409
+        return
+    if case=="pending":
+        pending=client.post(url,json={"identity":ident("root"),"request_key":"qa-retry-pending",
+            "native_workspace":str(tmp_path.resolve()),"retry_task_id":qa["task_id"],"retry_attempt_id":qa_order["attempt_id"]})
+        assert pending.json()["dispatch"]
+        assert reopen().status_code==409
+        return
+    # Exact retained proof matters, not just a review row or caller narrative.
+    path=Path(db.get("artifacts",qa_output["artifact_ids"][0])["storage_path"]);raw=path.read_bytes()
+    try:
+        path.write_bytes(raw+b"changed")
+        assert reopen().status_code==409
+    finally:
+        path.write_bytes(raw)
+    fresh=reopen().json()
+    assert fresh["phase"]=="worker" and fresh["task_id"]==source["task_id"] and fresh["attempt_id"]==original["attempt_id"]
+    assert fresh["rework"]["findings"]==refused["findings"]
+    assert db.get("tasks",source["task_id"])["status"]=="UNVERIFIED"
+    assert db.get("attempts",original["attempt_id"])==old_source and db.get("attempts",qa_order["attempt_id"])==old_qa
+    assert db.get("reviews",accepted["review_id"])==accepted and db.get("reviews",refused["review_id"])==refused
+    assert governance.reviewed(db,output["artifact_ids"][0])[1]["attempt_id"]==original["attempt_id"]
+    with pytest.raises(HTTPException) as blocked_release:
+        governance.release_request(db,output["artifact_ids"][0])
+    assert blocked_release.value.status_code==409
+    with pytest.raises(HTTPException) as blocked_delivery:
+        governance.release(db,output["artifact_ids"][0],"old-grant")
+    assert blocked_delivery.value.status_code==409
+    assert not reopen().json()["dispatch"]
+    assert reopen(key="new-key").status_code==409
+    blocked=client.post(url,json={"identity":ident("root"),"request_key":"qa-retry-blocked",
+        "native_workspace":str(tmp_path.resolve()),"retry_task_id":qa["task_id"],"retry_attempt_id":qa_order["attempt_id"]})
+    assert not blocked.json()["dispatch"]
+    cap=declare(client,fresh["child_id"]);observed(client,pid,fresh)
+    new=claim(client,source,cap,fresh["child_id"],fresh["dispatch_id"]).json()
+    assert new["attempt_id"]!=original["attempt_id"]
+    assert {k:v for k,v in new["charter"]["rules"].items() if k!="writer"}=={k:v for k,v in original["charter"]["rules"].items() if k!="writer"}
+    out=client.post("/api/v2/host/results",json=result(new));assert out.status_code==201,out.text
+    new_review=assess("new-source-review",new,out.json())
+    assert reopen(key="stale-qa",attempt_id=new["attempt_id"],review_id=new_review["review_id"]).status_code==409
+    latest,final=run("qa-retry",qa,qa_order["attempt_id"])
+    assert latest["upstream_artifacts"][0]["artifact_id"]==out.json()["artifact_ids"][0]
+    assert assess("qa-retest",latest,final)["conclusion"]=="PASSED"
+    assert db.get("projects",pid)["status"]=="COMPLETED"
+    assert governance.release_request(db,out.json()["artifact_ids"][0])["status"]=="PENDING"
+    with pytest.raises(HTTPException) as still_stale:
+        governance.release_request(db,output["artifact_ids"][0])
+    assert still_stale.value.status_code==409

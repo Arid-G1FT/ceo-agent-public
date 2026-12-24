@@ -403,10 +403,18 @@ def release_action(item):
             "params": {key: item[key] for key in ("artifact_id", "version", "sha256")}}
 
 
+def _release_not_reworked(db, task, item):
+    # Historical acceptance remains readable; a QA-reopened version is not release authority.
+    if any((s.get("rework") or {}).get("attempt_id")==item["attempt_id"]
+           for s in db.list("settings","native_dispatch_project",task["project_id"])):
+        raise HTTPException(409, "artifact version superseded by QA rework")
+
+
 def release_request(db, artifact_id):
     with db.transaction():
         host.locked(db)
         task, item, _ = reviewed(db, artifact_id)
+        _release_not_reworked(db, task, item)
         decision = db.insert("decisions", Decision(project_id=task["project_id"], decision_type="APPROVAL",
                              requested_action=release_action(item), reason="Publish verified version to isolated target"))
         host.emit(db, task["project_id"], "DECISION_REQUESTED", {"decision_id": decision["decision_id"]})
@@ -418,6 +426,7 @@ def release(db, artifact_id, grant_id):
     with db.transaction():
         host.locked(db)
         task, item, data = reviewed(db, artifact_id)
+        _release_not_reworked(db, task, item)
         grant = host.get(db, "policy_grants", grant_id)
         decision = host.get(db, "decisions", grant["decision_id"])
         action = release_action(item)

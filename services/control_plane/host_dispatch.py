@@ -10,6 +10,14 @@ from services.control_plane.store import Store
 from services.coordinator.core import require_local
 
 
+class ReworkInput(Contract):
+    task_id: Text
+    attempt_id: Text
+    review_id: Text
+    qa_attempt_id: Text
+    qa_review_id: Text
+
+
 class DispatchInput(Contract):
     identity: HostIdentity
     request_key: Text
@@ -19,6 +27,7 @@ class DispatchInput(Contract):
     recover_reviewer_dispatch_id: Text | None = None
     recover_reviewer_child_id: Text | None = None
     recover_reviewer_attempt_id: Text | None = None
+    rework: ReworkInput | None = None
 
 
 class ActivationInput(Contract):
@@ -162,6 +171,66 @@ def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None,recove
     return None
 
 
+def _rework(db,pid,current,body):
+    """Only a failed, settled leaf review may reopen its sole-consumer predecessor."""
+    _, _, tasks=current
+    target=get(db,"tasks",body.task_id)
+    qa_attempt=get(db,"attempts",body.qa_attempt_id)
+    qa=get(db,"tasks",qa_attempt["task_id"])
+    prior=get(db,"attempts",body.attempt_id)
+    need(target["project_id"]==qa["project_id"]==pid and target["task_id"]!=qa["task_id"] and
+         prior["task_id"]==target["task_id"] and target["attempt_ids"][-1:]==[body.attempt_id] and
+         qa["attempt_ids"][-1:]==[body.qa_attempt_id] and target["status"]=="DONE" and qa["status"]=="UNVERIFIED"
+         and prior["status"]==qa_attempt["status"]=="SUBMITTED" and not target.get("recovery_key") and not qa.get("recovery_key"),
+         "rework requires the current accepted prerequisite and failed leaf",409)
+    need([t["task_id"] for t in tasks if target["task_id"] in t["dependencies"]]==[qa["task_id"]] and
+         not any(qa["task_id"] in t["dependencies"] for t in tasks),"rework would affect another consumer")
+    for task in (target,qa):
+        attempts=[get(db,"attempts",aid) for aid in task["attempt_ids"]]
+        need(not any(a["status"] in ("RUNNING","SUSPENDED") or a["status"]=="SUBMITTED" and not a.get("review_id") for a in attempts),
+             "rework has unsettled attempts")
+        latest=task["attempt_ids"][-1]
+        need(not any(s["task_id"]==task["task_id"] and s["status"] in ("RESERVED","STARTED") and
+                     (s["status"]=="RESERVED" or s["phase"]=="worker" and s["attempt_id"]==latest) for s in _slots(db,pid)),
+             "rework has pending native activation")
+    for attempt,rid,task,expected in ((prior,body.review_id,target,"PASSED"),(qa_attempt,body.qa_review_id,qa,"UNVERIFIED")):
+        review=get(db,"reviews",rid)
+        receipt=get(db,"host_reviews",rid)
+        need(attempt.get("review_id")==rid and review["attempt_id"]==attempt["attempt_id"] and
+             review["reviewer_type"]=="HOST_INDEPENDENT" and review["conclusion"]==expected and receipt["response"]==review
+             and set(review["evidence_refs"])==set(attempt["evidence_ids"]),"rework review is not the retained independent decision")
+        governance.check_proof(db,get(db,"host_work_orders",attempt["attempt_id"])["order"])
+        # Reuse the original review's complete evidence and original-byte checks.
+        evidence=[get(db,"evidence",eid) for eid in review["evidence_refs"]]
+        need({e["artifact_id"] for e in evidence}==set(attempt["artifact_ids"]) and
+             all(e["task_id"]==task["task_id"] and e["attempt_id"]==attempt["attempt_id"] for e in evidence) and
+             receipt["evidence_stamps"]=={e["evidence_id"]:fingerprint(e) for e in evidence},"rework evidence changed")
+        for aid in attempt["artifact_ids"]:
+            artifact=get(db,"artifacts",aid)
+            need(receipt["artifact_stamps"].get(aid)==governance.artifact_stamp(artifact),"rework artifact changed")
+            governance.host_artifact_bytes(artifact,attempt,task,max_bytes=800_000)
+    # Do not silently revoke or overwrite an existing owner release decision or delivery.
+    decisions=db.list("decisions","project_id",pid)
+    for aid in prior["artifact_ids"]:
+        item=get(db,"artifacts",aid)
+        action=governance.release_action(item)
+        need(not db.list("settings","setting_id","isolated-release:"+aid) and
+             not any(d["status"] in ("PENDING","APPROVED") and
+                     (d.get("requested_action")==action or d.get("approved_action")==action) for d in decisions),
+             "reconcile existing release decision or delivery before rework")
+    qa_order=get(db,"host_work_orders",body.qa_attempt_id)["order"]
+    upstream={a["artifact_id"]:a for a in qa_order["upstream_artifacts"]}
+    for aid in prior["artifact_ids"]:
+        a=get(db,"artifacts",aid)
+        need(upstream.get(aid)=={k:a[k] for k in ("artifact_id","version","sha256","name")},
+             "failed leaf did not test the current accepted prerequisite")
+    need(any(f.get("severity") in ("high","blocker","critical","major") for f in review["findings"]),
+         "leaf has no material defect finding")
+    facts={**body.model_dump(),"qa_task_id":qa["task_id"],"findings":review["findings"],"evidence_refs":review["evidence_refs"]}
+    reject_secret(facts)
+    return target,facts
+
+
 def dispatch_next(pid,body):
     db=Store()
     reject_secret(body.model_dump())
@@ -188,7 +257,14 @@ def dispatch_next(pid,body):
             if recover["status"]=="SUPERSEDED":
                 return {"dispatch":False,"status":"ALREADY_RESERVED"}
             need(recover["status"]=="STARTED","review recovery requires an observed prior reviewer")
-        selected=_select(db,pid,bound,current,body.retry_task_id,body.retry_attempt_id,recover)
+        rework=None
+        retry_task, retry_attempt=body.retry_task_id,body.retry_attempt_id
+        if body.rework is not None:
+            need(retry_task is None and recover is None,"rework cannot combine with retry or reviewer recovery",400)
+            target,rework=_rework(db,pid,current,body.rework)
+            retry_task,retry_attempt=target["task_id"],body.rework.attempt_id
+            current=(*current[:2],[{**t,"status":"UNVERIFIED"} if t["task_id"]==retry_task else t for t in current[2]])
+        selected=_select(db,pid,bound,current,retry_task,retry_attempt,recover)
         if not selected:
             return {"dispatch":False,"status":"NO_ELIGIBLE_ACTIVATION"}
         task,node,contract,phase,attempt,spec=selected
@@ -222,6 +298,10 @@ def dispatch_next(pid,body):
             emit(db,pid,"HOST_NATIVE_REVIEWER_SUPERSEDED",{"dispatch_id":recover["dispatch_id"],"child_id":recover["child_id"],
                  "attempt_id":attempt["attempt_id"],"replacement_dispatch_id":dispatch_id,
                  "source":"LOCAL_NATIVE_REGISTRY_ABSENCE_REPORTED"})
+        if rework is not None:
+            row["rework"]=rework
+            db.update("tasks",task["task_id"],{"status":"UNVERIFIED"})
+            emit(db,pid,"HOST_NATIVE_QA_REWORK_RESERVED",{"dispatch_id":dispatch_id,**rework})
         db.insert("settings",row);emit(db,pid,"HOST_NATIVE_ACTIVATION_RESERVED",row)
         return {**row,"dispatch":True,"project_id":pid,"model":cap["model"],"title":task["title"],
                 "description":task["description"],"responsibility":contract,
