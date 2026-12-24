@@ -14,6 +14,7 @@ from services.control_plane.dsh_cold_scope import check,identity
 from services.control_plane.host_common import fingerprint
 
 KIND="DSH_FIRST_PARTY_INSTALLATION_ONLY_V1"
+INSTALLED_KIND="DSH_OWNER_SELECTED_INSTALLED_L1_V1"
 
 
 def _path(key):
@@ -52,16 +53,25 @@ def verify_files(cfg,presenter):
 
 
 def _enroll_verified(cfg, *, build, presenter_sha, material_sha, check_material):
-    """One-time authenticated enrollment by the native installer. Never prompts from HTTP or from mere startup."""
+    """Existing catalog-qualified installer enrollment; byte format unchanged."""
+    return _enroll_terms(cfg,build=build,presenter_sha=presenter_sha,material_sha=material_sha,check_material=check_material)
+
+
+def _enroll_terms(cfg, *, build, presenter_sha, material_sha, check_material, installed_evidence=None):
     local_kernel.verify_release(local_kernel.ROOT,build)
     verify_files(cfg,presenter_sha)
     key=str(uuid4());dest=_path(key)
     check_material()
     terms=dict(kind=KIND,id=key,build=build,installation=cfg,authority="NONE",release_material=material_sha)
     # Does not display or read API key values. No project, spending or execution is authorized.
-    windows_consent.request(presenter_sha,"登记本机 DSH 安装（不启动项目、不付费）",
-        "只固定列出的解释器、宿主、模型及发行版；项目范围及任何 API 费用须另行核准。\r\n"+
-        json.dumps(terms,ensure_ascii=False,sort_keys=True))
+    title="登记本机 DSH 安装（不启动项目、不付费）"
+    detail="只固定列出的解释器、宿主、模型及发行版；项目范围及任何 API 费用须另行核准。\r\n"
+    if installed_evidence is not None:
+        check(type(installed_evidence) is dict and set(installed_evidence)=={"host","interpreter"},"incomplete installed-host source evidence")
+        terms.update(kind=INSTALLED_KIND,installed_evidence=installed_evidence)
+        title="选择已安装的 DSH 原生宿主（L1，不启动项目、不付费）"
+        detail="核对已验证的签名程序、供应方 ASAR 内容、已签名相邻代码及本人选择固定的本地启动数据；不是发行版认证，也不授权工单及费用。\r\n"
+    windows_consent.request(presenter_sha,title,detail+json.dumps(terms,ensure_ascii=False,sort_keys=True))
     verify_files(cfg,presenter_sha);local_kernel.verify_release(local_kernel.ROOT,build)
     check_material()
     blob=owner_runtime._crypt(json.dumps({**terms,"digest":fingerprint(terms)},sort_keys=True).encode())
@@ -77,21 +87,41 @@ def _enroll_verified(cfg, *, build, presenter_sha, material_sha, check_material)
             out.write(blob);out.flush();os.fsync(out.fileno())
         if os.path.lexists(dest.parent):
             raise FileExistsError("installation id already in use")
+        if installed_evidence is not None:check_material()
         # Windows rename is atomic no-replace, including a concurrently created empty destination.
         # Linux is used only by inert source tests; the production entry rejects non-Windows.
         os.rename(secured, dest.parent)
     return key
 
 
-def load(key,build):
+def load(key,build, *, retain=None, native_checks=None):
     path=_path(key)
     raw=owner_runtime._read_file(path)
     t=json.loads(owner_runtime._crypt(raw,decrypt=True)); stamp=t.pop("digest")
-    check(t.keys()=={"kind","id","build","installation","authority","release_material"} and
-          (t["kind"],t["id"],t["build"],t["authority"],stamp)==(KIND,key,build,"NONE",fingerprint(t)),
+    fields={"kind","id","build","installation","authority","release_material"}
+    kind=t.get("kind")
+    check(kind in {KIND,INSTALLED_KIND} and t.keys()==(fields|{"installed_evidence"} if kind==INSTALLED_KIND else fields)
+          and (t["id"],t["build"],t["authority"],stamp)==(key,build,"NONE",fingerprint(t)),
           "wrong or changed first-party enrollment")
     from scripts import dsh_release_material as material
     check(hashlib.sha256(material.encoded(material.inventory(local_kernel.ROOT,build))).hexdigest()==t["release_material"],
           "released UI or consent material changed since enrollment")
-    verify_files(t["installation"],t["installation"]["consent_sha"])
-    return t["installation"]
+    cfg=t["installation"]
+    verify_files(cfg,cfg["consent_sha"])
+    if kind==INSTALLED_KIND:
+        from scripts.dsh_installed_host import installed_host_scope,current_interpreter_scope
+        from contextlib import ExitStack
+        source=t["installed_evidence"]
+        check(type(source) is dict and set(source)=={"host","interpreter"},"incomplete enrolled native source")
+        host=source["host"];interp=source["interpreter"]
+        check(type(host) is dict and type(interp) is dict and (cfg["program_sha"],cfg["archive_sha"])==(host.get("program_sha"),host.get("archive_sha"))
+              and cfg["python_sha"]==interp.get("interpreter",{}).get("sha256")
+              and cfg.get("python_venv")==interp.get("python_venv"),"different enrolled installed-host source")
+        def attach(stack):
+            _,host_check=stack.enter_context(installed_host_scope(Path(cfg["program"]),host))
+            _,interp_check=stack.enter_context(current_interpreter_scope(interp))
+            if native_checks is not None:native_checks.extend((host_check,interp_check))
+        if retain is None:
+            with ExitStack() as stack:attach(stack)
+        else:attach(retain)
+    return cfg
