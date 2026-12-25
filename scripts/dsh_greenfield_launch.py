@@ -65,14 +65,15 @@ def launch_new(directory, *, goal, scope, brief, enrollment, build, ports, on_re
     check(len(ports)==2 and len(set(ports))==2 and all(type(i) is int and 1024<=i<=65535 for i in ports),
           "two distinct explicit loopback ports required")
     from scripts.dsh_greenfield_profile import load
-    installation=load(enrollment,build)
-    spec=recipe(installation,brief,scope)
-    Intake(key="first",goal=goal); reject_secret([goal,scope,brief])
-    root=local_kernel.ROOT
-    local_kernel.verify_release(root,build)
-    entry=root/ENTRY; source=entry_sha(root,build); exe=Path(sys.executable).resolve(strict=True)
-    check(windows_consent.pinned(installation['consent_sha']),"pinned owner presenter required")
     with ExitStack() as stack:
+        native_checks=[]
+        installation=load(enrollment,build,retain=stack,native_checks=native_checks)
+        spec=recipe(installation,brief,scope)
+        Intake(key="first",goal=goal); reject_secret([goal,scope,brief])
+        root=local_kernel.ROOT
+        local_kernel.verify_release(root,build)
+        entry=root/ENTRY; source=entry_sha(root,build); exe=Path(sys.executable).resolve(strict=True)
+        check(windows_consent.pinned(installation['consent_sha']),"pinned owner presenter required")
         verified=[stack.enter_context(pinned_read(entry,source)),
                   stack.enter_context(pinned_read(exe,installation['python_sha']))]
         venv=venv_spec(installation)
@@ -83,6 +84,7 @@ def launch_new(directory, *, goal, scope, brief, enrollment, build, ports, on_re
         for file,key in ((program,"program_sha"),(program.parent/"resources/app.asar","archive_sha"),
                         (windows_consent.BINARY,"consent_sha")):
             verified.append(stack.enter_context(pinned_read(file,installation[key])))
+        for verify in native_checks:verify()
         record=first_instance(directory,goal)
         path=Path(record["database"])
         f=stack.enter_context(path.open("rb")); st=os.fstat(f.fileno()); physical=(st.st_dev,st.st_ino)
@@ -99,6 +101,7 @@ def launch_new(directory, *, goal, scope, brief, enrollment, build, ports, on_re
         env.update(CEO_AGENT_DB=str(path),CEO_AGENT_DB_BACKEND="sqlite",CEO_AGENT_PLANNING="1",
                    CEO_AGENT_LOCAL_DRAFTS="1",CEO_AGENT_OWNER_RETURN_RECEIPTS="1")
         env.update(layout.values(path))
+        for verify in native_checks:verify()
         child=subprocess.Popen(argv,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=sys.stderr,
                                cwd=path.parent/"runtime-data"/"cwd",env=env,close_fds=True)
         released=False
@@ -108,7 +111,7 @@ def launch_new(directory, *, goal, scope, brief, enrollment, build, ports, on_re
                               "brief":spec,"scope":scope})
             ack=_timed(child.stdout)
             observed=verify_child(child,birth,ack,argv,interpreter=exe,entry=entry,venv=venv)
-            for verify in verified: verify()
+            for verify in [*verified,*native_checks]: verify()
             check(identity(path)==physical and child.poll() is None,"original launch changed")
             # Persist *observations* under this fresh project only. Not read as an authority anywhere.
             out=directory/"launch-observation.dpapi"
@@ -123,7 +126,7 @@ def launch_new(directory, *, goal, scope, brief, enrollment, build, ports, on_re
             check(final=={"ready":birth.epoch}, "no paired workbench readiness")
             verify_child(child,birth,ack,argv,interpreter=exe,entry=entry,venv=venv)
             local_kernel.verify_release(root,build)
-            for verify in verified:verify()
+            for verify in [*verified,*native_checks]:verify()
             for port in ports: local_kernel.probe(port,birth.instance,build,birth.project)
             check(identity(path)==birth.physical and layout.capture(path)==directories,"physical store changed before publication")
             send(child.stdin,{"opened":birth.epoch}); released=True
