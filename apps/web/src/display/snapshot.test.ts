@@ -257,6 +257,44 @@ function submittedFile() {
   return file;
 }
 
+function unsuccessfulReview() {
+  const file = submittedFile();
+  const run = file.tasks[0].currentRun!;
+  run.review_id = 'private-review';
+  run.review = { attempt_id:'a1', review_id:run.review_id, status:'AI_REVIEWED',
+    reviewer_type:'HOST_INDEPENDENT', conclusion:'UNVERIFIED', findings:[{title:'private-notes'}] };
+  add(file, 3, 'HOST_REVIEW_SUBMITTED', {attempt_id:'a1', review_id:run.review_id, independent:true, accepted:false});
+  return file;
+}
+
+it('distinguishes an unsuccessful independent review from a submission still awaiting review', () => {
+  const file = unsuccessfulReview();
+  const snapshot = projectDisplay(file);
+  expect(snapshot.tasks[0]).toMatchObject({status:'复核未通过',review:'复核未通过',accepted:false,active:false});
+  expect(snapshot.tasks[0].checkpoint).toContain('重新提交');
+  expect(snapshot.agents[0].status).toBe('复核未通过');
+  expect(snapshot.events[0].motion).toBe('review'); // No formal return order.
+  expect(JSON.stringify(snapshot)).not.toMatch(/private-|host-claimant|\ba1\b/);
+  for (let i=4; i<110; i++) add(file,i,'NOTE_ADDED',{});
+  expect(projectDisplay(file).tasks[0].status).toBe('复核未通过');
+});
+
+it('does not infer a review outcome from incomplete, ambiguous or mismatched evidence', () => {
+  for (const change of [
+    (f:FileData) => { f.events[0].payload.review_id='old'; },
+    (f:FileData) => { f.events[0].payload.independent=false; },
+    (f:FileData) => { f.events[0].payload.accepted=true; },
+    (f:FileData) => { f.events[0].cursor=2; },
+    (f:FileData) => { f.events[1].payload.artifact_ids=['other']; },
+    (f:FileData) => { f.events[0].payload.task_id='other'; },
+    (f:FileData) => { add(f,4,'HOST_REVIEW_SUBMITTED',{...f.events[0].payload,accepted:true}); },
+  ]) {
+    const file = unsuccessfulReview();
+    change(file);
+    expect(projectDisplay(file).tasks[0]).toMatchObject({status:'复核结果待确认',accepted:false});
+  }
+});
+
 it('keeps both ordinary host receipts for a short job without reviving the ended claim',()=>{
   const file=submittedFile();
   file.tasks[0].currentRun!.lease_expires_at=file.checked;

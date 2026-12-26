@@ -69,6 +69,7 @@ const progress = new Map([
   ['已阻塞', ['遇到阻碍', '工单遇到阻碍，可以在工单中查看原因。']],
   ['执行失败', ['本次执行失败', '本次执行已有失败记录，可以在工单中查看原因。']],
   ['待复核', ['等待复核', '工单还在等待复核，可以查看提交记录。']],
+  ['复核结果待确认', ['复核结果待确认', '已有复核记录，暂时无法确认结果。请重新核实项目记录。']],
   ['验收待核实', ['验收待确认', '还没有可确认的验收结果，可以查看交付记录。']],
   ['已取消', ['已取消', '工单已取消，可以查看工单记录。']],
   ['模拟执行', ['模拟执行', '这件工单只有模拟记录。']],
@@ -106,13 +107,12 @@ function cursorOf(e: EventRecord) {
 
 const dispatchEvents = new Set(['HOST_PLAN_VALIDATED','PLANNING_ACTIVATED','WORKFLOW_IMPLEMENTATION_APPROVED']);
 
-function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], agents: DisplayAgent[]) {
+function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[]) {
   const pid = file.project.project_id;
   const currentTasks = visible.filter(t => t.project_id === pid);
   const profiles = new Map(file.nodes.filter(n => !n.proposedActor).map(n => [n.node_id, n.runtime_profile]));
   const byTask = new Map(currentTasks.map(t => [t.task_id, t]));
   const byAttempt = new Map(currentTasks.flatMap(t => t.runs.map(r => [r.attempt_id, t] as const)));
-  const seats = new Map(agents.map(a => [a.id, a]));
   const display = new Map(tasks.map(t => [t.id, t]));
   const history = [...new Map(file.events.filter(e => e.project_id === pid).map(e => [e.event_id, e])).values()];
   const checked = timestamp(file.checked);
@@ -169,20 +169,20 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     if (!at || at >= cursor || p.status !== 'RESERVED' || p.native_dispatch_project !== pid || !p.scope_ref) return;
     const roots = history.filter(r => r.event_type === 'HOST_NATIVE_DISPATCH_BOUND' && r.payload.scope_ref === p.scope_ref);
     const root = roots.length === 1 && roots[0].payload.root_node_id;
-    const target = typeof p.node_id === 'string' && seats.get(p.node_id);
+    const target = typeof p.node_id === 'string' && p.node_id;
     const task = typeof p.task_id === 'string' && byTask.get(p.task_id);
-    if (typeof root !== 'string' || !seats.has(root) || (observed(roots[0]) ?? Infinity) >= at
-        || !task || !target || target.id === root || !profiles.has(target.id) || profiles.get(target.id) !== p.role_profile) return;
+    if (typeof root !== 'string' || !profiles.has(root) || (observed(roots[0]) ?? Infinity) >= at
+        || !task || !target || target === root || !profiles.has(target) || profiles.get(target) !== p.role_profile) return;
     const run = task.currentRun;
-    if (p.phase === 'worker' && target.id === task.node_id && (run?.attempt_id ?? null) === p.attempt_id
+    if (p.phase === 'worker' && target === task.node_id && (run?.attempt_id ?? null) === p.attempt_id
         && (task.status === 'READY' || task.status === 'UNVERIFIED')) {
-      return { motion:'dispatch', node:target.id, fromNode:root, title:clean(task.title) };
+      return { motion:'dispatch', node:target, fromNode:root, title:clean(task.title) };
     }
-    if (p.phase === 'reviewer' && profiles.get(target.id) === 'independent_reviewer' && task.node_id
-        && seats.has(task.node_id) && target.id !== task.node_id && run?.status === 'SUBMITTED'
+    if (p.phase === 'reviewer' && profiles.get(target) === 'independent_reviewer' && task.node_id
+        && profiles.has(task.node_id) && target !== task.node_id && run?.status === 'SUBMITTED'
         && run.attempt_id === p.attempt_id && !run.review_id && run.artifact_ids?.length && run.evidence_ids?.length
         && (observed(submissionOf(file,run)) ?? Infinity) < at) {
-      return { motion:'handoff', node:target.id, fromNode:task.node_id, title:clean(task.title) };
+      return { motion:'handoff', node:target, fromNode:task.node_id, title:clean(task.title) };
     }
   }
   function motion(e: EventRecord, t: Ticket, cursor: number): DisplayEvent['motion'] {
@@ -240,8 +240,9 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     const review = run.review;
     if (!review?.review_id || review.reviewer_type !== 'HOST_INDEPENDENT' || review.attempt_id !== run.attempt_id
         || run.review_id !== review.review_id || (order && order.review_id !== review.review_id)) return;
-    const receipt = history.find(r => r.event_type === 'HOST_REVIEW_SUBMITTED' && r.payload.attempt_id === run.attempt_id
+    const receipts = history.filter(r => r.event_type === 'HOST_REVIEW_SUBMITTED' && r.payload.attempt_id === run.attempt_id
       && r.payload.review_id === review.review_id && r.payload.independent === true);
+    const receipt = receipts.length === 1 ? receipts[0] : undefined;
     const reviewed = observed(receipt);
     if (!receipt || !reviewed || reviewed <= submitted) return;
     if (e === receipt && receipt.payload.accepted === false && review.conclusion === 'UNVERIFIED'
@@ -252,8 +253,18 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     if (e.event_type === 'TASK_DONE' && e.payload.task_id === t.task_id && cursor > reviewed) return 'deliver';
   }
   function boundNode(e: EventRecord, task?: Ticket) {
-    return task?.node_id && seats.has(task.node_id)
+    return task?.node_id && profiles.has(task.node_id)
       && (e.payload.node_id == null || e.payload.node_id === task.node_id) ? task.node_id : undefined;
+  }
+  // A plain host task stays UNVERIFIED both before and after an unsuccessful review.
+  // Apply the same checks as the review animation, even outside the visible event list.
+  const notPassed = new Set<string>();
+  if (!file.draft?.board) {
+    for (const e of history) {
+      if (e.event_type !== 'HOST_REVIEW_SUBMITTED' || e.payload.accepted !== false) continue;
+      const t = eventTask(e), cursor = observed(e);
+      if (t && !t.order && boundNode(e,t) && cursor && motion(e,t,cursor) === 'review') notPassed.add(t.task_id);
+    }
   }
   const events = history.slice(0,100).map(e => {
     const dispatch = dispatchEvents.has(e.event_type);
@@ -277,7 +288,7 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     } else if (cursor && task && node) item.motion = motion(e, task, cursor);
     return item;
   });
-  return { events, latestCursor };
+  return { events, latestCursor, notPassed };
 }
 
 // A bounded, explicit projection. Never pass host identities, provider-session identifiers,
@@ -291,7 +302,7 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
     && (!file.draft?.native || ['CONNECTED','BUSY'].includes(file.draft.native.status));
   const board=file.draft?.board;
   const checkedAt = timestamp(file.checked);
-  const tasks = visible.map(t => {
+  const progressRows = visible.map(t => {
     const stage = ticketStage(file, t);
     const claim = claimOf(file, t.currentRun);
     const claimedAt = timestamp(claim?.created_at);
@@ -315,11 +326,18 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
     const review = t.currentRun?.review;
     const verifiedAcceptance = accepted(t);
     const workPhase = active ? formalPhase : undefined;
-    const [status, checkpoint] = taskProgress(stage.label, stage.tone === 'taken', active, workPhase);
+    const label = stage.label === '待复核' && review ? '复核结果待确认' : stage.label;
+    const [status, checkpoint] = taskProgress(label, stage.tone === 'taken', active, workPhase);
     return { id: t.task_id, title: clean(t.title) || '未命名工单', status, checkpoint,
       active, accepted: verifiedAcceptance, node: t.node_id, workPhase,
       review: verifiedAcceptance ? '已验收' : review ? '有复核记录，结果待确认' : undefined,
     };
+  });
+  const { events, latestCursor, notPassed } = projectEvents(file, visible, progressRows);
+  const tasks = progressRows.map(row => {
+    if (notPassed.has(row.id)) return { ...row, status:'复核未通过', review:'复核未通过',
+      checkpoint:'这次提交未通过独立复核。请核对交付内容和依据，修改后重新提交。' };
+    return row;
   });
   const agents = nodes.map(n => {
     // Put confirmed current work first, then the work still awaiting acceptance.
@@ -335,7 +353,6 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
       tasks: bound, workPhase: bound[0]?.workPhase,
     };
   });
-  const { events, latestCursor } = projectEvents(file, visible, tasks, agents);
   const m = file.draft?.staffing?.measured;
   const usage = m?.verified === true && integer(m.measured_calls) && m.measured_calls > 0
     && integer(m.native_calls) && m.native_calls >= m.measured_calls && integer(m.input_tokens)
