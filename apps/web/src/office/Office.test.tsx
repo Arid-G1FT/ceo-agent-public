@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import App from '../App';
+import OfficePage from './OfficePage';
 
 afterEach(() => {
   cleanup();
@@ -70,9 +71,10 @@ function kernel() {
   return { replies, dispatch, fetch };
 }
 
-async function open(path = '/workspace/office?project=p1') {
+// Keep record and detail regressions for the legacy component in isolation.
+async function open(path = '/workspace/office?project=p1', app = false) {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={[path]}><App /></MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>{app ? <App /> : <OfficePage />}</MemoryRouter>
   </QueryClientProvider>);
   await act(async () => { await vi.dynamicImportSettled(); });
 }
@@ -86,12 +88,19 @@ const stage = async (text: string) => waitFor(() => {
   expect(states[0].textContent).toBe(text);
 });
 
-it('enters from the existing console and keeps the project on return', async () => {
+it('redirects a saved office URL to the only room and keeps the project', async () => {
   kernel();
-  await open('/briefing?project=p1');
-  const entry = await screen.findByRole('link', { name: /办公室/ });
-  expect(entry.getAttribute('href')).toBe('/workspace/office?project=p1');
-  fireEvent.click(entry);
+  await open('/workspace/office?project=p1&demo=claimed', true);
+  await screen.findByRole('navigation', { name: '主导航' });
+  expect(screen.queryByRole('link', { name: /办公室/ })).toBeNull();
+  expect(screen.queryByLabelText('工作台主题')).toBeNull();
+  expect(screen.getByRole('link', { name: /作战大屏/ }).getAttribute('href')).toBe('/workspace/display?project=p1');
+  expect(screen.getByRole('link', { name: /组织与责任/ }).getAttribute('href')).toBe('/workspace/organization?project=p1');
+});
+
+it('keeps the selected project on legacy component return links', async () => {
+  kernel();
+  await open();
   await stage('已建号无规划');
   expect(screen.getByRole('link', { name: '返回控制台' }).getAttribute('href')).toBe('/briefing?project=p1');
   fireEvent.change(screen.getByLabelText('当前项目'), { target: { value: 'p2' } });

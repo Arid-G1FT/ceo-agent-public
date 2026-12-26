@@ -45,9 +45,11 @@ try {
   await page.goto(origin+panelUrl.pathname+panelUrl.search);
 
   const frame=page.frameLocator('iframe');
+  const spider=frame.locator('#host-spider');
   const currentFrame=()=>page.frames().find(f=>f!==page.mainFrame());
   const read=()=>currentFrame().evaluate(()=>window.__qaReadSnapshot);
-  await expect(frame.locator('#host-spider #outBig')).toHaveText(stage==='DONE'?'1':'0',{timeout:12000});
+  await expect(spider.locator('#outBig')).toHaveText(stage==='DONE'?'1':'0',{timeout:12000});
+  await expect.poll(async()=>(await read())?.tasks.some(x=>x.id===tid)).toBe(true);
   const snapshot=await read();
   const task=snapshot.tasks.find(x=>x.id===tid);
   assert.equal(snapshot.tasks.filter(x=>x.id===tid).length,1);
@@ -56,52 +58,63 @@ try {
   assert.equal(task.accepted,stage==='DONE');
   assert.equal(snapshot.usage,null);
   const agent=snapshot.agents.find(a=>a.tasks.some(t=>t.id===tid));
-  async function verifyTheme(host){
-    const row=frame.locator(host+' #code .row[role=button]').filter({hasText:task.title});
+  const row=spider.locator('#code .row[role=button]').filter({hasText:task.title});
+  const dialog=page.getByRole('dialog',{name:'Kernel 真实记录'});
+  const activity=spider.locator('#rvStats > div').filter({hasText:'活动'}).locator('b');
+  async function verifyBoard(){
     await expect(row).toHaveCount(1);
     await expect(row).toContainText(label);
-    await row.click();
-    const dialog=page.getByRole('dialog');
+    await expect(row.locator('.cm')).toHaveText('· '+label);
+    await expect(activity).toHaveText(task.active?'1':'0');
+    await expect(spider.locator('#outBig')).toHaveText(task.accepted?'1':'0');
+    await row.press('Enter');
     await expect(dialog).toContainText(tid);
     await expect(dialog).toContainText(label);
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-    if(task.active){
+    if(task.active||agent&&!agent.active){
       // Synthetic team can contain two identically titled roles. Identify the
-      // precise projected node by its position in the recorded roster, then
-      // assert the exact heading rather than ambiguously selecting by title.
-      const selector=host==='#host-spider'?' #cards .card[role=button]':' #agents li[role=button]';
-      const seats=frame.locator(host+selector);
+      // precise projected node by its unique record and roster position.
+      assert.ok(agent);
+      const seats=spider.locator('#cards [data-seat][role=button]');
       const index=snapshot.agents.findIndex(x=>x.id===agent.id);
-      assert.ok(index>=0&&index<12);
-      await expect(seats).toHaveCount(host==='#host-spider'?Math.min(12,snapshot.agents.length):snapshot.agents.length);
-      const seat=seats.nth(index);
-      await expect(seat.locator(host==='#host-spider'?'.nm b':'.b strong')).toHaveText(agent.title);
-      await expect(seat).toContainText(label);
-      await expect(seat).toContainText(stage);
+      assert.ok(index>=0);
+      const pageSize=12;
+      const pageIndex=Math.floor(index/pageSize);
+      for(let i=0;i<pageIndex;i++)await spider.locator('.ceo-seat-next').click();
+      await expect(seats).toHaveCount(Math.min(pageSize,snapshot.agents.length-pageIndex*pageSize));
+      const seat=seats.nth(index-pageIndex*pageSize);
+      await expect(seat).toHaveAttribute('data-seat',agent.id);
+      await expect(seat.locator('.nm b')).toHaveText(agent.title);
+      await expect(seat.locator('.tg')).toHaveText(task.active?stage:'SEAT');
+      if(task.active)await expect(seat).toContainText(label);
     }
   }
-  await verifyTheme('#host-spider');
-  await frame.locator('#host-spider [data-series-pick]').click();
-  await frame.locator('[data-theme-id=ops]').click();
-  await verifyTheme('#host-ops');
-  await expect(frame.locator('#host-ops #s2')).toHaveText(task.active?'1':'0');
-  await expect(frame.locator('#host-ops #s4')).toHaveText(task.accepted?'1':'0');
+  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','spider');
+  await expect(page.getByLabel('工作台主题')).toHaveCount(0);
+  await expect(frame.locator('#host-ops')).toHaveCount(0);
+  await verifyBoard();
   if(stage==='RUNNING'){
     await context.setOffline(true);
     try{
       await page.getByRole('button',{name:'重新核实'}).click();
       await expect(page.getByRole('alert')).toContainText('状态陈旧');
-      await expect(frame.locator('#host-ops #code')).not.toContainText(label);
-      assert.equal((await read()).counts,null);
+      await expect(spider.locator('#code')).not.toContainText(label);
+      await expect(spider.locator('#code .row[role=button]')).toHaveCount(0);
+      await expect(spider.locator('#cards [data-seat]')).toHaveCount(0);
+      await expect(spider.locator('#feed li[role=button]')).toHaveCount(0);
+      await expect(activity).toHaveText('—');
+      const stale=await read();
+      assert.equal(stale.counts,null);
+      assert.deepEqual(stale.tasks,[]);
+      assert.deepEqual(stale.agents,[]);
+      assert.deepEqual(stale.events,[]);
     } finally {await context.setOffline(false);}
     await page.getByRole('button',{name:'重新核实'}).click();
-    await verifyTheme('#host-ops');
+    await verifyBoard();
     assert.equal((await read()).tasks.find(t=>t.id===tid).status,label);
   }
   const expectedManagers=Object.entries(board.roles).filter(([key,role])=>key!=='OWNER'&&role==='负责人');
-  const row=frame.locator('#host-ops #code .row[role=button]').filter({hasText:task.title});
   await row.click();
-  const dialog=page.getByRole('dialog');
   if(expectedManagers.length===1&&board.project_status!=='COMPLETED'){
     const link=dialog.getByRole('link',{name:'本项目负责人对话'});
     const target=new URL(await link.getAttribute('href'),origin);
@@ -117,5 +130,5 @@ try {
   assert.deepEqual(writes,[]);
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
-  console.log('Verified actual board phase in both themes and detail, no writes: '+stage);
+  console.log('Verified actual board phase on SPIDER and in detail, no writes: '+stage);
 } finally {await browser.close();}
