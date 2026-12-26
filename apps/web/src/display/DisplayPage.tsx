@@ -47,6 +47,7 @@ export default function DisplayPage(){
   const rosterDenied=inaccessible(list.error);
   const projects=rosterDenied?[]:list.data||[];
   const id=rosterDenied?'':requestedId||projects[0]?.project_id||'';
+  const selectedProject=useRef(id);selectedProject.current=id;
   const project=projects.find(p=>p.project_id===id);
   const file=useQuery({...readOnly,queryKey:['display','file',id],queryFn:async({signal})=>{
       // The roster query owns both results AND errors. A background roster denial
@@ -70,7 +71,8 @@ export default function DisplayPage(){
   // failure displays only the age of the last verified snapshot, never its active counts.
   const snapshot:DisplaySnapshot= inaccessible(failure) || (!project&&!!id&&list.isSuccess)
     ? emptyDisplay('denied')
-    : failure || rechecking || needsNewFile ? emptyDisplay('stale',file.data?.checked||null)
+    : failure || needsNewFile ? emptyDisplay('stale',file.data?.checked||null)
+    : project?.status==='CANCELLED' ? emptyDisplay('cancelled')
     : !project ? emptyDisplay(list.isSuccess?'empty':'loading')
     : file.data?.project.project_id===id ? projectDisplay(file.data)
     : emptyDisplay();
@@ -108,7 +110,7 @@ export default function DisplayPage(){
       :snapshot.events.some(e=>e.id===detail.id))){
       setDetail(null);setDetailOpen(false);
     }
-  },[snapshot.state,snapshot.checked,id]);
+  },[snapshot.state,snapshot.checked,id,file.data]);
   useEffect(()=>{setDetail(null);setDetailOpen(false);},[id]);
   useEffect(()=>{
     function receive(e:MessageEvent){
@@ -118,8 +120,8 @@ export default function DisplayPage(){
         return;
       }
       if(e.data?.type==='ceo-display-ready'){sendMotion();send();return;}
-      if(e.data?.type==='ceo-display-motion-state'&&typeof e.data.paused==='boolean'){
-        setPaused(e.data.paused);return;
+      if(e.data?.type==='ceo-display-toggle-motion'&&Object.keys(e.data).length===1){
+        setPaused(value=>!value);return;
       }
       // Fixed visual navigation only: no URLs, IDs, methods, payloads, or authority from the sandbox.
       if(e.data?.type==='ceo-warroom-route'){
@@ -149,7 +151,9 @@ export default function DisplayPage(){
     setRechecking(true);
     try {
       const current=await list.refetch();
-      if(current.isSuccess&&current.data.some(p=>p.project_id===id))await file.refetch();
+      if(selectedProject.current===id&&current.isSuccess&&current.data.some(p=>p.project_id===id)){
+        await file.refetch({cancelRefetch:false});
+      }
     } finally {setRechecking(false);}
   }
   const a=detail?.kind==='agent'?snapshot.agents.find(x=>x.id===detail.id):undefined;
@@ -167,10 +171,11 @@ export default function DisplayPage(){
   const eventType=e&&file.data?.events.find(record=>record.event_id===e.id&&record.project_id===id)?.event_type;
   const focus=a?.tasks[0];
   const checked=snapshot.checked&&new Date(snapshot.checked).toLocaleTimeString('zh-CN',{hour12:false});
-  const status=rechecking?'正在更新项目记录…':snapshot.state==='fresh'
-    ? '项目记录已更新 · '+checked
+  const status=snapshot.state==='denied'?'项目不可访问，请核对权限'
+    : snapshot.state==='cancelled'?'项目已取消'
     : snapshot.state==='stale'?'暂时无法更新项目记录'+(checked?'，上次更新 '+checked:'')
-    : snapshot.state==='denied'?'项目不可访问，请核对权限':snapshot.state==='empty'?'暂无项目':'正在读取项目记录…';
+    : rechecking?'正在更新项目记录…':snapshot.state==='fresh'?'项目记录已更新 · '+checked
+    : snapshot.state==='empty'?'暂无项目':'正在读取项目记录…';
   return <main ref={surface} className={'ceo-display-page'+(windowMode?' window-mode':'')} id="main-content" tabIndex={-1}>
     <a className="skip-link" href="#warroom-visual">跳到主要内容</a>
     <header className="warroom-route-header">
@@ -186,7 +191,7 @@ export default function DisplayPage(){
         <button type="button" onClick={()=>void refresh()} disabled={list.isFetching||file.isFetching||rechecking}>{rechecking?'核实中…':'重新核实'}</button>
         <button type="button" onClick={()=>{setDetail(null);setDetailOpen(true);}} disabled={snapshot.state!=='fresh'}>全部记录</button>
         <button type="button" aria-label="动画倍速" aria-pressed={speed===3} onClick={()=>setSpeed(speed===1?3:1)}>×{speed}</button>
-        <button type="button" aria-pressed={paused} onClick={()=>setPaused(!paused)}>{paused?'继续动画':'暂停动画'}</button>
+        <button type="button" aria-pressed={paused} onClick={()=>setPaused(value=>!value)}>{paused?'继续动画':'暂停动画'}</button>
         <button type="button" aria-pressed={full||windowMode} onClick={()=>void fullscreen()}>{full||windowMode?'退出全屏':'全屏'}</button>
       </div>
       {windowMode&&<span className="window-notice" role="note">浏览器未允许全屏，已铺满窗口</span>}
@@ -215,14 +220,14 @@ export default function DisplayPage(){
             <button onClick={()=>setDetail({kind:'task',id:x.id})}><strong>{x.title}</strong><span>{x.status}</span></button>
           </li>)}</ul>}
         </section>
-        {focus&&<section className="display-record-section"><h2>卡在哪一步</h2>
+        {focus&&<section className="display-record-section"><h2>{focus.accepted?'验收结果':focus.active?'当前进展':'卡在哪一步'}</h2>
           <p>{!focus.accepted&&a.tasks.length>1&&<strong>{focus.title} · </strong>}{focus.accepted?'分到的工单都已验收。':focus.checkpoint}</p>
         </section>}
       </>}
       {t&&<>
         <section className="display-record-section"><h2>工单进展</h2><p>{t.status}</p></section>
         <section className="display-record-section"><h2>验收情况</h2><p>{t.review||'暂无已核实的验收结果'}</p></section>
-        <section className="display-record-section"><h2>卡在哪一步</h2><p>{t.checkpoint}</p></section>
+        <section className="display-record-section"><h2>{t.accepted?'验收结果':t.active?'当前进展':'卡在哪一步'}</h2><p>{t.checkpoint}</p></section>
       </>}
       {e&&<section className="display-record-section"><h2>发生了什么</h2>
         {e.title!==e.type&&<p>{e.title}</p>}
@@ -237,7 +242,7 @@ export default function DisplayPage(){
       <h2 className="display-record-next">接下来可以查看</h2>
       <div className="warroom-detail-actions">
         <NavLink to={taskLink}>{t?'打开完整工单':'打开项目和工单'}</NavLink>
-        <NavLink to={'/decisions'+base}>待我决策</NavLink>
+        <NavLink to={'/decisions'+base}>待我决定</NavLink>
         {managerLink?<NavLink to={managerLink}>本项目负责人对话</NavLink>:
           <span className="muted">负责人对话入口待确认。 <NavLink to={'/briefing'+base}>查看项目联络</NavLink></span>}
         <NavLink to={'/delivery'+base}>交付成果与证据</NavLink>

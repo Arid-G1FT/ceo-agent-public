@@ -53,6 +53,8 @@ function PlainError({ error, message = '操作未能完成。' }: { error: unkno
   return <><p>{message}</p><RecordDetails><code>{errorMessage(error)}</code></RecordDetails></>;
 }
 
+const kimiTaskScope = '如有前置工单，已附证据的交付文件全文也会发给 Kimi，包括标为「仅本项目」的文件。';
+
 function ConfirmKimi({ label, impact, disabled, run, pending }: { label: string; impact: string; disabled?: boolean; run: () => void; pending?: boolean }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -240,12 +242,12 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
           {projects.map((project) => <option key={project.project_id} value={project.project_id}>{project.title}</option>)}
         </select>
       </div>
+      <button className="menu-button icon-button" aria-label={menuOpen ? '关闭导航' : '打开导航'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '×' : '☰'}</button>
       <WarroomNavigation project={projectId} pending={pendingCount} open={menuOpen}/>
       <div className="header-status">
         <span className={`connection ${connection}`}><span aria-hidden="true" />{connection === 'live' ? '实时连接' : connection === 'offline' ? '连接中断' : connection === 'connecting' ? '正在连接' : '等待项目'}</span>
         <span className="sync-time">{lastSync ? `同步 ${formatDate(lastSync)}` : '本地模式'}</span>
       </div>
-      <button className="menu-button icon-button" aria-label={menuOpen ? '关闭导航' : '打开导航'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '×' : '☰'}</button>
     </header>
   </>;
 }
@@ -336,7 +338,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   const selectTask = (id: string) => { const next = new URLSearchParams(params); next.set('project', projectId); next.set('task', id); setParams(next); };
   if (!projectId) return <EmptyProject />;
   const readyCount = tasks.filter(task => task.status === 'READY').length;
-  const pendingCount = decisions.filter(decision => decision.status === 'PENDING').length;
+  const pendingCount = decisions.filter(decision => pendingDecision(decision, projectId)).length;
   return <div className="page briefing-page task-reading">
     <PageHeading title={project?.title || '项目简报'} description={project?.goal || '在这里看各张工单的进度和接下来需要做什么。'} action={
       <div className="heading-actions">
@@ -345,7 +347,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
           <button className="button secondary" disabled={plan.isPending} onClick={() => plan.mutate(false)}>{plan.isPending ? '正在规划…' : '生成最小计划'}</button>
           <button className="button primary" disabled={plan.isPending} onClick={() => plan.mutate(true)}>{plan.isPending ? '正在规划…' : '生成多角色计划'}</button>
         </>}
-        {readyCount > 0 && <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />}
+        {readyCount > 0 && <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />}
       </div>
     } />
     <section className="metric-strip" aria-label="项目概览">
@@ -491,7 +493,7 @@ function TaskInspector({ task }: { task: Task }) {
     </section>
     {canRun && <div className="execution-actions" aria-label="任务执行">
       <button className="button secondary" disabled={busy} onClick={() => execute.mutate('fake')}>{hasRuns ? '再次模拟执行' : '模拟执行'}</button>
-      <ConfirmKimi label={hasRuns ? '用 Kimi 重新执行' : 'Kimi 真实执行'} impact="工单内容会发送给 Kimi 执行。" disabled={busy} pending={execute.isPending} run={() => execute.mutate('kimi')} />
+      <ConfirmKimi label={hasRuns ? '用 Kimi 重新执行' : 'Kimi 真实执行'} impact={'工单内容会发送给 Kimi 执行。' + kimiTaskScope} disabled={busy} pending={execute.isPending} run={() => execute.mutate('kimi')} />
     </div>}
     {errors.map((error, index) => <div className="inline-alert error" role="alert" key={index}><PlainError error={error} /></div>)}
     {notice && <p className="record-help" role="status">{notice}</p>}
@@ -559,7 +561,7 @@ function DecisionsPage({ projectId, focus }: { projectId: string; focus?: Focus 
             <h3>为什么需要你</h3>
             <p>{actionText(selected.reason) || actionText(selected.requested_action.reason) || actionText(selected.requested_action.description) || '发起人未说明原因。请先核对请求范围。'}</p>
             <h3>批准会发生什么</h3>
-            <p>{decisionImpact(selected)}</p>
+            <DecisionImpact decision={selected} />
             {actionText(selected.consequences) && <p>{actionText(selected.consequences)}</p>}
             {selected.expires_at && <p>处理期限 {formatDate(selected.expires_at)}</p>}
           </div>
@@ -567,7 +569,7 @@ function DecisionsPage({ projectId, focus }: { projectId: string; focus?: Focus 
           {isPending ? <div className="decision-actions">
             <p>批准只授予本次请求中的权限。拒绝则不会授权本次动作。</p>
             <div><button className="button secondary danger" disabled={action.isPending} onClick={() => action.mutate({ id: selected.decision_id, operation: 'reject' })}>拒绝</button>
-              <button className="button primary" disabled={action.isPending} onClick={() => action.mutate({ id: selected.decision_id, operation: 'approve' })}>{action.isPending ? '提交中…' : selected.attempt_id ? '批准并恢复' : '批准请求'}</button>
+              <button className="button primary" disabled={action.isPending} onClick={() => action.mutate({ id: selected.decision_id, operation: 'approve' })}>{action.isPending ? '提交中…' : approvalLabel(selected)}</button>
             </div>
           </div> : <div className="inline-alert neutral">此决策已处理（{statusLabels[selectedStatus || ''] || '待核对'}），当前为只读状态。</div>}
           {action.error && <div className="inline-alert error" role="alert"><PlainError error={action.error} /><button className="text-button" onClick={() => void decisionsQuery.refetch()}>刷新当前状态</button></div>}
@@ -596,12 +598,39 @@ function decisionTitle(decision: Decision) {
     || (decision.attempt_id ? '恢复暂停的执行' : `${statusLabels[decision.decision_type] || '审批'}请求`);
 }
 
-function decisionImpact(decision: Decision) {
-  if (decision.attempt_id) return '批准后会尝试继续这次执行。若原执行使用 Kimi，恢复时也会调用该服务，消耗账号用量并可能产生费用。';
-  if (decision.decision_type === 'REASSIGN') return '会更换项目中指定职责的负责人。请核对请求里列明的人员和范围。';
-  if (decision.decision_type === 'SCALE_DOWN') return '会撤销请求指定范围的职责和相关授权。请核对受影响的范围。';
-  if (decision.decision_type === 'TERMINATE') return '会取消项目和其中尚未完成的工单。';
-  return '会授予这次请求指定的权限。请在技术详情中核对权限、资源范围和具体参数。';
+function approvalLabel(decision: Decision) {
+  const resume = Boolean(decision.attempt_id);
+  if (decision.decision_type === 'REASSIGN') return resume ? '批准改派并恢复' : '批准改派';
+  if (decision.decision_type === 'TERMINATE') return resume ? '批准终止并恢复执行' : '批准终止项目';
+  if (decision.decision_type === 'SCALE_DOWN') return resume ? '批准撤销职责并恢复' : '批准撤销职责';
+  return resume ? '批准并恢复' : '批准请求';
+}
+
+const grantNames = new Map([
+  ['provider.resume', '恢复执行'], ['files.read', '读取文件'], ['files.write', '写入文件'],
+]);
+
+function DecisionImpact({ decision }: { decision: Decision }) {
+  const action = decision.requested_action;
+  const kind = decision.decision_type;
+  const capability = actionText(action.capability ?? 'provider.resume');
+  const scope = actionText(action.resource_path ?? 'project/' + decision.project_id);
+  const params = action.params && typeof action.params === 'object' ? Object.entries(action.params) : [];
+  return <>
+    {kind === 'REASSIGN' && <p>会更换这项职责的负责人。</p>}
+    {kind === 'SCALE_DOWN' && <p>会撤销以下职责和相关授权。</p>}
+    {kind === 'TERMINATE' && <p>会取消项目和其中尚未完成的工单。</p>}
+    {decision.attempt_id && <p>批准后会尝试继续这次执行。若使用 Kimi，会消耗账号用量并可能产生费用。{kimiTaskScope}</p>}
+    <dl className="record-fields decision-scope">
+      {(kind === 'REASSIGN' || kind === 'SCALE_DOWN') && <div><dt>涉及职责</dt><dd>{actionText(action.node_id) || '未指定'}</dd></div>}
+      {kind === 'REASSIGN' && <div><dt>新负责人</dt><dd>{actionText(action.new_owner) || '未指定'}</dd></div>}
+      <div><dt>授予权限</dt><dd>{grantNames.get(capability) || capability || '待核对'}</dd></div>
+      <div><dt>生效范围</dt><dd>{scope === 'project/' + decision.project_id ? '本项目' : scope || '待核对'}</dd></div>
+      <div><dt>授权时长</dt><dd>批准后 1 小时</dd></div>
+      {params.map(([name, value]) => <div key={name}><dt>{name === 'format' ? '格式' : name}</dt>
+        <dd>{typeof value === 'string' ? value : JSON.stringify(value)}</dd></div>)}
+    </dl>
+  </>;
 }
 
 function DeliveryPage({ projectId, focus, engineering }: { projectId: string; focus?: Focus; engineering?:boolean }) {
@@ -757,7 +786,17 @@ function Console() {
   const engineering = project?.metadata?.engineering && <Engineering key={project.project_id} project={project} />;
   const release = document.querySelector<HTMLMetaElement>('meta[name=kernel-release]');
   const events = asList(eventsQuery.data);
-  const pendingCount = asList(decisionsQuery.data).filter((item) => item.status === 'PENDING').length;
+  const pending = asList(decisionsQuery.data).filter(item => pendingDecision(item, projectId));
+  const pendingCount = pending.length;
+  const nextExpiry = pending.reduce((next, item) => item.expires_at ? Math.min(next, Date.parse(item.expires_at)) : next, Infinity);
+  // Re-evaluate all visible counts and approve controls when a request expires, even on an idle project.
+  const [expiryTick, setExpiryTick] = useState(0);
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const delay = Math.min(2_147_483_647, Math.max(0, nextExpiry - Date.now() + 1));
+    const timer = window.setTimeout(() => setExpiryTick(tick => tick + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [nextExpiry, expiryTick]);
   return <div className="app-shell">
     <Header projects={projects} projectId={projectId} setProjectId={setProjectId} connection={connection} lastSync={lastSync} pendingCount={pendingCount}
       emptyLabel={projectsQuery.error ? '项目读取失败' : projectsQuery.isLoading ? '正在读取' : missing ? '当前实例缺少项目' : '暂无项目'} />
@@ -774,7 +813,7 @@ function Console() {
           <section className="page task-reading record-create-link" aria-label="直接创建项目"><RecordDetails label="其他方式"><p>已有明确目标，可以直接创建项目，在工单页确认计划。</p><NavLink className="button secondary" to="/projects/new">创建项目</NavLink></RecordDetails></section>
         </>} />
         <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} projectsLoading={projectsQuery.isLoading} />} />
-        <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage projectId={projectId} project={project} events={events} connection={connection} />} />
+        <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage key={projectId} projectId={projectId} project={project} events={events} connection={connection} />} />
         <Route path={directoryPath} element={<DirectoryPage projects={projects} loading={projectsQuery.isLoading} />} />
         <Route path="/decisions" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="decision"/> : engineering || <DecisionsPage key={projectId} projectId={projectId}/>} />
         <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId}/>} />

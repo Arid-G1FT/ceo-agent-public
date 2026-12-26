@@ -2,7 +2,7 @@ import { accepted, agentLabel, claimOf, submissionOf, ticketStage, type FileData
 import type { EventRecord } from '../api';
 import { eventName } from '../recordLabels';
 
-export type DisplayState = 'fresh' | 'stale' | 'denied' | 'empty' | 'loading';
+export type DisplayState = 'fresh' | 'stale' | 'denied' | 'cancelled' | 'empty' | 'loading';
 type WorkPhase = 'CLAIMED' | 'RUNNING';
 export type DisplayTask = {
   id: string; title: string; status: string; checkpoint: string; active: boolean; accepted: boolean;
@@ -15,6 +15,7 @@ export type DisplayAgent = {
 export type DisplayEvent = {
   id: string; type: string; time: string; title: string; at: string; node?: string;
   cursor?: number; motion?: 'dispatch'|'claim'|'start'|'handoff'|'review'|'return'|'deliver'; fromNode?: string;
+  recipients?: string[];
 };
 export type DisplaySnapshot = {
   state: DisplayState; project: string; checked: string | null; latestCursor?: number;
@@ -103,6 +104,8 @@ function cursorOf(e: EventRecord) {
   return integer(n) && n > 0 ? n : undefined;
 }
 
+const dispatchEvents = new Set(['HOST_PLAN_VALIDATED','PLANNING_ACTIVATED','WORKFLOW_IMPLEMENTATION_APPROVED']);
+
 function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], agents: DisplayAgent[]) {
   const pid = file.project.project_id;
   const currentTasks = visible.filter(t => t.project_id === pid);
@@ -127,25 +130,27 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     const at = timestamp(e.created_at), cursor = cursorOf(e);
     if (at !== undefined && at <= checked && cursor && !ambiguous.has(cursor)) return cursor;
   }
+  function dispatchTasks(e: EventRecord): Ticket[] {
+    const { task_ids, decision, digest } = e.payload;
+    if (e.event_type === 'PLANNING_ACTIVATED') {
+      return typeof decision === 'string' && decision ? currentTasks.filter(t => t.planning?.decision === decision) : [];
+    }
+    const mapped = e.event_type === 'WORKFLOW_IMPLEMENTATION_APPROVED'
+      && !!task_ids && typeof task_ids === 'object' && !Array.isArray(task_ids);
+    const ids = mapped ? Object.values(task_ids) : task_ids;
+    if (!Array.isArray(ids) || new Set(ids).size !== ids.length) return [];
+    // Confirm each persisted project task. A continuation map also binds each
+    // task to the saved approval. Never forward the keys or digest.
+    const batch: Ticket[] = [];
+    for (const id of ids) {
+      const task = typeof id === 'string' ? byTask.get(id) : undefined;
+      if (!task || (mapped && (typeof digest !== 'string' || !digest || task.planning?.decision !== digest))) return [];
+      batch.push(task);
+    }
+    return batch;
+  }
   function eventTask(e: EventRecord) {
-    const { task_id, attempt_id, task_ids, decision, digest } = e.payload;
-    if (e.event_type === 'WORKFLOW_IMPLEMENTATION_APPROVED' && task_ids && typeof task_ids === 'object' && !Array.isArray(task_ids)) {
-      // Continuation approvals map plan keys to persisted task IDs. Bind the
-      // single recipient to the approval that the Kernel saved on that task.
-      const ids = Object.values(task_ids);
-      if (ids.length !== 1 || typeof ids[0] !== 'string' || typeof digest !== 'string' || !digest) return;
-      const task = byTask.get(ids[0]);
-      if (task?.planning?.decision === digest) return task;
-      return;
-    }
-    if (e.event_type === 'HOST_PLAN_VALIDATED' || e.event_type === 'WORKFLOW_IMPLEMENTATION_APPROVED') {
-      // Never pick an arbitrary recipient for a batch.
-      return Array.isArray(task_ids) && task_ids.length === 1 ? byTask.get(task_ids[0]) : undefined;
-    }
-    if (e.event_type === 'PLANNING_ACTIVATED' && decision) {
-      const orders = currentTasks.filter(t => t.planning?.decision === decision);
-      return orders.length === 1 ? orders[0] : undefined;
-    }
+    const { task_id, attempt_id } = e.payload;
     const task = typeof task_id === 'string' ? byTask.get(task_id) : undefined;
     const owner = typeof attempt_id === 'string' ? byAttempt.get(attempt_id) : undefined;
     if (attempt_id != null && task_id != null && task !== owner) return;
@@ -196,9 +201,9 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     if (trail && (trail.schema !== 1 || trail.project_id !== pid || trail.iteration_id !== (file.draft?.iteration?.id ?? null)
       || trail.approval.status !== 'RECORDED' || !row || (row.attempt_id ?? undefined) !== run?.attempt_id
       || !recorded('dispatch', t.task_id))) return;
-    if (['HOST_PLAN_VALIDATED','PLANNING_ACTIVATED','WORKFLOW_IMPLEMENTATION_APPROVED'].includes(e.event_type)) {
+    if (dispatchEvents.has(e.event_type)) {
       if (file.project.status === 'ACTIVE' && !run && t.status === 'READY'
-          && (!order || order.phase === 'DISPATCHED')) return 'dispatch';
+          && (!order || order.phase === 'DISPATCHED' || (order.phase === 'DEPENDENCY' && recorded('dispatch', t.task_id)))) return 'dispatch';
       return;
     }
     if (!['HOST_ATTEMPT_CLAIMED','WORKBENCH_UPDATED','HOST_RESULT_SUBMITTED','HOST_REVIEW_SUBMITTED','TASK_DONE'].includes(e.event_type)) return;
@@ -219,6 +224,7 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     if (isClaim || isStart) {
       // A completed chain can arrive between polls. Replay its observed events
       // without promoting the submitted attempt to a current active lease.
+      if (!board && !order && isClaim && ['UNVERIFIED','DONE'].includes(t.status)) return 'claim';
       if (!order || !['SUBMITTED','REWORK_REQUESTED','RETURNED','DONE'].includes(order.phase)
           || !recorded('start', run.attempt_id)) return;
       const starts = history.filter(r => r.event_type === 'WORKBENCH_UPDATED'
@@ -245,18 +251,30 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     if (e === receipt) return 'review';
     if (e.event_type === 'TASK_DONE' && e.payload.task_id === t.task_id && cursor > reviewed) return 'deliver';
   }
-  const events = history.slice(0,100).map(e => {
-    const task = eventTask(e);
-    const type = displayEventName(e.event_type);
-    const node = task?.node_id && seats.has(task.node_id)
+  function boundNode(e: EventRecord, task?: Ticket) {
+    return task?.node_id && seats.has(task.node_id)
       && (e.payload.node_id == null || e.payload.node_id === task.node_id) ? task.node_id : undefined;
+  }
+  const events = history.slice(0,100).map(e => {
+    const dispatch = dispatchEvents.has(e.event_type);
+    const batch = dispatch ? dispatchTasks(e) : [];
+    const task = dispatch ? batch.length === 1 ? batch[0] : undefined : eventTask(e);
+    const type = displayEventName(e.event_type);
+    const node = boundNode(e,task);
     const cursor = observed(e);
     const item: DisplayEvent = {
       id: e.event_id, type, at: e.created_at, time: date(e.created_at),
       title: clean(task?.title || type), node, cursor,
     };
     if (cursor && e.event_type === 'HOST_NATIVE_ACTIVATION_OBSERVED') Object.assign(item, activation(e, cursor));
-    else if (cursor && task && node) item.motion = motion(e, task, cursor);
+    else if (cursor && batch.length > 1) {
+      const recipients = new Set<string>();
+      for (const order of batch) {
+        const receiver = boundNode(e,order);
+        if (receiver && motion(e, order, cursor) === 'dispatch') recipients.add(receiver);
+      }
+      if (recipients.size) Object.assign(item, {motion:'dispatch',recipients:[...recipients]});
+    } else if (cursor && task && node) item.motion = motion(e, task, cursor);
     return item;
   });
   return { events, latestCursor };
@@ -265,6 +283,7 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
 // A bounded, explicit projection. Never pass host identities, provider-session identifiers,
 // credentials, raw event payloads, grant tokens, prompts, comments or artifacts to the iframe.
 export function projectDisplay(file: FileData): DisplaySnapshot {
+  if (file.project.status === 'CANCELLED') return emptyDisplay('cancelled');
   const visible = file.tasks.filter(t => !t.archived);
   const nodes = file.nodes.filter(n => !n.proposedActor);
   const liveProject = file.project.status === 'ACTIVE' && !file.draft?.revoked

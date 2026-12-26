@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
+import { ApiError } from '../api';
 import DisplayPage from './DisplayPage';
 import { WarroomNavigation, WarroomShell } from './WarroomShell';
 import { readFile, readProjects, type FileData } from '../office/records';
@@ -15,7 +16,7 @@ vi.mock('../office/records',async(importOriginal)=>({
 
 it('names the pending count for keyboard and screen reader navigation',()=>{
   const view=render(<MemoryRouter><WarroomNavigation pending={3}/></MemoryRouter>);
-  const decision=screen.getByRole('link',{name:/待我决策/});
+  const decision=screen.getByRole('link',{name:/待我决[定策]/});
   const label=decision.getAttribute('aria-label');
   view.unmount();
   expect(label).toContain('3 条待决策');
@@ -61,6 +62,115 @@ it('keeps decorative wheel marks free of generated usage figures',async()=>{
   expect(wheel.includes('labelVal(')).toBe(false);
 });
 
+it('plays a newly observed receipt once its motion is verified without replaying initial, paused or stale history',async()=>{
+  const wheel=(await import('./cyberdaddy-v2.js?raw')).default;
+  // Load the real frame message helpers without starting the canvas loop in jsdom.
+  const createTracker=new Function('addEventListener',wheel.split('\nfunction mountSpider(')[0]+'\nreturn ceoReceiptTracker;')(vi.fn());
+  const track=createTracker({start:{},handoff:{}});
+  const fresh=(...events:{id:string;cursor:number;motion?:string}[])=>({state:'fresh',events});
+  const initial={id:'existing',cursor:1,motion:'start'};
+  const waiting={id:'new-start',cursor:2};
+  const started={...waiting,motion:'start'};
+  const submitted={id:'submission',cursor:3,motion:'handoff'};
+  const delayed={id:'later-start',cursor:4};
+  const paused={id:'paused-start',cursor:5,motion:'start'};
+  expect(track(fresh(initial),true)).toEqual([]);
+  expect(track(fresh(waiting,initial),true)).toEqual([]);
+  expect(track(fresh(submitted,started,initial),true)).toEqual([started,submitted]);
+  expect(track(fresh(submitted,started,initial),true)).toEqual([]);
+  expect(track(fresh(delayed,submitted,started,initial),true)).toEqual([]);
+  expect(track({state:'stale'},false)).toEqual([]);
+  expect(track(fresh({...delayed,motion:'start'},submitted),true)).toEqual([]);
+  expect(track(fresh(paused),false)).toEqual([]);
+  expect(track(fresh(paused),true)).toEqual([]);
+});
+
+function displayFile(projectId:string,member:string):FileData {
+  return {
+    project:{project_id:projectId,title:projectId,status:'ACTIVE',goal:'',engineering:false},
+    nodes:[{node_id:member,title:member,runtime_profile:'workflow_worker'}], tasks:[], events:[],
+    checked:'2026-12-22T11:00:00Z',decisions:[],earlierNodes:[],artifacts:[],
+  };
+}
+
+it('keeps the same complete project snapshot through a manual check and clears it on permission failure',async()=>{
+  const initial=displayFile('p1','核实前成员'), updated=displayFile('p1','核实后成员');
+  vi.mocked(readProjects).mockResolvedValue([initial.project]);
+  let resolveUpdate!:(file:FileData)=>void;
+  const pending=new Promise<FileData>(resolve=>{resolveUpdate=resolve;});
+  vi.mocked(readFile).mockResolvedValueOnce(initial).mockReturnValueOnce(pending).mockRejectedValue(new ApiError(403,'denied'));
+  const client=new QueryClient();
+  const view=render(<MemoryRouter initialEntries={['/workspace/display?project=p1']}>
+    <QueryClientProvider client={client}><WarroomShell><DisplayPage/></WarroomShell></QueryClientProvider>
+  </MemoryRouter>);
+  try {
+    await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('项目记录已更新'));
+    const frame=screen.getByTitle('项目作战室画布') as HTMLIFrameElement;
+    const send=vi.spyOn(frame.contentWindow!,'postMessage');
+    fireEvent.click(screen.getByRole('button',{name:'重新核实'}));
+    await waitFor(()=>expect(readFile).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('status').textContent).toBe('正在更新项目记录…');
+    expect(screen.getByText(/核实前成员/)).toBeTruthy();
+    expect(send.mock.calls.some(([message])=>message.type==='ceo-display-snapshot'&&message.snapshot.state!=='fresh')).toBe(false);
+    resolveUpdate(updated);
+    await waitFor(()=>expect(send).toHaveBeenCalledWith(expect.objectContaining({snapshot:expect.objectContaining({
+      state:'fresh',agents:[expect.objectContaining({title:'核实后成员'})],
+    })}),'*'));
+    expect(screen.getByTitle('项目作战室画布')).toBe(frame);
+    fireEvent.click(screen.getByRole('button',{name:'重新核实'}));
+    await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('项目不可访问'));
+    expect(screen.queryByText(/核实前成员|核实后成员/)).toBeNull();
+    expect(screen.getByRole('button',{name:'全部记录'}).hasAttribute('disabled')).toBe(true);
+  } finally {
+    view.unmount();client.clear();
+    vi.mocked(readProjects).mockResolvedValue([]);
+    vi.mocked(readFile).mockReset();
+  }
+});
+
+it('preserves the parent pause choice across a project switch while retaining the frame keyboard control',async()=>{
+  const one=displayFile('p1','项目一成员'), two=displayFile('p2','项目二成员');
+  vi.mocked(readProjects).mockResolvedValue([one.project,two.project]);
+  vi.mocked(readFile).mockImplementation(async project=>project.project_id==='p1'?one:two);
+  const client=new QueryClient();
+  const view=render(<MemoryRouter initialEntries={['/workspace/display?project=p1']}>
+    <QueryClientProvider client={client}><WarroomShell><DisplayPage/></WarroomShell></QueryClientProvider>
+  </MemoryRouter>);
+  try {
+    await screen.findByText(/项目一成员/);
+    const oldFrame=screen.getByTitle('项目作战室画布') as HTMLIFrameElement;
+    const oldWindow=oldFrame.contentWindow;
+    let abandoned:AbortSignal|undefined;
+    let finish!: (file:FileData)=>void;
+    const delayed=new Promise<FileData>(resolve=>{finish=resolve;});
+    vi.mocked(readFile).mockImplementationOnce((_,signal)=>{abandoned=signal;return delayed;});
+    fireEvent.click(screen.getByRole('button',{name:'暂停动画'}));
+    fireEvent.click(screen.getByRole('button',{name:'重新核实'}));
+    await waitFor(()=>expect(abandoned?.aborted).toBe(false));
+    fireEvent.change(screen.getByRole('combobox',{name:'大屏项目'}),{target:{value:'p2'}});
+    await screen.findByText(/项目二成员/);
+    await waitFor(()=>expect(abandoned?.aborted).toBe(true));
+    finish(displayFile('p1','已取消读取的成员'));
+    expect(screen.queryByText(/项目一成员|已取消读取的成员/)).toBeNull();
+    const frame=screen.getByTitle('项目作战室画布') as HTMLIFrameElement;
+    expect(frame).not.toBe(oldFrame);
+    const send=vi.spyOn(frame.contentWindow!,'postMessage');
+    const ship=(data:object,source=frame.contentWindow)=>fireEvent(window,new MessageEvent('message',{source,origin:'null',data}));
+    ship({type:'ceo-display-ready'});
+    ship({type:'ceo-display-motion-state',paused:false});
+    ship({type:'ceo-display-toggle-motion'},oldWindow);
+    expect(send).toHaveBeenCalledWith({type:'ceo-display-motion',paused:true},'*');
+    expect(screen.getByRole('button',{name:'继续动画'}).getAttribute('aria-pressed')).toBe('true');
+    ship({type:'ceo-display-toggle-motion'});
+    expect(screen.getByRole('button',{name:'暂停动画'}).getAttribute('aria-pressed')).toBe('false');
+    expect(send).toHaveBeenCalledWith({type:'ceo-display-motion',paused:false},'*');
+  } finally {
+    view.unmount();client.clear();
+    vi.mocked(readProjects).mockResolvedValue([]);
+    vi.mocked(readFile).mockReset();
+  }
+});
+
 it('puts a member’s responsibilities and current work before optional technical records',async()=>{
   const checked='2026-12-22T11:00:00Z';
   const file={
@@ -104,7 +214,7 @@ it('puts a member’s responsibilities and current work before optional technica
     expect(record.getByRole('heading',{name:'更新项目说明'})).toBeTruthy();
     expect(record.getByText('暂无已核实的验收结果')).toBeTruthy();
     expect(record.getByRole('link',{name:'打开完整工单'}).getAttribute('href')).toBe('/briefing?project=p1&task=t1');
-    expect(record.getByRole('link',{name:'待我决策'}).getAttribute('href')).toBe('/decisions?project=p1');
+    expect(record.getByRole('link',{name:'待我决定'}).getAttribute('href')).toBe('/decisions?project=p1');
     expect(technical().open).toBe(false);
     expect(within(technical()).getByText('t1')).toBeTruthy();
     select('event','e1');

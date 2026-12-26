@@ -96,3 +96,55 @@ it('shows who needs to decide and keeps the exact request behind technical detai
   expect(details.open).toBe(true);
   expect(details.textContent).toContain('decision-identifier-00000000001');
 });
+
+it('shows both reassignment and resume effects before approval, including the effective grant', async () => {
+  mockRecords({
+    '/api/v1/decisions?project_id=p1': [{
+      decision_id: 'change-owner', project_id: 'p1', decision_type: 'REASSIGN', status: 'PENDING', attempt_id: 'resume-1',
+      requested_action: { title: '调整校对安排', node_id: '校对岗', new_owner: '小陈', capability: 'files.read',
+        resource_path: 'team/reports', params: { format: 'PDF' } },
+    }],
+  });
+  renderApp('/decisions?project=p1');
+  const approve = await screen.findByRole('button', { name: '批准改派并恢复' });
+  for (const value of ['校对岗', '小陈', '读取文件', 'team/reports', 'PDF']) {
+    const field = screen.getByText(value, { exact: true });
+    expect(field.closest('details')).toBeNull();
+    expect(field.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+  expect(screen.getByText(/继续这次执行.*可能产生费用/).closest('details')).toBeNull();
+});
+
+it('counts only pending decisions for the selected project that are still in date', async () => {
+  const decision = { status: 'PENDING', decision_type: 'APPROVAL', requested_action: {} };
+  mockRecords({
+    '/api/v1/decisions?project_id=p1': [
+      { ...decision, project_id: 'p1', decision_id: 'in-date' },
+      { ...decision, project_id: 'p1', decision_id: 'expired', expires_at: '2001-01-01T00:00:00Z' },
+      { ...decision, project_id: 'p2', decision_id: 'foreign' },
+    ],
+  });
+  renderApp('/briefing?project=p1');
+  expect(await screen.findByRole('link', { name: /1 条待决策/ })).toBeTruthy();
+  expect(document.querySelector('.metric-attention strong')?.textContent).toBe('1');
+});
+
+it('drops batch results and diagnostics when switching projects', async () => {
+  const projects = [project, { ...project, project_id: 'p2', title: '下一份项目' }];
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/v1/projects') return Response.json(projects);
+    if (path === '/api/v1/projects/p1/tasks') return Response.json([
+      { task_id: 'one', project_id: 'p1', title: '整理输入', status: 'READY', attempt_ids: [] },
+    ]);
+    if (path === '/api/v1/projects/p1/attempts:run-ready') return Response.json({ errors: [{ task_id: 'p1-private' }] });
+    return Response.json([]);
+  });
+  renderApp('/briefing?project=p1');
+  fireEvent.click(await screen.findByRole('button', { name: '并行执行就绪任务' }));
+  fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
+  expect(await screen.findByText(/p1-private/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('当前项目'), { target: { value: 'p2' } });
+  expect(await screen.findByRole('heading', { name: '下一份项目' })).toBeTruthy();
+  expect(screen.queryByText(/p1-private/)).toBeNull();
+  expect(screen.queryByText(/张工单返回错误/)).toBeNull();
+});

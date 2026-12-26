@@ -140,7 +140,7 @@ test('the paper-white SPIDER shows safe project records and usable controls',asy
   await expect(technical.getByText('t1',{exact:true})).toBeHidden();
   await technical.locator('summary').click();
   await expect(technical.getByText('t1',{exact:true})).toBeVisible();
-  await expect(dialog.getByRole('link',{name:'待我决策'})).toHaveAttribute('href','/decisions?project=p1');
+  await expect(dialog.getByRole('link',{name:'待我决定'})).toHaveAttribute('href','/decisions?project=p1');
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await resume.click();
   await expect(pause).toHaveAttribute('aria-pressed','false');
@@ -443,6 +443,7 @@ test('legacy URLs reach the paper-white warroom and project navigation opens rea
   await nav.getByRole('link',{name:'团队 · 组织与责任'}).press('Enter');
   await expect(page).toHaveURL(/\/workspace\/organization\?project=p1$/);
   await expect(page.getByRole('heading',{name:'团队分工',level:1})).toBeVisible();
+  await page.getByRole('tab',{name:'分工图',exact:true}).click();
   await expect(page.getByRole('region',{name:'团队分工与工单关系'}).getByRole('button',{name:'Verified Worker',exact:true})).toBeVisible();
   await expectPaperWhite(page);
   await nav.getByRole('link',{name:'对话',exact:true}).click();

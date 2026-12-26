@@ -29,11 +29,40 @@ const CEO_EMPTY = {state:'loading',project:'',checked:null,agents:[],tasks:[],ev
 let CEO_DATA = CEO_EMPTY;
 const CEO_SUBSCRIBERS = [];
 const CEO_MOTION_SUBSCRIBERS = [];
-let ceoMotionPaused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let ceoMotionPaused = true;
 function ceoSetMotionPaused(paused){
   ceoMotionPaused=paused;
   CEO_MOTION_SUBSCRIBERS.forEach(fn=>fn(paused));
-  parent.postMessage({type:'ceo-display-motion-state',paused},'*');
+}
+function ceoReceiptTracker(motions){
+  let cursor=null;
+  const seen=new Set(), pending=new Map();
+  return (snapshot, enabled)=>{
+    if(snapshot.state!=='fresh'){
+      cursor=null;seen.clear();pending.clear();return [];
+    }
+    const ordered=snapshot.events.filter(e=>Number.isSafeInteger(e.cursor)&&e.cursor>0).sort((a,b)=>a.cursor-b.cursor);
+    const observed=new Map(ordered.map(e=>[e.id,e.cursor]));
+    const previous=cursor;
+    cursor=Math.max(previous??0,Number.isSafeInteger(snapshot.latestCursor)?snapshot.latestCursor:0,ordered.at(-1)?.cursor??0);
+    for(const [id,prior] of pending)if(!enabled||observed.get(id)!==prior)pending.delete(id);
+    const ready=[];
+    for(const ev of ordered){
+      const arrived=previous!==null&&ev.cursor>previous&&!seen.has(ev.id);
+      if(enabled&&(arrived||pending.get(ev.id)===ev.cursor)){
+        if(Object.hasOwn(motions,ev.motion)){
+          ready.push(ev);pending.delete(ev.id);
+        }else if(arrived){
+          // The event may arrive before its board or attempt update. Only
+          // reconsider this exact receipt while it remains in the live window.
+          pending.set(ev.id,ev.cursor);
+        }
+      }
+      seen.add(ev.id);
+    }
+    while(seen.size>500)seen.delete(seen.values().next().value);
+    return ready;
+  };
 }
 const ceoTxt = (el,v) => { if(el) el.textContent = String(v ?? '—'); };
 const ceoEl = (tag, text, cls) => { const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)ceoTxt(e,text); return e; };
@@ -43,7 +72,7 @@ const ceoValue = v => ceoFresh()?ceoFmt(v):'—';
 const ceoStamp = () => CEO_DATA.checked ? new Date(CEO_DATA.checked).toLocaleTimeString() : '—';
 const ceoStatus = () => CEO_DATA.state==='fresh' ? '项目记录已更新 · '+ceoStamp()
   : CEO_DATA.state==='stale' ? '暂时无法更新项目记录' : CEO_DATA.state==='denied' ? '项目不可访问'
-  : CEO_DATA.state==='empty' ? '暂无项目' : '正在读取项目记录…';
+  : CEO_DATA.state==='cancelled' ? '项目已取消' : CEO_DATA.state==='empty' ? '暂无项目' : '正在读取项目记录…';
 function ceoSelect(kind,id){ if (CEO_LIVE && ceoFresh() && id) parent.postMessage({type:'ceo-display-select',kind,id},'*'); }
 function ceoClick(el,kind,id){ if(!id)return; el.tabIndex=0; el.setAttribute('role','button'); el.onclick=()=>ceoSelect(kind,id); el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();ceoSelect(kind,id);}}; }
 if(CEO_LIVE) {
@@ -57,7 +86,7 @@ if(CEO_LIVE) {
     }
     if (e.data?.type!=='ceo-display-snapshot') return;
     const x=e.data.snapshot;
-    if(!x || !['fresh','stale','denied','empty','loading'].includes(x.state) ||
+    if(!x || !['fresh','stale','denied','cancelled','empty','loading'].includes(x.state) ||
        !Array.isArray(x.agents)||!Array.isArray(x.tasks)||!Array.isArray(x.events)) return;
     CEO_DATA=x;
     CEO_SUBSCRIBERS.forEach(fn=>fn());
@@ -1540,7 +1569,7 @@ function frame(now){
 }
 const btnPause = $('#btnPause'), btnSpeed = $('#btnSpeed'), btnFull = $('#btnFull');
 function setPaused(p){ paused = p; ceoTxt(btnPause,p ? '继续' : '暂停'); btnPause?.setAttribute('aria-pressed', String(p)); needs = true; }
-function togglePause(){ if(CEO_LIVE)ceoSetMotionPaused(!paused);else setPaused(!paused); }
+function togglePause(){ if(CEO_LIVE)parent.postMessage({type:'ceo-display-toggle-motion'},'*');else setPaused(!paused); }
 btnPause?.addEventListener('click', togglePause);
 btnSpeed?.addEventListener('click', () => { speed = speed === 1 ? 3 : 1; btnSpeed.textContent = '×' + speed; btnSpeed.setAttribute('aria-pressed', String(speed > 1)); });
 btnFull?.addEventListener('click', () => {
@@ -1564,8 +1593,9 @@ if (CEO_LIVE) {
     review:{label:'复核',color:C.warn}, return:{label:'退回',color:C.bad},
     deliver:{label:'交付',color:C.good},
   };
-  const pageSize=12, seenEvents=new Set(), cardsById=new Map(), steps=new Map(), flyInputs=[];
-  let shown=[], flyLabels=[], page=0, lastCursor=null, wheelKick=0, motionUntil=0;
+  const pageSize=12, cardsById=new Map(), steps=new Map(), flyInputs=[], receiptQueue=[];
+  const trackReceipts=ceoReceiptTracker(motions);
+  let shown=[], flyLabels=[], page=0, wheelKick=0, motionUntil=0;
   const next=ceoEl('button',null,'btn card ceo-seat-next');
   next.type='button';
   next.addEventListener('click',()=>{page=(page+1)%Math.max(1,Math.ceil(CEO_DATA.agents.length/pageSize));realSpider();});
@@ -1582,7 +1612,7 @@ if (CEO_LIVE) {
   }
 
   function clearMotion(){
-    packets.length=0;rings.length=0;papers.length=0;shots.length=0;flyInputs.length=0;
+    packets.length=0;rings.length=0;papers.length=0;shots.length=0;flyInputs.length=0;receiptQueue.length=0;
     SP.q.length=0;SP.webs.length=0;release();SP.anchor=null;
     SP.x=R.stage.x+SW*.53;SP.y=R.stage.y+SH*.5;SP.vx=0;SP.vy=0;plantLegs();
     wheelRot=0;wheelKick=0;motionUntil=0;showPhase();
@@ -1595,8 +1625,9 @@ if (CEO_LIVE) {
     const source=shown.find(s=>s.a.id===ev.fromNode)?.slot;
     if(source&&target&&source!==target)packet(source,target,color,()=>ring(target,color));
     else if(target)ring(target,color);
+    if(ev.recipients)for(const {a,slot} of shown)if(ev.recipients.includes(a.id))ring(slot,color);
     const desk=target?()=>target.desk?deskRect(target):{x:R.stage.x+target.x-112,y:R.stage.y+target.y-25,w:224,h:85}:null;
-    const rect=ev.motion==='deliver'?()=>R.flyHud:ev.motion==='review'?()=>R.chk
+    const rect=ev.motion==='deliver'?()=>R.flyHud:ev.motion==='review'?()=>R.chk:ev.recipients?()=>R.screen
       :desk||(ev.motion==='return'?()=>R.chk:null);
     if(rect?.())spiderGo({kind:ev.motion==='return'?'rework':ev.motion,rect,
       text:label+' · '+(ev.title||ev.type),lock:ev.motion==='return',web:ev.motion==='handoff',dur:1.2,card:-1},ev.motion==='return');
@@ -1611,17 +1642,9 @@ if (CEO_LIVE) {
     showPhase(ev.motion);motionUntil=animT+1.5;
   }
 
-  function playNewReceipts(d){
-    const ordered=d.events.filter(e=>Number.isSafeInteger(e.cursor)&&e.cursor>0).sort((a,b)=>a.cursor-b.cursor);
-    const cursor=Math.max(Number.isSafeInteger(d.latestCursor)?d.latestCursor:0,ordered.at(-1)?.cursor??0);
-    const previous=lastCursor;
-    lastCursor=Math.max(previous??0,cursor);
-    for(const ev of ordered){
-      if(!seenEvents.has(ev.id)&&previous!==null&&ev.cursor>previous&&
-        !paused&&!host.hidden&&Object.hasOwn(motions,ev.motion))playReceipt(ev);
-      seenEvents.add(ev.id);
-    }
-    while(seenEvents.size>500)seenEvents.delete(seenEvents.values().next().value);
+  function nextReceipt(){
+    if(receiptQueue.length)playReceipt(receiptQueue.shift());
+    else showPhase();
   }
 
   // The wall is a time series of verified, cumulative input readings in this view.
@@ -1653,6 +1676,8 @@ if (CEO_LIVE) {
   }
 
   function drawTeamWall(c){
+    const co=ceoFresh();
+    if(!co)return;
     c.save();c.transform(1,-22/114,0,1,14,62);
     c.fillStyle=C.ink;c.font='700 8px '+MONO;c.fillText('本页成员分到的工单',6,13);
     const max=Math.max(1,...shown.map(({a})=>a.tasks.length));
@@ -1663,8 +1688,6 @@ if (CEO_LIVE) {
     });
     c.fillStyle=C.mute;c.fillText('已接手工单  '+shown.filter(({a})=>a.active).length+' 人',6,103);c.restore();
     c.font='700 9px '+MONO;
-    const co=CEO_DATA.counts;
-    if(!co)return;
     c.fillStyle=C.cyan;c.fillText('工单 '+co.total+'   已接手 '+co.active,1194,114);c.fillText('已验收 '+co.accepted+'   成员 '+co.nodes,1194,130);
     c.fillStyle=C.ink;c.fillText('最近动态',1246,311);
     CEO_DATA.events.slice(0,13).forEach((e,i)=>{
@@ -1910,9 +1933,11 @@ if (CEO_LIVE) {
     if(seatsChanged)hoverAg=-1;
     sampleUsage(d);renderSeats(total,fresh);renderLivePanels(d,fresh);
     layout();drawReviewTotals();
-    if(!fresh){lastCursor=null;seenEvents.clear();}
-    if(!fresh||lastCursor===null||seatsChanged)clearMotion();
-    if(fresh)playNewReceipts(d);
+    if(!fresh||seatsChanged)clearMotion();
+    const playing=fresh&&!paused&&!host.hidden;
+    receiptQueue.push(...trackReceipts(d,playing));
+    if(receiptQueue.length>100)receiptQueue.splice(0,receiptQueue.length-100);
+    if(playing&&!motionUntil&&receiptQueue.length)nextReceipt();
     paintLive();
   }
 
@@ -1966,7 +1991,7 @@ if (CEO_LIVE) {
       return;
     }
     animT+=dt;
-    if(motionUntil&&animT>=motionUntil){motionUntil=0;showPhase();}
+    if(motionUntil&&animT>=motionUntil){motionUntil=0;nextReceipt();}
     spiderStep(dt);
     if(SP.anchor&&animT-SP.anchor.born>2.5)SP.anchor=null;
     for(let i=packets.length-1;i>=0;i--){
@@ -2030,5 +2055,4 @@ requestAnimationFrame(frame);
   mountSpider(host,shadow);
   installNavigation(shadow);
   parent.postMessage({type:'ceo-display-ready'},'*');
-  parent.postMessage({type:'ceo-display-motion-state',paused:ceoMotionPaused},'*');
 })();

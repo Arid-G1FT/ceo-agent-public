@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import WorkspacePage from './WorkspacePage';
 
 const projectId = 'p1';
@@ -15,11 +15,18 @@ function response(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
 }
 
+function deferredResponse() {
+  let resolve!: (value: Promise<Response>) => void;
+  const pending = new Promise<Response>(done => { resolve = done; });
+  return { pending, respond: (body: unknown, status?: number) => resolve(response(body, status)) };
+}
+
 function installMock(overrides: Record<string, unknown> = {}) {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url in overrides) {
       const value = overrides[url];
+      if (typeof value === 'function') return (value as () => Promise<Response>)();
       return value instanceof Response ? Promise.resolve(value) : response(value);
     }
     if (url === `/api/v1/projects/${projectId}/responsibilities`) return response([node]);
@@ -40,11 +47,13 @@ function installMock(overrides: Record<string, unknown> = {}) {
   return fetchMock;
 }
 
-function renderWorkspace(section: string) {
+function renderWorkspace(section: string, otherProject = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/workspace/${section}?project=${projectId}`]}>
+  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/workspace/${section}?project=${projectId}`]}>
+    {otherProject && <Link to={`/workspace/${section}?project=p2`}>切到项目 B</Link>}
     <Routes><Route path="/workspace/:section" element={<WorkspacePage />} /></Routes>
   </MemoryRouter></QueryClientProvider>);
+  return { ...view, client };
 }
 
 function request(fetchMock: ReturnType<typeof installMock>, url: string) {
@@ -57,6 +66,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function openCollaborationDetails() {
+  const details = screen.getByText('co1').closest('details')!;
+  expect(details.open).toBe(false);
+  fireEvent.click(within(details).getByText('技术详情'));
+  expect(details.open).toBe(true);
+  return within(details);
+}
+
 describe('advanced workspace', () => {
   it('shows responsibility hierarchy and a textual DAG from real records', async () => {
     installMock();
@@ -65,6 +82,31 @@ describe('advanced workspace', () => {
     expect(await screen.findByText('根协调者')).toBeTruthy();
     expect(screen.getByRole('list', { name: '团队角色列表' })).toBeTruthy();
     expect(screen.getByText('未登记上级')).toBeTruthy();
+  });
+
+  it.each(['tasks', 'responsibilities'] as const)('shows available organization data while %s is pending', async (pendingSide) => {
+    const pending = deferredResponse();
+    installMock({
+      '/api/v1/projects/p1/tasks': () => pendingSide === 'tasks' ? pending.pending : response([
+        { task_id: 'task1', title: '先写草稿', status: 'READY', node_id: node.node_id },
+      ]),
+      '/api/v1/projects/p1/responsibilities': () => pendingSide === 'responsibilities' ? pending.pending : response([node]),
+    });
+    renderWorkspace('organization');
+    if (pendingSide === 'tasks') {
+      expect(await screen.findByRole('button', { name: '根协调者' })).toBeTruthy();
+      expect(screen.getByText('正在读取工单…')).toBeTruthy();
+      expect(screen.queryByText('0 张工单')).toBeNull();
+      await act(async () => pending.respond([]));
+      expect(await screen.findByText('0 张工单')).toBeTruthy();
+    } else {
+      expect(await screen.findByRole('button', { name: '先写草稿' })).toBeTruthy();
+      expect(screen.getByText('正在读取团队角色…')).toBeTruthy();
+      expect(screen.queryByText(/负责角色记录缺失/)).toBeNull();
+      await act(async () => pending.respond([node]));
+      const details = screen.getByRole('region', { name: '工单详情 · 先写草稿' });
+      expect(await within(details).findByRole('button', { name: /根协调者/ })).toBeTruthy();
+    }
   });
 
   it('keeps two immediate destinations and opens the managed pages without dropping the project', async () => {
@@ -100,18 +142,118 @@ describe('advanced workspace', () => {
   });
 
   it('shows real collaborations without inventing participant activity', async () => {
-    installMock();
+    sessionStorage.setItem('ceo-agent-device-token', 'test-session');
+    const fetchMock = installMock({
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '已登记的协作消息' }] },
+    });
     renderWorkspace('collaboration');
     expect(await screen.findByText('统一交付口径')).toBeTruthy();
     expect(screen.getByText('2 位参与者 · 开放讨论')).toBeTruthy();
     expect(screen.getByText(/这里显示登记的参与人数和议题状态/)).toBeTruthy();
     expect(screen.queryByText(/正在发言/)).toBeNull();
-    const id = screen.getByText('co1');
-    const details = id.closest('details')!;
-    expect(details.open).toBe(false);
-    fireEvent.click(within(details).getByText('技术详情'));
-    expect(details.open).toBe(true);
-    expect(within(details).getByRole('link', { name: '打开协作原始记录' }).getAttribute('href')).toBe('/api/v1/collaborations/co1');
+    const details = openCollaborationDetails();
+    expect(request(fetchMock, '/api/v1/collaborations/co1')).toBeUndefined();
+    expect(details.queryByRole('link', { name: '打开协作原始记录' })).toBeNull();
+    fireEvent.click(details.getByRole('button', { name: '打开协作原始记录' }));
+    expect(await details.findByText(/已登记的协作消息/)).toBeTruthy();
+    const init = request(fetchMock, '/api/v1/collaborations/co1')?.[1];
+    expect(init?.method ?? 'GET').toBe('GET');
+    expect(init?.headers).toMatchObject({ 'X-Device-Token': 'test-session' });
+    expect(init?.cache).toBe('no-store');
+    expect(screen.queryByText('test-session')).toBeNull();
+  });
+
+  it('removes a previously read collaboration record while retrying and after losing access', async () => {
+    const denied = deferredResponse();
+    let allowed = true;
+    installMock({
+      '/api/v1/collaborations/co1': () => allowed
+        ? response({ collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '先前读到的协作正文' }] })
+        : denied.pending,
+    });
+    renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    const details = openCollaborationDetails();
+    fireEvent.click(details.getByRole('button', { name: '打开协作原始记录' }));
+    expect(await details.findByText(/先前读到的协作正文/)).toBeTruthy();
+    allowed = false;
+    fireEvent.click(details.getByRole('button', { name: '重新读取协作原始记录' }));
+    expect(details.queryByText(/先前读到的协作正文/)).toBeNull();
+    await act(async () => denied.respond({ detail: '设备授权已撤销' }, 403));
+    expect((await details.findByRole('alert')).textContent).toContain('当前身份没有权限。');
+    expect(details.queryByText(/先前读到的协作正文/)).toBeNull();
+  });
+
+  it('clears open original records when the project collaboration list loses authorization', async () => {
+    let allowed = true;
+    installMock({
+      '/api/v1/projects/p1/collaborations': () => allowed
+        ? response([{ collaboration_id: 'co1', topic: '统一交付口径', status: 'OPEN', participant_node_ids: [] }])
+        : response({ detail: '设备会话无效' }, 401),
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '项目下的协作正文' }] },
+    });
+    const { client } = renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    fireEvent.click(openCollaborationDetails().getByRole('button', { name: '打开协作原始记录' }));
+    expect(await screen.findByText(/项目下的协作正文/)).toBeTruthy();
+    allowed = false;
+    await act(async () => { await client.invalidateQueries({ queryKey: ['collaborations'] }); });
+    expect((await screen.findByRole('alert')).textContent).toContain('当前身份没有权限。');
+    expect(screen.queryByText(/项目下的协作正文/)).toBeNull();
+    expect(screen.queryByText('统一交付口径')).toBeNull();
+  });
+
+  it('clears other open records when a collaboration request reports an invalid device session', async () => {
+    installMock({
+      '/api/v1/projects/p1/collaborations': [
+        { collaboration_id: 'co1', topic: '统一交付口径', status: 'OPEN', participant_node_ids: [] },
+        { collaboration_id: 'co2', topic: '分配交付工作', status: 'OPEN', participant_node_ids: [] },
+      ],
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '先前打开的协作正文' }] },
+      '/api/v1/collaborations/co2': () => response({ detail: '设备会话无效' }, 401),
+    });
+    renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    fireEvent.click(openCollaborationDetails().getByRole('button', { name: '打开协作原始记录' }));
+    expect(await screen.findByText(/先前打开的协作正文/)).toBeTruthy();
+    const second = within(screen.getByText('co2').closest('details')!);
+    fireEvent.click(second.getByText('技术详情'));
+    fireEvent.click(second.getByRole('button', { name: '打开协作原始记录' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('当前身份没有权限。');
+    expect(screen.queryByText(/先前打开的协作正文/)).toBeNull();
+    expect(screen.queryByText('统一交付口径')).toBeNull();
+  });
+
+  it('cancels a pending collaboration read when the selected project changes', async () => {
+    const pending = deferredResponse();
+    const fetchMock = installMock({
+      '/api/v1/collaborations/co1': () => pending.pending,
+      '/api/v1/projects/p2/collaborations': [{ collaboration_id: 'co2', topic: '项目 B 的协作议题', status: 'OPEN', participant_node_ids: [] }],
+    });
+    renderWorkspace('collaboration', true);
+    await screen.findByText('统一交付口径');
+    fireEvent.click(openCollaborationDetails().getByRole('button', { name: '打开协作原始记录' }));
+    await waitFor(() => expect(request(fetchMock, '/api/v1/collaborations/co1')).toBeDefined());
+    const signal = request(fetchMock, '/api/v1/collaborations/co1')?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole('link', { name: '切到项目 B' }));
+    expect(await screen.findByText('项目 B 的协作议题')).toBeTruthy();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => pending.respond({ collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '项目 A 的协作正文' }] }));
+    expect(screen.queryByText(/项目 A 的协作正文/)).toBeNull();
+    expect(screen.queryByText('统一交付口径')).toBeNull();
+  });
+
+  it('does not show an original collaboration record from a different project', async () => {
+    installMock({
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p2', messages: [{ content: '其他项目的协作正文' }] },
+    });
+    renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    const details = openCollaborationDetails();
+    fireEvent.click(details.getByRole('button', { name: '打开协作原始记录' }));
+    expect(await details.findByRole('alert')).toBeTruthy();
+    expect(details.queryByText(/其他项目的协作正文/)).toBeNull();
   });
 
   it('shows an unverified collaboration conclusion outside technical details', async () => {
@@ -136,6 +278,21 @@ describe('advanced workspace', () => {
     await waitFor(() => expect(request(fetchMock, '/api/v1/routines/r1/run')?.[1]?.method).toBe('POST'));
     expect(JSON.parse(String(request(fetchMock, '/api/v1/routines/r1/run')?.[1]?.body))).toEqual({});
     expect((await screen.findByText(/生成的报告尚未经过人工抽查/)).closest('details')).toBeNull();
+  });
+
+  it('shows the earliest valid next run among enabled schedules for the same routine', async () => {
+    installMock({
+      '/api/v1/projects/p1/routines': [{ routine_id: 'r1', name: '每日简报', enabled: true, version: 1 }],
+      '/api/v1/projects/p1/schedules': [
+        { schedule_id: 'early', routine_id: 'r1', enabled: true, next_run_at: '2027-01-01T08:00:00+08:00' },
+        { schedule_id: 'ignored-invalid', routine_id: 'r1', enabled: true, next_run_at: 'invalid' },
+        { schedule_id: 'ignored-disabled', routine_id: 'r1', enabled: false, next_run_at: '2026-12-31T21:00:00Z' },
+        { schedule_id: 'another-routine', routine_id: 'r2', enabled: true, next_run_at: '2026-12-31T22:00:00Z' },
+        { schedule_id: 'latest-created', routine_id: 'r1', enabled: true, next_run_at: '2027-01-01T02:00:00Z' },
+      ],
+    });
+    const { container } = renderWorkspace('routines');
+    await waitFor(() => expect(container.querySelector('time')?.dateTime).toBe('2027-01-01T00:00:00.000Z'));
   });
 
   it('corrects memory with an optimistic-lock version', async () => {

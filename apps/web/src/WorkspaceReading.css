@@ -148,6 +148,17 @@
   font-size: inherit;
 }
 
+.workspace-page .workspace-original-record {
+  max-height: 24rem;
+  margin: 8px 0 0;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+}
+
 .workspace-page .workspace-permission-fields {
   display: grid;
   gap: 8px;

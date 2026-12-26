@@ -64,6 +64,7 @@ describe('task execution controls', () => {
     const button = await screen.findByRole('button', { name: '用 Kimi 重新执行' });
     fireEvent.click(button);
     expect(screen.getByText(/消耗账号用量，可能产生费用/)).toBeTruthy();
+    expect(screen.getByText(/前置工单.*交付文件全文.*仅本项目/)).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/tasks/t1/attempts', expect.objectContaining({ method: 'POST' }));
     fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/tasks/t1/attempts', expect.objectContaining({ method: 'POST' })));
@@ -77,6 +78,7 @@ describe('task execution controls', () => {
     const button = await screen.findByRole('button', { name: '并行执行就绪任务' });
     fireEvent.click(button);
     expect(screen.getByText(/当前有 1 张工单显示就绪.*把内容发送给 Kimi/)).toBeTruthy();
+    expect(screen.getByText(/前置工单.*交付文件全文.*仅本项目/)).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' }));
     fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' })));

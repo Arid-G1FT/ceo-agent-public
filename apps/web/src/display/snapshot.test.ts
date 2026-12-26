@@ -23,7 +23,7 @@ it('projects verified nodes only; deduplicates and withholds private event paylo
 });
 
 it('never returns cached counters, agents or events for stale or denied state', () => {
-  for (const state of ['stale', 'denied', 'empty'] as const) {
+  for (const state of ['stale', 'denied', 'cancelled', 'empty'] as const) {
     expect(emptyDisplay(state)).toMatchObject({ state, agents: [], tasks: [], events: [], counts: null, usage: null });
   }
 });
@@ -165,7 +165,7 @@ it('uses only unambiguous project cursors, never sequence, other projects or dup
   expect(emptyDisplay('stale').latestCursor).toBeUndefined();
 });
 
-it('does not choose a recipient or fabricate a sender for a multi-order plan', () => {
+it('projects only the exact recipients and no invented sender for a multi-order plan', () => {
   const file = claimedFile('2026-12-22T12:00:00Z');
   const task = file.tasks[0];
   task.currentRun = undefined;
@@ -176,6 +176,12 @@ it('does not choose a recipient or fabricate a sender for a multi-order plan', (
   file.nodes.push({node_id:'lead',title:'Lead',runtime_profile:'project_manager'});
   const plan = add(file, 1, 'HOST_PLAN_VALIDATED', {task_ids:['t1','t2']});
   expect(projectDisplay(file).events[0].motion).toBeUndefined();
+  file.nodes.push({node_id:'n2',title:'Reviewer',runtime_profile:'independent_reviewer'});
+  file.tasks.push({...task, task_id:'t2', node_id:'n2'});
+  const batch = projectDisplay(file).events[0];
+  expect(batch).toMatchObject({motion:'dispatch',recipients:['n1','n2']});
+  expect(batch.node).toBeUndefined();
+  expect(batch.fromNode).toBeUndefined();
   plan.payload.task_ids = ['t1'];
   const item = projectDisplay(file).events[0];
   expect(item).toMatchObject({node:'n1',motion:'dispatch'});
@@ -205,6 +211,38 @@ it('binds a single implementation approval mapping to its exact order without ex
   approval.payload.task_ids = {build:'t1'};
   approval.payload.digest = 'wrong-approval';
   expect(projectDisplay(file).events[0].motion).toBeUndefined();
+
+  file.nodes.push({node_id:'n2',title:'Reviewer',runtime_profile:'independent_reviewer'});
+  file.tasks.push({...task, task_id:'t2', node_id:'n2', planning:{decision:'other-approval',version:1}});
+  approval.payload.task_ids = {'private-build-order':'t1','private-gate-order':'t2'};
+  approval.payload.digest = task.planning.decision;
+  expect(projectDisplay(file).events[0].motion).toBeUndefined();
+  file.tasks[1].planning!.decision = task.planning.decision;
+  const approved = projectDisplay(file);
+  expect(approved.events[0]).toMatchObject({motion:'dispatch',recipients:['n1','n2']});
+  expect(approved.events[0].fromNode).toBeUndefined();
+  expect(JSON.stringify(approved)).not.toMatch(/private-approval|private-build-order|private-gate-order/);
+});
+
+it('includes an assigned dependency gate in a batch without showing it as active',()=>{
+  const file=boardFile('DISPATCHED');
+  const task=file.tasks[0], board=file.draft!.board!;
+  Object.assign(task.order!, {attempt_id:undefined});
+  Object.assign(task,{status:'READY',currentRun:undefined,runs:[],planning:{decision:'private-plan',version:1}});
+  file.nodes.push({node_id:'n2',title:'Reviewer',runtime_profile:'independent_reviewer'});
+  board.roles['role-b']='Reviewer';
+  const gate={...task.order!,task_id:'t2',receiver:'role-b',phase:'DEPENDENCY',waiting_for:['t1']};
+  board.orders.push(gate);
+  file.tasks.push({...task,task_id:'t2',node_id:'n2',order:gate,dependencies:['t1']});
+  const step=(ref:string)=>({status:'RECORDED',reason:'fixture',ref});
+  board.receipt_trail={schema:1,project_id:'p1',iteration_id:null,intent:step('p1'),approval:step('approved'),
+    orders:['t1','t2'].map(task_id=>({task_id,attempt_id:null,steps:{dispatch:step(task_id)},first_gap:'claim'})),
+    owner_acceptance:{status:'UNVERIFIED',reason:'fixture'}};
+  add(file,2,'PLANNING_ACTIVATED',{decision:'private-plan'});
+  const result=projectDisplay(file);
+  expect(result.events[0]).toMatchObject({motion:'dispatch',recipients:['n1','n2']});
+  expect(result.tasks[1]).toMatchObject({status:'等待前面的工单',active:false});
+  expect(JSON.stringify(result)).not.toContain('private-plan');
 });
 
 function submittedFile() {
@@ -218,6 +256,24 @@ function submittedFile() {
     artifact_ids:run.artifact_ids, evidence_ids:run.evidence_ids, trace_id:'private-trace' });
   return file;
 }
+
+it('keeps both ordinary host receipts for a short job without reviving the ended claim',()=>{
+  const file=submittedFile();
+  file.tasks[0].currentRun!.lease_expires_at=file.checked;
+  const result=projectDisplay(file);
+  expect(result.events.map(e=>e.motion)).toEqual(['handoff','claim']);
+  expect(result.tasks[0]).toMatchObject({active:false,accepted:false,status:'等待复核'});
+  expect(result.counts?.active).toBe(0);
+  expect(JSON.stringify(result)).not.toMatch(/private-|host-claimant|\ba1\b/);
+  file.events[0].payload.evidence_ids=['unmatched'];
+  expect(projectDisplay(file).events.every(e=>!e.motion)).toBe(true);
+});
+
+it('clears the entire display projection when the project is cancelled',()=>{
+  const file=submittedFile();
+  file.project.status='CANCELLED';
+  expect(projectDisplay(file)).toEqual(emptyDisplay('cancelled'));
+});
 
 function quicklySubmittedBoardFile() {
   const file = submittedFile();
@@ -286,7 +342,7 @@ function deliveredFile() {
 it('requires a matching submission, independent verdict and exact completion before delivery', () => {
   const file = deliveredFile();
   const result = projectDisplay(file);
-  expect(result.events.map(e => e.motion)).toEqual(['deliver','review','handoff',undefined]);
+  expect(result.events.map(e => e.motion)).toEqual(['deliver','review','handoff','claim']);
   expect(JSON.stringify(result)).not.toMatch(/private-|host-claimant|\ba1\b/);
   for (const change of [
     (f:FileData) => { f.tasks[0].verifiedAcceptance = false; },

@@ -76,7 +76,7 @@
   .warroom-shell .project-select-wrap{flex:1 1 90px}
   .warroom-shell .project-select-wrap select{width:100%;max-width:none;font-size:13px}
   .warroom-shell .header-status{margin-left:0}
-  .warroom-shell .topbar .menu-button{display:block}
+  .warroom-shell .topbar .menu-button{display:block;order:4;min-height:44px;min-width:44px}
   .warroom-navigation{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(84px,1.4fr);gap:0}
   .warroom-nav-button{font-size:13px;gap:2px;padding:0 1px;min-height:44px}
   .warroom-nav-button[data-section=projects]{grid-column:span 2;margin:0}

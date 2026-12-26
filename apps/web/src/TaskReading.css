@@ -56,6 +56,9 @@
 .record-fields { margin: 0; }
 .record-fields > div { display: grid; grid-template-columns: minmax(75px, .5fr) minmax(0, 1fr); gap: 8px; padding: 4px 0; }
 .record-fields dd { min-width: 0; margin: 0; }
+.task-reading .decision-scope { padding: 10px 12px; margin-top: 12px; background: var(--panel-raised); }
+.task-reading .decision-scope dt { overflow-wrap: anywhere; color: var(--muted); }
+.task-reading .decision-scope dd { white-space: pre-wrap; }
 .record-details .hash-block { padding: 10px 0; }
 .record-alert { flex-wrap: wrap; }
 .record-alert p { margin: 0; }

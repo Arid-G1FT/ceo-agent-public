@@ -27,6 +27,7 @@ type Candidate = { candidate_id: string; title: string; status: string; proposed
 type Suite = { suite_id: string; name: string };
 type Evaluation = { run_id: string; status: string };
 type Collaboration = { collaboration_id: string; topic: string; status: string; participant_node_ids: string[]; conclusion_status?: string };
+type CollaborationRecord = { collaboration_id: string; project_id: string; initiator_task_id?: string };
 type Device = { device_id: string; name: string; platform: string; status: string; version: number };
 type Backup = { backup_id: string; status: string; size_bytes?: number; created_at?: string; last_restore_drill?: { status: string; rto_seconds_observed: number } };
 type SystemStatus = { execution_enabled: boolean; database: string; environment: string };
@@ -41,14 +42,14 @@ function displayStatus(value: string, labels: Record<string, string> = {}) {
   return label === value ? '状态待核对' : label;
 }
 
-function localTime(value: string | null | undefined) {
-  if (!value) return '';
+function localTime(value: string | number | null | undefined) {
+  if (value == null) return '';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
-function TechnicalDetails({ fields, children }: { fields?: readonly (readonly [string, ReactNode])[]; children?: ReactNode }) {
-  return <details className="workspace-technical">
+function TechnicalDetails({ fields, children, onClose }: { fields?: readonly (readonly [string, ReactNode])[]; children?: ReactNode; onClose?: () => void }) {
+  return <details className="workspace-technical" onToggle={onClose && (event => { if (!event.currentTarget.open) onClose(); })}>
     <summary>技术详情</summary>
     {fields && <dl>{fields.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd><code>{value}</code></dd></Fragment>)}</dl>}
     {children}
@@ -73,35 +74,77 @@ function Empty({ children }: { children: ReactNode }) {
 function Organization({ projectId }: { projectId: string }) {
   const nodes = useList<NodeRecord>('responsibilities', `/api/v1/projects/${projectId}/responsibilities`);
   const tasks = useList<TaskRecord>('workspace-tasks', `/api/v1/projects/${projectId}/tasks`);
-  if (nodes.isLoading || tasks.isLoading) return <Empty>正在读取团队分工与工单…</Empty>;
-  const availableNodes = nodes.data === undefined ? undefined : nodes.items;
-  const availableTasks = tasks.data === undefined ? undefined : tasks.items;
+  const availableNodes = nodes.isSuccess ? nodes.items : undefined;
+  const availableTasks = tasks.isSuccess ? tasks.items : undefined;
+  const hasRecords = Boolean(availableNodes?.length || availableTasks?.length);
+  const waiting = nodes.isPending || tasks.isPending;
+  const canDraw = hasRecords || (!waiting && (nodes.isSuccess || tasks.isSuccess));
   return <>
     <QueryError error={nodes.error} label="读取团队角色" />
     <QueryError error={tasks.error} label="读取工单" />
+    {nodes.isPending && <Empty>正在读取团队角色…</Empty>}
+    {tasks.isPending && <Empty>正在读取工单…</Empty>}
     {availableNodes?.length === 0 && availableTasks?.length === 0
       ? <Empty>这个项目还没有团队角色或工单。</Empty>
-      : (availableNodes || availableTasks) && <ResponsibilityMap nodes={availableNodes} tasks={availableTasks} />}
+      : canDraw && <ResponsibilityMap nodes={availableNodes} tasks={availableTasks} />}
   </>;
 }
 
+function OriginalCollaboration({ projectId, id, onSessionLost }: { projectId: string; id: string; onSessionLost: (error: ApiError) => void }) {
+  const record = useQuery({
+    queryKey: ['collaboration-record', projectId, id],
+    queryFn: async ({ signal }) => {
+      const data = await api<CollaborationRecord>(`/api/v1/collaborations/${encodeURIComponent(id)}`, { signal, cache: 'no-store' }).catch(error => {
+        if (!signal.aborted && error instanceof ApiError && error.status === 401) onSessionLost(error);
+        throw error;
+      });
+      if (data?.project_id !== projectId || data.collaboration_id !== id || data.initiator_task_id) {
+        throw new Error('记录与当前项目或议题不一致。');
+      }
+      return data;
+    },
+    gcTime: 0, staleTime: 0, retry: false,
+    refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
+  });
+  if (record.fetchStatus !== 'idle' || !record.isFetchedAfterMount) return <p role="status">正在读取协作原始记录…</p>;
+  if (record.isError) return <QueryError error={record.error} label="读取协作原始记录" />;
+  return record.isSuccess ? <pre className="workspace-original-record" tabIndex={0} aria-label="协作原始记录">{JSON.stringify(record.data, null, 2)}</pre> : null;
+}
+
+function CollaborationDetails({ item, projectId, onSessionLost }: { item: Collaboration; projectId: string; onSessionLost: (error: ApiError) => void }) {
+  const [read, setRead] = useState(0);
+  return <TechnicalDetails fields={[[ '议题编号', item.collaboration_id ], [ '议题状态', item.status ]]} onClose={() => setRead(0)}>
+    <button className="button secondary" type="button" onClick={() => setRead(previous => previous + 1)}>
+      {read ? '重新读取协作原始记录' : '打开协作原始记录'}
+    </button>
+    {read > 0 && <OriginalCollaboration key={read} projectId={projectId} id={item.collaboration_id} onSessionLost={onSessionLost} />}
+  </TechnicalDetails>;
+}
+
 function Collaborations({ projectId }: { projectId: string }) {
-  const collaborations = useList<Collaboration>('collaborations', `/api/v1/projects/${projectId}/collaborations`);
+  const [sessionError, setSessionError] = useState<ApiError>();
+  const path = `/api/v1/projects/${encodeURIComponent(projectId)}/collaborations`;
+  const collaborations = useQuery({
+    queryKey: ['collaborations', path],
+    queryFn: ({ signal }) => api<Collaboration[] | { items: Collaboration[] }>(path, { signal, cache: 'no-store' }),
+    gcTime: 0, retry: false,
+    refetchOnMount: 'always', refetchOnWindowFocus: 'always',
+  });
+  const items = !sessionError && collaborations.isFetchedAfterMount && collaborations.isSuccess ? asList(collaborations.data) : undefined;
   return <section className="panel workspace-panel">
     <div className="panel-heading"><h2>协作议题</h2></div>
     <QueryError error={collaborations.error} label="读取协作议题" />
-    {collaborations.isLoading && <Empty>正在读取协作议题…</Empty>}
-    {collaborations.isSuccess && !collaborations.items.length && <Empty>这个项目还没有协作议题。</Empty>}
-    {collaborations.items.length > 0 && <>
+    <QueryError error={sessionError} label="读取协作原始记录" />
+    {!items && !sessionError && !collaborations.isError && <Empty>正在读取协作议题…</Empty>}
+    {items?.length === 0 && <Empty>这个项目还没有协作议题。</Empty>}
+    {!!items?.length && <>
       <p className="workspace-guidance">这里显示登记的参与人数和议题状态。如需核对发言或结论，可在技术详情中打开协作原始记录。</p>
-      <ul className="record-list">{collaborations.items.map(item => <li key={item.collaboration_id}>
+      <ul className="record-list">{items.map(item => <li key={item.collaboration_id}>
         <div>
           <strong>{item.topic}</strong>
           <small>{item.participant_node_ids.length} 位参与者 · {displayStatus(item.status, { OPEN: '开放讨论', ESCALATED: '已提交裁决', RESOLVED: '已结题' })}</small>
           {item.status === 'RESOLVED' && <small>{item.conclusion_status === 'REVIEWED' ? '结论已有复核记录' : '结论待核验'}</small>}
-          <TechnicalDetails fields={[[ '议题编号', item.collaboration_id ], [ '议题状态', item.status ]]}>
-            <a href={`/api/v1/collaborations/${encodeURIComponent(item.collaboration_id)}`}>打开协作原始记录</a>
-          </TechnicalDetails>
+          <CollaborationDetails item={item} projectId={projectId} onSessionLost={setSessionError} />
         </div>
       </li>)}</ul>
     </>}
@@ -125,14 +168,18 @@ function Routines({ projectId }: { projectId: string }) {
     {routines.isLoading && <Empty>正在读取定时工作…</Empty>}
     {routines.isSuccess && !routines.items.length && <Empty>这个项目还没有定时工作。设置好工作和运行时间后，就可在此启用或运行。</Empty>}
     {routines.items.length > 0 && <ul className="record-list action-records">{routines.items.map(routine => {
+      const routineSchedules = schedules.isSuccess ? schedules.items.filter(item => item.routine_id === routine.routine_id) : [];
       // Manual runs use the most recently created schedule.
-      const schedule = schedules.items.filter(item => item.routine_id === routine.routine_id).at(-1);
-      const nextRun = localTime(schedule?.next_run_at);
+      const schedule = routineSchedules.at(-1);
+      const nextRun = routineSchedules.reduce((earliest, item) => {
+        const timestamp = item.enabled ? Date.parse(item.next_run_at ?? '') : NaN;
+        return Number.isFinite(timestamp) ? Math.min(earliest, timestamp) : earliest;
+      }, Infinity);
       return <li key={routine.routine_id}>
         <div>
           <strong>{routine.name}</strong>
           <small>{routine.enabled ? '已启用' : '未启用'} · {schedule ? '已设置运行时间' : schedules.isLoading ? '正在读取运行安排' : schedules.isError ? '运行安排读取失败' : '尚未设置运行时间'}</small>
-          {schedule?.enabled && nextRun && <small>下次运行 {nextRun}（此设备时间）</small>}
+          {Number.isFinite(nextRun) && <small>下次运行 <time dateTime={new Date(nextRun).toISOString()}>{localTime(nextRun)}</time>（此设备时间）</small>}
           <TechnicalDetails fields={[
             ['工作编号', routine.routine_id], ['记录版本', routine.version],
             ...(schedule ? [['排程编号', schedule.schedule_id], ['排程表达式', schedule.cron], ['排程时区', schedule.timezone]] as const : []),
