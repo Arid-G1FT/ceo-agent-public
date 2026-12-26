@@ -728,6 +728,22 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
         saved["receipt"] = receipt
         return saved
 
+    def announced_evidence(db, project_id, attempt_id, records):
+        # Only scan historical events when recovering detached legacy records.
+        by_id = {row["evidence_id"]: row for row in records}
+        cursor = 0
+        while True:
+            page = db.events(project_id, after=cursor)
+            for event in page["items"]:
+                if event["event_type"] != "EVIDENCE_ATTACHED":
+                    continue
+                payload = event["payload"]
+                if payload.get("attempt_id") == attempt_id and payload.get("evidence_id") in by_id:
+                    return by_id[payload["evidence_id"]]
+            if page["next_cursor"] >= page["latest_cursor"]:
+                return None
+            cursor = page["next_cursor"]
+
     @application.post("/api/v1/attempts/{attempt_id}/evidence", status_code=201)
     def attach_evidence(attempt_id: str, body: EvidenceInput):
         db = store()
@@ -743,7 +759,6 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
             for item in matches:
                 if item["evidence_id"] in attempt["evidence_ids"]:
                     return item
-            existing = matches[0] if matches else None
             artifact = host.get(db, "artifacts", body.artifact_id)
             if artifact["attempt_id"] != attempt_id:
                 raise HTTPException(409, "artifact belongs to another attempt")
@@ -751,29 +766,21 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
             if hashlib.sha256(content).hexdigest() != artifact["sha256"]:
                 raise HTTPException(409, "artifact hash does not match its immutable record")
             task = host.get(db, "tasks", attempt["task_id"])
-            if existing and existing["task_id"] != task["task_id"]:
+            if any(item["task_id"] != task["task_id"] for item in matches):
                 raise HTTPException(409, "evidence belongs to another task")
-            evidence = existing or db.insert("evidence", Evidence(
-                task_id=task["task_id"], attempt_id=attempt_id, **body.model_dump(),
-            ))
+            announced = announced_evidence(db, task["project_id"], attempt_id, matches) if matches else None
+            if matches:
+                evidence = announced or matches[0]
+            else:
+                evidence = db.insert("evidence", Evidence(
+                    task_id=task["task_id"], attempt_id=attempt_id, **body.model_dump(),
+                ))
             attempt["evidence_ids"].append(evidence["evidence_id"])
             db.put("attempts", attempt)
-            if existing:
-                # Earlier versions committed the row, link and event separately.
-                # Check the full history only when recovering a detached record.
-                cursor = 0
-                while True:
-                    page = db.events(task["project_id"], after=cursor)
-                    if any(event["event_type"] == "EVIDENCE_ATTACHED"
-                           and event["payload"].get("evidence_id") == evidence["evidence_id"]
-                           and event["payload"].get("attempt_id") == attempt_id for event in page["items"]):
-                        return evidence
-                    if page["next_cursor"] >= page["latest_cursor"]:
-                        break
-                    cursor = page["next_cursor"]
-            host.emit(db, task["project_id"], "EVIDENCE_ATTACHED", {
-                "evidence_id": evidence["evidence_id"], "attempt_id": attempt_id,
-            })
+            if not announced:
+                host.emit(db, task["project_id"], "EVIDENCE_ATTACHED", {
+                    "evidence_id": evidence["evidence_id"], "attempt_id": attempt_id,
+                })
             return evidence
 
     @application.post("/api/v1/attempts/{attempt_id}/reviews", status_code=201)

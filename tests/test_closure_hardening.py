@@ -189,6 +189,28 @@ def test_legacy_duplicate_keeps_the_linked_record(client):
     assert len(db.list("evidence", "attempt_id", attempt["attempt_id"])) == 2
 
 
+@pytest.mark.parametrize("published", [0, 1])
+def test_duplicate_detached_evidence_prefers_the_record_with_an_event(client, published):
+    project, task, attempt = project_with_attempt(client)
+    db = Store()
+    records = [
+        db.insert("evidence", Evidence(
+            task_id=task["task_id"], attempt_id=attempt["attempt_id"],
+            artifact_id=attempt["artifact_ids"][0], statement=statement,
+        )) for statement in ("before crash", "parallel request")
+    ]
+    selected = records[published]
+    db.event(project["project_id"], "EVIDENCE_ATTACHED", {
+        "evidence_id": selected["evidence_id"], "attempt_id": attempt["attempt_id"],
+    }, "published-once")
+    before = evidence_events(project["project_id"])
+    assert attach_evidence(client, attempt) == selected
+    assert attach_evidence(client, attempt) == selected
+    assert db.get("attempts", attempt["attempt_id"])["evidence_ids"] == [selected["evidence_id"]]
+    assert evidence_events(project["project_id"]) == before
+    assert len(db.list("evidence", "attempt_id", attempt["attempt_id"])) == 2
+
+
 def test_interrupted_attachment_restores_missing_event_once(client):
     project, task, attempt = project_with_attempt(client)
     db = Store()
