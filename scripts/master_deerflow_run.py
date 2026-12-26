@@ -7,6 +7,7 @@ import secrets
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -45,13 +46,39 @@ def gateway_config(directory, tool_round=False):
     }
 
 
+# configure_child replaces the process environment permanently. Track the
+# transition itself, since live gateway flags can already exist on entry.
+_child_generation = 0
+
+
+@contextmanager
 def kernel_api(directory):
     from fastapi.testclient import TestClient
-    os.environ.update(CEO_AGENT_DB=str(directory / "kernel.sqlite3"),
-                      CEO_AGENT_ARTIFACTS=str(directory / "artifacts"),
-                      CEO_AGENT_BACKUPS=str(directory / "backups"))
-    from services.control_plane.main import create_app
-    return TestClient(create_app(), base_url="http://127.0.0.1")
+
+    storage = {
+        "CEO_AGENT_DB_BACKEND": "sqlite",
+        "CEO_AGENT_DB": str(directory / "kernel.sqlite3"),
+        "CEO_AGENT_ARTIFACTS": str(directory / "artifacts"),
+        "CEO_AGENT_BACKUPS": str(directory / "backups"),
+        "CEO_AGENT_WORKSPACES": str(directory / "workspaces"),
+    }
+    existing_only = "CEO_AGENT_DB_EXISTING_ONLY"
+    generation = _child_generation
+    previous = {key: os.environ.get(key) for key in (*storage, existing_only)}
+    try:
+        os.environ.update(storage)
+        os.environ.pop(existing_only, None)
+        from services.control_plane.main import create_app
+
+        with TestClient(create_app(), base_url="http://127.0.0.1") as client:
+            yield client
+    finally:
+        if generation == _child_generation:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 def post(kernel, path, body):
@@ -106,9 +133,12 @@ def live_limits():
 
 def configure_child(directory, attempt_id):
     # The isolated process inherits the DeepSeek binding without inspecting its value.
+    global _child_generation
     limits = live_limits()
+    _child_generation += 1
     keep = {"SYSTEMROOT", "WINDIR", "PATH", "COMSPEC", "PATHEXT", "DEEPSEEK_API_KEY",
-            "CEO_AGENT_DB", "CEO_AGENT_ARTIFACTS", "CEO_AGENT_BACKUPS"}
+            "CEO_AGENT_DB_BACKEND", "CEO_AGENT_DB", "CEO_AGENT_ARTIFACTS", "CEO_AGENT_BACKUPS",
+            "CEO_AGENT_WORKSPACES"}
     for name in list(os.environ):
         if name.upper() not in keep:
             del os.environ[name]

@@ -26,11 +26,14 @@ if log.exists():
 env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
 temporary = directory / f"tmp-{args.name}"
 temporary.mkdir(exist_ok=False)
+env.pop("CEO_AGENT_DB_EXISTING_ONLY", None)
 env.update(TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary))
-env.update(CEO_AGENT_DB=str(directory / "test-default.sqlite3"),
-           CEO_AGENT_ARTIFACTS=str(directory / "test-artifacts"),
-           CEO_AGENT_LEDGER=str(directory / "test-ledger.json"),
-           CEO_AGENT_BACKUPS=str(directory / "test-backups"))
+env.update(CEO_AGENT_DB_BACKEND="sqlite",
+           CEO_AGENT_DB=str(temporary / "test-default.sqlite3"),
+           CEO_AGENT_ARTIFACTS=str(temporary / "test-artifacts"),
+           CEO_AGENT_LEDGER=str(temporary / "test-ledger.json"),
+           CEO_AGENT_BACKUPS=str(temporary / "test-backups"),
+           CEO_AGENT_WORKSPACES=str(temporary / "test-workspaces"))
 with log.open("w", encoding="utf-8") as output:
     output.write(json.dumps({"argv": command, "cwd": str(ROOT / args.cwd),
                              "started_at": datetime.now(timezone.utc).isoformat(),
