@@ -1,3 +1,4 @@
+import ResponsibilityMap, { type NodeRecord, type TaskRecord } from './ResponsibilityMap';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom';
@@ -15,7 +16,7 @@ const sections = [
 ] as const;
 
 const headings: Record<string, [string, string]> = {
-  organization: ['组织与责任', '查看真实责任节点、上下级关系和局部任务依赖。'],
+  organization: ['组织与责任', '选择角色查看工单，切换依赖图查看前置任务。'],
   collaboration: ['多角色协作', '议题、参与者与状态来自服务端；不生成模拟发言或虚假活动。'],
   routines: ['Routine 与定时', '手动运行沿用已保存的 Schedule；启用状态不会因查看页面而改变。'],
   memory: ['记忆与纠正', '按项目读取记忆，用户纠正生成新版本，旧版本保留并标记过期。'],
@@ -24,8 +25,6 @@ const headings: Record<string, [string, string]> = {
   settings: ['设备与系统安全', '管理当前浏览器会话、本地备份、隔离恢复演练和新执行安全闸。'],
 };
 
-type NodeRecord = { node_id: string; title?: string; role?: string; status: string; parent_node_id?: string | null; version: number };
-type TaskRecord = { task_id: string; title: string; status: string; dependencies?: string[] };
 type Routine = { routine_id: string; name: string; enabled: boolean; version: number };
 type Schedule = { schedule_id: string; routine_id: string; cron: string; timezone: string; enabled: boolean; next_run_at?: string | null };
 type Memory = { memory_id: string; statement: string; scope_type: string; verification_status: string; version: number };
@@ -52,16 +51,10 @@ function Empty({ children }: { children: React.ReactNode }) {
 function Organization({ projectId }: { projectId: string }) {
   const nodes = useList<NodeRecord>('responsibilities', `/api/v1/projects/${projectId}/responsibilities`);
   const tasks = useList<TaskRecord>('workspace-tasks', `/api/v1/projects/${projectId}/tasks`);
-  return <div className="workspace-grid">
-    <section className="panel workspace-panel"><div className="panel-heading"><div><span className="eyebrow">RESPONSIBILITY TREE</span><h2>责任层级</h2></div><span className="panel-count">{nodes.items.length.toString().padStart(2, '0')}</span></div>
-      <QueryError error={nodes.error} />
-      {nodes.isLoading ? <Empty>正在读取责任节点…</Empty> : nodes.items.length ? <ol className="record-list" aria-label="责任节点列表">{nodes.items.map((node) => <li key={node.node_id}><div><strong>{node.title || node.role || node.node_id}</strong><small>{node.role || '未命名角色'} · {node.status}</small></div><span>{node.parent_node_id ? `上级：${node.parent_node_id.slice(0, 8)}` : '根节点 · 无上级'}</span><code>{node.node_id.slice(0, 8)}</code></li>)}</ol> : <Empty>尚未生成责任节点。</Empty>}
-    </section>
-    <section className="panel workspace-panel"><div className="panel-heading"><div><span className="eyebrow">LOCAL DAG</span><h2>局部任务 DAG</h2></div><span className="panel-count">{tasks.items.length.toString().padStart(2, '0')}</span></div>
-      <QueryError error={tasks.error} />
-      {tasks.items.length ? <ol className="record-list" aria-label="局部任务 DAG">{tasks.items.map((task) => <li key={task.task_id}><div><strong>{task.title}</strong><small>{task.status}</small></div><span>{task.dependencies?.length ? `依赖 ${task.dependencies.map((id) => id.slice(0, 8)).join('、')}` : '无前置依赖'}</span></li>)}</ol> : <Empty>任务生成后，这里显示等效文字依赖图。</Empty>}
-    </section>
-  </div>;
+  if (nodes.error || tasks.error) return <QueryError error={nodes.error || tasks.error} />;
+  if (nodes.isLoading || tasks.isLoading) return <Empty>正在读取组织与工单…</Empty>;
+  if (!nodes.items.length && !tasks.items.length) return <Empty>尚未生成责任节点。</Empty>;
+  return <ResponsibilityMap key={projectId} nodes={nodes.items} tasks={tasks.items} />;
 }
 
 function Collaborations({ projectId }: { projectId: string }) {
@@ -190,8 +183,8 @@ export default function WorkspacePage() {
   const projectId = params.get('project') || '';
   const heading = headings[section];
   if (!heading) return <Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />;
-  return <div className="page workspace-page">
-    <div className="page-heading"><div><p className="eyebrow"><span>05</span>ADVANCED WORKSPACE</p><h1>{heading[0]}</h1><p className="page-description">{heading[1]}</p></div></div>
+  return <div className="page workspace-page" data-section={section}>
+    <div className="page-heading"><div><h1>{heading[0]}</h1><p className="page-description">{heading[1]}</p></div></div>
     <nav className="workspace-tabs" aria-label="高级工作台分区">{sections.map(([id, label, en]) => <NavLink key={id} to={`/workspace/${id}${projectId ? `?project=${projectId}` : ''}`} className={({ isActive }) => isActive ? 'active' : ''}><span>{label}</span><small>{en}</small></NavLink>)}</nav>
     {!projectId ? <Empty>请先选择一个项目；设备与系统状态仍由本地服务提供。</Empty> : <>
       {section === 'organization' && <Organization projectId={projectId} />}

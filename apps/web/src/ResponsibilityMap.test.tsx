@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import ResponsibilityMap from './ResponsibilityMap';
+import type { NodeRecord, TaskRecord } from './ResponsibilityMap';
+
+function role(id: string, title: string, parent_node_id?: string): NodeRecord {
+  return { node_id: id, title, parent_node_id, version: 1, status: 'ACTIVE' };
+}
+
+function order(id: string, title: string, node_id?: string, dependencies?: string[]): TaskRecord {
+  return { task_id: id, title, node_id, dependencies, status: 'READY' };
+}
+
+function links(container: HTMLElement) {
+  return Array.from(container.querySelectorAll('path[data-from]'), edge => [
+    edge.getAttribute('data-from'), edge.getAttribute('data-to'),
+  ]);
+}
+
+afterEach(cleanup);
+
+describe('responsibility map', () => {
+  it('keeps seven peer roles independent and opens the actual assigned order', () => {
+    const nodes = Array.from({ length: 7 }, (_, i) => role(`role-${i}`, `职责 ${i + 1}`));
+    const tasks = nodes.map((node, i) => order(`order-${i}`, `工单 ${i + 1}`, node.node_id));
+    const { container } = render(<ResponsibilityMap nodes={nodes} tasks={tasks} />);
+
+    const roster = screen.getByRole('list', { name: '责任节点列表' });
+    expect(within(roster).getAllByRole('button')).toHaveLength(7);
+    expect(within(roster).getAllByText('1 张工单')).toHaveLength(7);
+    expect(links(container)).toEqual([]);
+
+    fireEvent.click(within(roster).getByRole('button', { name: '职责 7' }));
+    const details = screen.getByRole('region', { name: '职责详情 · 职责 7' });
+    expect(within(details).getByText('根节点 · 无上级')).toBeTruthy();
+    fireEvent.click(within(details).getByRole('button', { name: /工单 7/ }));
+    expect(screen.getByRole('tab', { name: '工单依赖图', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '工单 7' })).toBe(document.activeElement);
+    expect(within(screen.getByRole('region', { name: '工单详情 · 工单 7' })).getByRole('button', { name: /职责 7/ })).toBeTruthy();
+  });
+
+  it('draws only recorded hierarchy and prerequisite edges, including links that skip a column', () => {
+    const nodes = [role('chief', '协调者'), role('worker', '执行者', 'chief'), role('reviewer', '复核者', 'unloaded')];
+    nodes[1].description = '汇总各角色提交的结果。';
+    const tasks = [order('one', '准备', 'chief'), order('two', '执行', 'worker', ['one']),
+      order('three', '复核', 'reviewer', ['one', 'two', 'absent'])];
+    const { container } = render(<ResponsibilityMap nodes={nodes} tasks={tasks} />);
+
+    expect(links(container)).toEqual([['chief', 'worker']]);
+    fireEvent.click(screen.getByRole('button', { name: '执行者' }));
+    expect(screen.getByText('汇总各角色提交的结果。')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '复核者' }));
+    expect(screen.getByText('上级记录缺失（unloaded）')).toBeTruthy();
+
+    const organizationTab = screen.getByRole('tab', { name: '组织图' });
+    organizationTab.focus();
+    fireEvent.keyDown(organizationTab, { key: 'ArrowRight' });
+    const taskTab = screen.getByRole('tab', { name: '工单依赖图', selected: true });
+    expect(taskTab).toBe(document.activeElement);
+    expect(links(container)).toEqual(expect.arrayContaining([['one', 'two'], ['two', 'three'], ['one', 'three']]));
+    expect(links(container)).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole('button', { name: '复核' }));
+    const details = screen.getByRole('region', { name: '工单详情 · 复核' });
+    expect(within(details).getByText('前置工单记录缺失（absent）')).toBeTruthy();
+    expect(within(details).getByRole('button', { name: /准备/ })).toBeTruthy();
+    expect(within(details).getByRole('button', { name: /执行/ })).toBeTruthy();
+
+    fireEvent.keyDown(taskTab, { key: 'Home' });
+    expect(screen.getByRole('tab', { name: '组织图', selected: true })).toBe(document.activeElement);
+    expect(screen.getByRole('button', { name: '复核者' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keeps self-links, cycles, and their downstream records accessible', () => {
+    const nodes = [role('a', '甲方职责', 'b'), role('b', '乙方职责', 'a'), role('self', '自关联', 'self')];
+    const tasks = [order('a', '甲方工单', 'a', ['b']), order('b', '乙方工单', 'b', ['a', 'a']),
+      order('next', '后续工单', 'absent-role', ['a'])];
+    const { container } = render(<ResponsibilityMap nodes={nodes} tasks={tasks} />);
+
+    expect(screen.getByText('检测到循环关系')).toBeTruthy();
+    expect(links(container)).toEqual(expect.arrayContaining([['a', 'b'], ['b', 'a'], ['self', 'self']]));
+    expect(links(container)).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+    expect(screen.getByText('检测到循环关系')).toBeTruthy();
+    expect(links(container)).toEqual(expect.arrayContaining([['a', 'b'], ['b', 'a'], ['a', 'next']]));
+    expect(links(container)).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: '后续工单' }));
+    const details = screen.getByRole('region', { name: '工单详情 · 后续工单' });
+    expect(within(details).getByText('责任角色记录缺失（absent-role）')).toBeTruthy();
+    expect(within(details).getByRole('button', { name: /甲方工单/ })).toBeTruthy();
+  });
+
+  it('clears task selection on project change and preserves full names in details', () => {
+    const longTitle = '发布协调与多团队交付的项目评估负责人'.repeat(8);
+    const nodes = [role('shared', '旧项目')];
+    const tasks = [order('shared', '旧工单', 'shared')];
+    const { rerender } = render(<ResponsibilityMap key="old" nodes={nodes} tasks={tasks} />);
+    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+
+    rerender(<ResponsibilityMap key="new" nodes={[role('shared', longTitle)]} tasks={[]} />);
+    expect(screen.getByRole('tab', { name: '组织图', selected: true })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: `职责详情 · ${longTitle}` })).toBeTruthy();
+    expect(screen.queryByText('旧工单')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+    expect(screen.getByText('尚未生成工单。')).toBeTruthy();
+  });
+});

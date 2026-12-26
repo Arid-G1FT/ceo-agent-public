@@ -7,7 +7,7 @@ import vendor from './cyberdaddy-v2.html?raw';
 import scriptUrl from './cyberdaddy-v2.js?url';
 import './display.css';
 import { available, href, token } from '../directory/model';
-import { destination, managerDestination, isTheme, useWarroomTheme, ThemeSelect, WarroomBrand, WarroomNavigation } from './WarroomShell';
+import { destination, managerDestination, WarroomBrand, WarroomNavigation } from './WarroomShell';
 
 type Detail = { kind: 'task' | 'agent' | 'event'; id: string };
 const readOnly = { networkMode:'always', retry:false, gcTime:0, refetchOnWindowFocus:false, refetchOnReconnect:false } as const;
@@ -21,8 +21,6 @@ const frameHtml = () => {
 export default function DisplayPage(){
   const [params,setParams] = useSearchParams();
   const navigate=useNavigate();
-  const {theme,choose}=useWarroomTheme();
-  const themeRef=useRef(theme);themeRef.current=theme;
   const queryClient=useQueryClient();
   const [paused,setPaused]=useState(()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches??false);
   const [speed,setSpeed]=useState(1);
@@ -81,7 +79,7 @@ export default function DisplayPage(){
     frame.current?.contentWindow?.postMessage({type:'ceo-display-speed',speed:speedRef.current},'*');
     frame.current?.contentWindow?.postMessage({type:'ceo-display-motion',paused:pauseRef.current},'*');
   }
-  useEffect(()=>{sendMotion();},[paused,speed,theme]);
+  useEffect(()=>{sendMotion();},[paused,speed]);
   useEffect(()=>{
     function sync(){setFull(!!document.fullscreenElement);}
     function escape(event:KeyboardEvent){if(event.key==='Escape'&&!dialog.current?.open)setWindowMode(false);}
@@ -99,8 +97,6 @@ export default function DisplayPage(){
       else await surface.current?.requestFullscreen();
     } catch {if(!document.fullscreenElement)setWindowMode(true);}
   }
-  function sendTheme(){frame.current?.contentWindow?.postMessage({type:'ceo-warroom-set-theme',theme:themeRef.current},'*');}
-  useEffect(()=>{sendTheme();},[theme]);
   function send(){
     frame.current?.contentWindow?.postMessage({type:'ceo-display-snapshot',snapshot:latest.current},'*');
   }
@@ -117,11 +113,10 @@ export default function DisplayPage(){
   useEffect(()=>{
     function receive(e:MessageEvent){
       if(e.source!==frame.current?.contentWindow||e.origin!=='null') return;
-      if(e.data?.type==='ceo-display-ready'){sendTheme();sendMotion();send();return;}
+      if(e.data?.type==='ceo-display-ready'){sendMotion();send();return;}
       if(e.data?.type==='ceo-display-motion-state'&&typeof e.data.paused==='boolean'){
         setPaused(e.data.paused);return;
       }
-      if(e.data?.type==='ceo-warroom-theme'&&isTheme(e.data.theme)){choose(e.data.theme);return;}
       // Fixed visual navigation only: no URLs, IDs, methods, payloads, or authority from the sandbox.
       if(e.data?.type==='ceo-warroom-route'){
         if(Object.keys(e.data).sort().join(',')!=='route,type')return;
@@ -181,18 +176,17 @@ export default function DisplayPage(){
       </div>
       <WarroomNavigation project={id}/>
       <div className="ceo-display-toolbar">
-        <ThemeSelect/>
         <button type="button" onClick={()=>void refresh()} disabled={list.isFetching||file.isFetching||rechecking}>{rechecking?'核实中…':'重新核实'}</button>
         <button type="button" onClick={()=>{setDetail(null);setDetailOpen(true);}} disabled={snapshot.state!=='fresh'}>全部记录</button>
-        {theme==='spider'&&<button type="button" aria-label="动画倍速" aria-pressed={speed===3} onClick={()=>setSpeed(speed===1?3:1)}>×{speed}</button>}
-        {theme==='spider'&&<button type="button" aria-pressed={paused} onClick={()=>setPaused(!paused)}>{paused?'继续动画':'暂停动画'}</button>}
+        <button type="button" aria-label="动画倍速" aria-pressed={speed===3} onClick={()=>setSpeed(speed===1?3:1)}>×{speed}</button>
+        <button type="button" aria-pressed={paused} onClick={()=>setPaused(!paused)}>{paused?'继续动画':'暂停动画'}</button>
         <button type="button" aria-pressed={full||windowMode} onClick={()=>void fullscreen()}>{full||windowMode?'退出全屏':'全屏'}</button>
       </div>
       {windowMode&&<span className="window-notice" role="note">浏览器未允许全屏，已铺满窗口</span>}
     </header>
     <output className={'ceo-display-source '+snapshot.state} role={snapshot.state==='denied'||snapshot.state==='stale'?'alert':'status'}>{status}</output>
     <iframe id="warroom-visual" key={JSON.stringify([id,snapshot.state==='denied'])} ref={frame} title="Cyber Daddy v2 Kernel read-only display"
-      srcDoc={frameHtml()} sandbox="allow-scripts" onLoad={()=>{sendTheme();sendMotion();send();}} className={'ceo-display-frame'+(theme==='spider'&&snapshot.agents.length<=5?' compact':'')}/>
+      srcDoc={frameHtml()} sandbox="allow-scripts" onLoad={()=>{sendMotion();send();}} className={'ceo-display-frame'+(snapshot.agents.length<=5?' compact':'')}/>
     <footer className="ceo-display-footer">赛博老爸 / Cyber Daddy · MIT v2.0.0　数据来自 Kernel　未知指标留空　暂停动画不影响项目执行</footer>
     {snapshot.state==='fresh'&&<details className="ceo-display-accessible" open={showList} onToggle={ev=>setShowList(ev.currentTarget.open)}><summary>可访问记录列表 · {snapshot.tasks.length} 个工单 / {snapshot.agents.length} 个职责</summary>
       <div><h2>职责</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'agent',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status}</button>)}</div>

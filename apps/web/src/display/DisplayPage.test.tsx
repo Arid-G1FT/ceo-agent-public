@@ -9,6 +9,7 @@ import { WarroomShell } from './WarroomShell';
 vi.mock('../office/records',()=>({readProjects:async()=>[],inaccessible:()=>false}));
 
 it('uses one command bar and one live drawing surface, with local motion controls',async()=>{
+  sessionStorage.setItem('ceo-warroom-theme','ops-dark');
   const client=new QueryClient();
   const view=render(<MemoryRouter initialEntries={['/workspace/display']}>
     <QueryClientProvider client={client}><WarroomShell><DisplayPage/></WarroomShell></QueryClientProvider>
@@ -16,6 +17,12 @@ it('uses one command bar and one live drawing surface, with local motion control
   const frame=screen.getByTitle('Cyber Daddy v2 Kernel read-only display') as HTMLIFrameElement;
   expect(screen.queryByRole('button',{name:/DEMO/})).toBeNull();
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(screen.queryByLabelText('工作台主题')).toBeNull();
+  expect(screen.queryByRole('link',{name:/办公室/})).toBeNull();
+  expect(screen.getByRole('link',{name:/组织与责任/})).toBeTruthy();
+  expect(frame.closest('.warroom-shell')?.getAttribute('data-warroom-theme')).toBe('spider');
+  expect(frame.srcdoc).not.toMatch(/host-ops|tpl-ops|data-series-pick|id="picker"/);
+  sessionStorage.removeItem('ceo-warroom-theme');
   expect(frame.srcdoc).toContain('data-mode="kernel"');
   expect(screen.getByRole('navigation',{name:'主导航'}).closest('header')).toBeTruthy();
   expect(screen.getByText('CEO Agent')).toBeTruthy();

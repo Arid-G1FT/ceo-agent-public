@@ -64,16 +64,27 @@ function fixture(page:Page, rosters:typeof rosterFixtures = []){
     return ()=>{taskGate=undefined;release();};
   }}));
 }
-test('actual workbench route renders original Spider and Ops, with safe project records and usable controls',async ({page})=>{
+test('the paper-white SPIDER shows safe project records and usable controls',async ({page})=>{
   const m=await fixture(page);const errors:string[]=[];
   page.on('pageerror',x=>errors.push(x.message));page.on('console',x=>{if(x.type()==='error'&&x.text().includes('ReferenceError'))errors.push(x.text());});
   await page.goto('/workspace/display?project=p1');
   const root=page.frameLocator('iframe');
   const spider=root.locator('#host-spider');
-  const theme=page.getByLabel('工作台主题');
+  await expectPaperWhite(page);
+  await expect(root.locator('.th-host')).toHaveCount(1);
+  await expect(root.locator('#host-ops, #tpl-ops')).toHaveCount(0);
+  await expect(spider).toHaveCSS('background-color','rgb(241, 236, 219)');
+  await expect(spider.locator('#sc')).toBeVisible();
   await expect(spider.locator('#cards')).toContainText('Verified Worker');
+  await expect(spider.locator('#cards [data-seat]')).toHaveCount(1);
   await expect(spider.locator('#cards [data-seat=n1] .tg')).toHaveText('CLAIMED');
   await expect(spider.locator('#feed li')).toHaveCount(1);
+  const receiptAnimation=spider.locator('#board[data-motion]');
+  await expect(receiptAnimation).toHaveCount(0);
+  const stats=spider.locator('#rvStats > div');
+  const active=stats.filter({hasText:'活动'}).locator('b');
+  await expect(stats.filter({hasText:'工单'}).locator('b')).toHaveText('1');
+  await expect(active).toHaveText('1');
   await expect(spider.locator('#outBig')).toHaveText('0');
   await expect(spider.locator('#kTok')).toHaveText('—');
   await expect(spider.locator('#kCost')).toHaveText('—');
@@ -81,7 +92,9 @@ test('actual workbench route renders original Spider and Ops, with safe project 
   await expect(order.locator('.str')).toHaveText('Build <hello> workflow');
   await expect(order.locator('.cm')).toHaveText('· 已领取 / 租约有效');
   expect(await spider.locator('#code hello').count()).toBe(0);
-  await expect(spider.locator('#cards')).not.toContainText('private-session');
+  for(const panel of ['#cards','#code','#feed']){
+    await expect(spider.locator(panel)).not.toContainText(/private-session|not-for-display/);
+  }
   const toolbar=page.locator('.warroom-route-header');
   const fullscreen=toolbar.getByRole('button',{name:'全屏',exact:true});
   const exitFullscreen=toolbar.getByRole('button',{name:'退出全屏',exact:true});
@@ -89,8 +102,14 @@ test('actual workbench route renders original Spider and Ops, with safe project 
   await expect(exitFullscreen.or(toolbar.getByRole('alert'))).toBeVisible();
   if(await exitFullscreen.isVisible()) await exitFullscreen.click();
   await expect(fullscreen).toBeVisible();
-  await toolbar.getByRole('button',{name:'暂停动画'}).click();
-  await expect(toolbar.getByRole('button',{name:'继续动画'})).toHaveAttribute('aria-pressed','true');
+  const pause=toolbar.getByRole('button',{name:'暂停动画'});
+  const resume=toolbar.getByRole('button',{name:'继续动画'});
+  await pause.click();
+  await expect(resume).toHaveAttribute('aria-pressed','true');
+  await resume.press('Enter');
+  await expect(pause).toHaveAttribute('aria-pressed','false');
+  await pause.press('Space');
+  await expect(resume).toHaveAttribute('aria-pressed','true');
   const speed=toolbar.getByRole('button',{name:'动画倍速'});
   await expect(speed).toHaveText('×1');
   await speed.click();
@@ -104,51 +123,59 @@ test('actual workbench route renders original Spider and Ops, with safe project 
   await page.getByRole('dialog').getByRole('button',{name:/Build/}).click();
   await expect(page.getByRole('dialog')).toContainText('t1');
   await page.getByRole('button',{name:'关闭',exact:true}).click();
-  await theme.selectOption('ops');
-  const ops=root.locator('#host-ops');
-  await expect(ops.locator('#s0')).toHaveText('1');await expect(ops.locator('#s1')).toHaveText('1');
-  await expect(ops.locator('#agents')).toContainText('Verified Worker');
-  await expect(ops.locator('#pcBox').locator('canvas')).toBeVisible();
-  await ops.locator('[data-m=project]').click(); await ops.locator('[data-m=rerun]').click();await ops.locator('[data-m=advect]').click();
-  await expect(ops).toHaveAttribute('data-theme','light');
-  await ops.locator('#theme').click();await expect(ops).toHaveAttribute('data-theme','dark');
-  await expect(theme).toHaveValue('ops-dark');
-  await expect(ops.locator('#pause')).toHaveAttribute('aria-pressed','true');
-  await ops.locator('#pause').click();await expect(ops.locator('#pause')).toHaveAttribute('aria-pressed','false');
-  await ops.locator('#pause').click();await expect(ops.locator('#pause')).toHaveAttribute('aria-pressed','true');
-  await ops.locator('#feed li[role=button]').click();await expect(page.getByRole('dialog')).toContainText('unique-claim');
-  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Kernel 真实记录'});
+  await spider.locator('#feed li[role=button]').press('Enter');
+  await expect(dialog).toContainText('unique-claim');
+  await expect(dialog).not.toContainText(/private-session|not-for-display/);
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  const records=page.locator('.ceo-display-accessible');
+  await records.locator('summary').press('Enter');
+  await records.getByRole('button',{name:/Build <hello> workflow/}).press('Space');
+  await expect(dialog).toContainText('t1');
+  await expect(dialog.getByRole('link',{name:'前往原授权入口'})).toHaveAttribute('href','/decisions?project=p1');
+  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await resume.click();
+  await expect(pause).toHaveAttribute('aria-pressed','false');
   for(const lease of [new Date(Date.now()-1000).toISOString(), undefined, 'not-a-date']){
     m.lease(lease);await page.getByRole('button',{name:'重新核实'}).click();
-    await expect(ops.locator('#s2')).toHaveText('0');
-    await expect(ops.locator('#code')).toContainText('领单记录 / 当前执行未核实');
-    await expect(ops.locator('#feed li')).toHaveCount(1);
-    await theme.selectOption('spider');
+    await expect(active).toHaveText('0');
+    await expect(order.locator('.cm')).toHaveText('· 领单记录 / 当前执行未核实');
+    await expect(spider.locator('#feed li[role=button]')).toHaveCount(1);
     await expect(spider.locator('#cards [data-seat=n1] .tg')).toHaveText('SEAT');
-    await expect(spider.locator('#code')).toContainText('当前执行未核实');
-    await theme.selectOption('ops');
   }
   m.lease(validLease);await page.getByRole('button',{name:'重新核实'}).click();
-  await expect(ops.locator('#s2')).toHaveText('1');
+  await expect(active).toHaveText('1');
+  await expect(spider.locator('#feed li[role=button]')).toHaveCount(1);
+  await expect(receiptAnimation).toHaveCount(0);
   m.done();await page.getByRole('button',{name:'重新核实'}).click();
-  await expect(ops.locator('#s4')).toHaveText('1');await expect(ops.locator('#s2')).toHaveText('0');
-  await expect(ops.locator('#feed li')).toHaveCount(2);
-  await theme.selectOption('spider');
+  await expect(active).toHaveText('0');
+  await expect(stats.filter({hasText:'已验收'}).locator('b')).toHaveText('1');
   await expect(spider.locator('#outBig')).toHaveText('1');
   await expect(order.locator('.str')).toHaveText('Build <hello> workflow');
   await expect(order.locator('.cm')).toHaveText('· 已验收');
   // Actual frame, no external assets or mutating calls, no synthetic traffic.
-  await expect(spider.locator('#feed li')).toHaveCount(2);
+  await expect(spider.locator('#feed li[role=button]')).toHaveCount(2);
+  await expect(spider.locator('#feedMeta')).toHaveText('2 条记录');
+  await expect(receiptAnimation).toHaveCount(0);
   expect(m.writes).toEqual([]);expect(m.outsides).toEqual([]);expect(errors).toEqual([]);
   await page.screenshot({path:'evidence/display-kernel-spider.png'});
-  await theme.selectOption('ops');
-  await expect(ops).toBeVisible();
-  await page.screenshot({path:'evidence/display-kernel-ops.png'});
-  await expect(ops.locator('#s0')).toHaveText('1');
+  await expect(stats.filter({hasText:'工单'}).locator('b')).toHaveText('1');
   await expect(page.getByRole('button',{name:/DEMO|^Kernel$/i})).toHaveCount(0);
-  await expect(ops.getByText(/\bDEMO\b|模拟数据|示例数据/i).filter({visible:true})).toHaveCount(0);
+  await expect(spider.getByText(/\bDEMO\b|模拟数据|示例数据/i).filter({visible:true})).toHaveCount(0);
   await expect(root.locator('#ceo-demo-watermark')).toHaveCount(0);
 });
+
+async function expectPaperWhite(page:Page){
+  const shell=page.locator('.warroom-shell');
+  await expect(shell).toHaveAttribute('data-warroom-theme','spider');
+  await expect(shell).toHaveCSS('background-color','rgb(241, 236, 219)');
+  await expect(shell).toHaveCSS('color-scheme','light');
+  await expect(page.getByLabel('工作台主题')).toHaveCount(0);
+  await expect(page.locator('.warroom-theme, a[href^="/workspace/office"]')).toHaveCount(0);
+  await expect(page.getByRole('link',{name:/办公室/})).toHaveCount(0);
+  await expect(page.getByText(/OPS 纸面|OPS 夜间/)).toHaveCount(0);
+}
 test('disconnect, denial and an empty project expose only current verified records on desktop and mobile',async({page})=>{
   const m=await fixture(page);
   await page.goto('/workspace/display?project=p1');const root=page.frameLocator('iframe');
@@ -169,14 +196,14 @@ test('disconnect, denial and an empty project expose only current verified recor
   await expect(spider.locator('#code .row[role=button]')).toHaveCount(0);
   await expect(spider.locator('#feed li[role=button]')).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});
-  await expect(page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'工作台',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'组织 · 组织与责任',exact:true})).toBeVisible();
   await expect(page.locator('iframe')).toBeVisible();
   await expect(page.getByText('无正式工单')).toHaveCount(1);
   await expect(page.locator('#main-content > header')).toHaveCount(1);
   await expect(page.getByRole('navigation',{name:'主导航'})).toHaveCount(1);
   await expect(spider.locator('header:visible')).toHaveCount(0);
   await expect(spider.getByRole('button',{name:/主题|全屏|暂停|×[13]/})).toHaveCount(0);
-  await expect(page.getByLabel('工作台主题')).toHaveCount(1);
+  await expectPaperWhite(page);
   await expect(page.getByRole('button',{name:/DEMO|^Kernel$/i})).toHaveCount(0);
   await expect(page.getByRole('status')).toContainText('Kernel 只读快照');
   await expect(spider.getByText(/DEMO|模拟数据|示例数据|模拟运行/i).filter({visible:true})).toHaveCount(0);
@@ -373,38 +400,55 @@ test('healthy background roster success while details GET waits keeps the open r
   expect(m.writes).toEqual([]);
 });
 
-test('canonical warroom navigation and original controls lead to real routes; theme follows direct links and mobile',async({page})=>{
+test('legacy URLs reach the paper-white warroom and project navigation opens real routes',async({page})=>{
   const m=await fixture(page);
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.addInitScript(()=>{
+    if(window===window.top)sessionStorage.setItem('ceo-warroom-theme','ops-dark');
+  });
   await page.goto('/?project=p1');
-  await expect(page).toHaveURL(/\/workspace\/display\?project=p1/);
+  await expect(page).toHaveURL(/\/workspace\/display\?project=p1$/);
   const frame=page.frameLocator('iframe');
+  const nav=page.getByRole('navigation',{name:'主导航'});
   await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
+  await expectPaperWhite(page);
+  await expect(nav.getByRole('link')).toHaveText(['作战室','组织','工单','决策','交付','对话','项目目录']);
+  await expect(nav.getByRole('link',{name:'作战室 · 作战大屏'})).toHaveAttribute('aria-current','page');
   await page.screenshot({path:'evidence/warroom-spider-desktop.png'});
+  await page.goto('/workspace/office?project=p2');
+  await expect(page).toHaveURL(/\/workspace\/display\?project=p2$/);
+  await expect(page.getByLabel('大屏项目')).toHaveValue('p2');
+  await expect(frame.locator('#host-spider #cards')).toContainText('暂无已登记职责');
+  await expectPaperWhite(page);
+  await page.getByLabel('大屏项目').selectOption('p1');
+  await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
   // Reject unauthenticated parent messages and untrusted destinations.
   await page.evaluate(()=>window.postMessage({type:'ceo-warroom-route',route:'decisions'},'*'));
-  await expect(page).toHaveURL(/\/workspace\/display/);
+  await expect(page).toHaveURL(/\/workspace\/display\?project=p1$/);
   await frame.locator('#host-spider [data-ceo-route=delivery]').first().click();
-  await expect(page).toHaveURL(/\/delivery\?project=p1/);
-  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','spider');
+  await expect(page).toHaveURL(/\/delivery\?project=p1$/);
+  await expectPaperWhite(page);
   await expect(page.getByRole('heading',{name:'可信交付',level:1})).toBeVisible();
   await page.screenshot({path:'evidence/warroom-delivery-desktop.png'});
-  await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:/作战大屏/}).click();
+  await nav.getByRole('link',{name:'作战室 · 作战大屏'}).click();
   await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
-  await page.getByLabel('工作台主题').selectOption('ops');
-  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops');
-  await expect(frame.locator('#host-ops #agents')).toContainText('Verified Worker');
-  await page.getByLabel('工作台主题').selectOption('ops-dark');
-  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops-dark');
-  await expect(frame.locator('#host-ops')).toHaveAttribute('data-theme','dark');
-  await frame.locator('#host-ops [data-ceo-route=decisions]').click();
-  await expect(page).toHaveURL(/\/decisions\?project=p1/);
-  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops-dark');
+  await nav.getByRole('link',{name:'组织 · 组织与责任'}).press('Enter');
+  await expect(page).toHaveURL(/\/workspace\/organization\?project=p1$/);
+  await expect(page.getByRole('heading',{name:'组织与责任',level:1})).toBeVisible();
+  await expect(page.getByRole('region',{name:'组织与工单关系'}).getByRole('button',{name:'Verified Worker',exact:true})).toBeVisible();
+  await expectPaperWhite(page);
+  await nav.getByRole('link',{name:'对话',exact:true}).click();
+  await expect(page).toHaveURL(/\/chat\?project=p1$/);
+  await expect(page.getByText('chief-of-staff',{exact:true})).toBeVisible();
+  await expectPaperWhite(page);
+  await nav.getByRole('link',{name:'决策 · 待我决策'}).click();
+  await expect(page).toHaveURL(/\/decisions\?project=p1$/);
   await expect(page.getByRole('heading',{name:'待我决策',level:1})).toBeVisible();
-  await page.goto('/decisions?project=p1');
-  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','ops-dark');
-  await page.getByLabel('工作台主题').selectOption('spider');
+  await expectPaperWhite(page);
   await page.setViewportSize({width:390,height:844});
-  await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','spider');
+  await page.goto('/decisions?project=p1');
+  await expectPaperWhite(page);
+  await expect(page.getByRole('heading',{name:'待我决策',level:1})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({path:'evidence/warroom-decisions-mobile.png'});
   // A stale project can't navigate from its historical frame; no automatic writes.
