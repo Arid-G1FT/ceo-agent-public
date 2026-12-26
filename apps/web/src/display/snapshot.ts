@@ -72,7 +72,16 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     if (at !== undefined && at <= checked && cursor && !ambiguous.has(cursor)) return cursor;
   }
   function eventTask(e: EventRecord) {
-    const { task_id, attempt_id, task_ids, decision } = e.payload;
+    const { task_id, attempt_id, task_ids, decision, digest } = e.payload;
+    if (e.event_type === 'WORKFLOW_IMPLEMENTATION_APPROVED' && task_ids && typeof task_ids === 'object' && !Array.isArray(task_ids)) {
+      // Continuation approvals map plan keys to persisted task IDs. Bind the
+      // single recipient to the approval that the Kernel saved on that task.
+      const ids = Object.values(task_ids);
+      if (ids.length !== 1 || typeof ids[0] !== 'string' || typeof digest !== 'string' || !digest) return;
+      const task = byTask.get(ids[0]);
+      if (task?.planning?.decision === digest) return task;
+      return;
+    }
     if (e.event_type === 'HOST_PLAN_VALIDATED' || e.event_type === 'WORKFLOW_IMPLEMENTATION_APPROVED') {
       // Never pick an arbitrary recipient for a batch.
       return Array.isArray(task_ids) && task_ids.length === 1 ? byTask.get(task_ids[0]) : undefined;
@@ -142,13 +151,29 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     const claim = claimOf(file, run), claimed = observed(claim);
     if (!claimed || (trail && !recorded('claim', run.attempt_id))) return;
     const current = display.get(t.task_id);
-    if (e === claim && current?.active && t.status === 'IN_PROGRESS') return 'claim';
-    if (cursor <= claimed) return;
-    if (e.event_type === 'WORKBENCH_UPDATED' && e.payload.operation === 'start'
+    const isClaim = e === claim;
+    const isStart = e.event_type === 'WORKBENCH_UPDATED' && e.payload.operation === 'start';
+    if (isClaim && current?.active && t.status === 'IN_PROGRESS') return 'claim';
+    if (!isClaim && cursor <= claimed) return;
+    if (isStart
         && t.status === 'IN_PROGRESS' && current?.workPhase === 'RUNNING' && (!trail || recorded('start', run.attempt_id))) return 'start';
     if (run.status !== 'SUBMITTED' || !run.artifact_ids?.length || !run.evidence_ids?.length) return;
     const submission = submissionOf(file, run), submitted = observed(submission);
     if (!submitted || submitted <= claimed || (trail && !recorded('submission', run.artifact_ids[0]))) return;
+    if (isClaim || isStart) {
+      // A completed chain can arrive between polls. Replay its observed events
+      // without promoting the submitted attempt to a current active lease.
+      if (!order || !['SUBMITTED','REWORK_REQUESTED','RETURNED','DONE'].includes(order.phase)
+          || !recorded('start', run.attempt_id)) return;
+      const starts = history.filter(r => r.event_type === 'WORKBENCH_UPDATED'
+        && r.payload.operation === 'start' && r.payload.attempt_id === run.attempt_id);
+      const start = starts.length === 1 ? starts[0] : undefined;
+      const started = observed(start);
+      if (!started || started <= claimed || started >= submitted) return;
+      if (isClaim) return 'claim';
+      if (e === start) return 'start';
+      return;
+    }
     if (e === submission) return 'handoff';
     const review = run.review;
     if (!review?.review_id || review.reviewer_type !== 'HOST_INDEPENDENT' || review.attempt_id !== run.attempt_id

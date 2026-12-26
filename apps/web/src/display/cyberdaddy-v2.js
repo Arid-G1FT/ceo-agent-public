@@ -1305,7 +1305,6 @@ function drawBlocks(c){
   }
   c.globalAlpha = 1; c.textBaseline = 'alphabetic';
 }
-const labelVal = k => (((k * 2654435761) >>> 0) % 360) + 20;
 function drawWheelMarks(c){
   const {cx, cy, R1, R2} = G, rot = wheelRot;
   const p = new Path2D(), s1 = 6 / R1, t1 = visAng(R1, 12);
@@ -1314,10 +1313,7 @@ function drawWheelMarks(c){
   const q = new Path2D(), s2 = 3.2 / R2, t2 = visAng(R2, 12);
   for (let k = Math.ceil((-t2 - rot) / s2), e = Math.floor((t2 - rot) / s2); k <= e; k++) { const a = k * s2 + rot, l = k % 10 === 0 ? 8 : 3, ca = Math.cos(a), sa = Math.sin(a); q.moveTo(cx + ca * (R2 - 1), cy + sa * (R2 - 1)); q.lineTo(cx + ca * (R2 - 1 - l), cy + sa * (R2 - 1 - l)); }
   c.globalAlpha = .55; c.lineWidth = .7; c.stroke(q);
-  const s3 = 40 / R2;
-  c.globalAlpha = 1; c.fillStyle = FT.dim; c.font = `6.5px ${MONO}`; c.textAlign = 'right'; c.textBaseline = 'middle';
-  for (let k = Math.ceil((-t2 - rot) / s3), e = Math.floor((t2 - rot) / s3); k <= e; k++) { c.save(); c.translate(cx, cy); c.rotate(k * s3 + rot); c.fillText(`${labelVal(k)}k`, R2 - 13, 0); c.restore(); }
-  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.globalAlpha = 1;
 }
 const BA = [.09, .17, .27, .4];
 function drawWheelStreaks(c, dt){
@@ -1553,7 +1549,11 @@ btnFull?.addEventListener('click', () => {
   } catch (e) { /* 部分窗口不允许全屏 */ }
 });
 document.addEventListener('fullscreenchange', () => { ceoTxt(btnFull,document.fullscreenElement ? '退出全屏' : '全屏'); });
-document.addEventListener('keydown', e => { if (host.hidden) return; if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); togglePause(); } });
+document.addEventListener('keydown', e => {
+  if (host.hidden) return;
+  if (e.key === 'Escape') parent.postMessage({type:'ceo-display-escape'},'*');
+  if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); togglePause(); }
+});
 
 if (CEO_LIVE) {
   const motions={

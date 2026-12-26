@@ -4,9 +4,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import DisplayPage from './DisplayPage';
-import { WarroomShell } from './WarroomShell';
+import { WarroomNavigation, WarroomShell } from './WarroomShell';
 
 vi.mock('../office/records',()=>({readProjects:async()=>[],inaccessible:()=>false}));
+
+it('names the pending count for keyboard and screen reader navigation',()=>{
+  const view=render(<MemoryRouter><WarroomNavigation pending={3}/></MemoryRouter>);
+  const decision=screen.getByRole('link',{name:/待我决策/});
+  const label=decision.getAttribute('aria-label');
+  view.unmount();
+  expect(label).toContain('3 条待决策');
+});
 
 it('uses one command bar and one live drawing surface, with local motion controls',async()=>{
   sessionStorage.setItem('ceo-warroom-theme','ops-dark');
@@ -32,6 +40,18 @@ it('uses one command bar and one live drawing surface, with local motion control
   expect(screen.getByRole('button',{name:'继续动画'}).getAttribute('aria-pressed')).toBe('true');
   expect(screen.getByRole('button',{name:'全部记录'}).hasAttribute('disabled')).toBe(true);
   await waitFor(()=>expect(screen.getByRole('status').textContent).toBe('暂无项目'));
+  fireEvent.click(screen.getByRole('button',{name:'全屏'}));
+  await screen.findByRole('button',{name:'退出全屏'});
+  const exit={type:'ceo-display-escape'};
+  fireEvent(window,new MessageEvent('message',{source:window,origin:'null',data:exit}));
+  expect(screen.getByRole('button',{name:'退出全屏'})).toBeTruthy();
+  fireEvent(window,new MessageEvent('message',{source:frame.contentWindow,origin:'null',data:exit}));
+  expect(screen.getByRole('button',{name:'全屏'})).toBeTruthy();
   view.unmount();
   client.clear();
+});
+
+it('keeps decorative wheel marks free of generated usage figures',async()=>{
+  const wheel=(await import('./cyberdaddy-v2.js?raw')).default;
+  expect(wheel.includes('labelVal(')).toBe(false);
 });

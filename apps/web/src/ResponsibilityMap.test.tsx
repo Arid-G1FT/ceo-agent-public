@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ResponsibilityMap from './ResponsibilityMap';
 import type { NodeRecord, TaskRecord } from './ResponsibilityMap';
+import WorkspacePage from './WorkspacePage';
 
 function role(id: string, title: string, parent_node_id?: string): NodeRecord {
   return { node_id: id, title, parent_node_id, version: 1, status: 'ACTIVE' };
@@ -18,7 +21,60 @@ function links(container: HTMLElement) {
   ]);
 }
 
-afterEach(cleanup);
+function renderOrganization(responses: { responsibilities: NodeRecord[] | string; tasks: TaskRecord[] | string }) {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const payload = url === '/api/v1/projects/test-project/responsibilities' ? responses.responsibilities : responses.tasks;
+    const error = typeof payload === 'string';
+    return new Response(JSON.stringify(error ? { detail: payload } : payload), {
+      status: error ? 503 : 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={['/workspace/organization?project=test-project']}>
+      <Routes><Route path="/workspace/:section" element={<WorkspacePage />} /></Routes>
+    </MemoryRouter>
+  </QueryClientProvider>);
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('organization workspace partial results', () => {
+  it('shows successful hierarchy data when the orders request fails', async () => {
+    const { container } = renderOrganization({
+      responsibilities: [role('chief', '协调者'), role('worker', '执行者', 'chief')],
+      tasks: '工单服务返回 503',
+    });
+    expect((await screen.findByRole('alert')).textContent).toContain('工单服务返回 503');
+    expect(await screen.findByRole('button', { name: '执行者' })).toBeTruthy();
+    expect(links(container)).toEqual([['chief', 'worker']]);
+    expect(screen.queryByText('0 张工单')).toBeNull();
+    expect(screen.queryByText('暂无负责工单')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+    expect(screen.queryByText('尚未生成工单。')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('工单服务返回 503');
+  });
+
+  it('shows successful dependency data when the responsibility request fails', async () => {
+    const { container } = renderOrganization({
+      responsibilities: '职责服务返回 503',
+      tasks: [order('prepare', '准备', 'chief'), order('deliver', '交付', 'worker', ['prepare'])],
+    });
+    expect((await screen.findByRole('alert')).textContent).toContain('职责服务返回 503');
+    expect(await screen.findByRole('button', { name: '交付' })).toBeTruthy();
+    expect(links(container)).toEqual([['prepare', 'deliver']]);
+    expect(screen.queryByText(/责任角色记录缺失/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: '组织图' }));
+    expect(screen.queryByText('尚未生成责任节点。')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('职责服务返回 503');
+  });
+});
 
 describe('responsibility map', () => {
   it('keeps seven peer roles independent and opens the actual assigned order', () => {
@@ -37,7 +93,29 @@ describe('responsibility map', () => {
     fireEvent.click(within(details).getByRole('button', { name: /工单 7/ }));
     expect(screen.getByRole('tab', { name: '工单依赖图', selected: true })).toBeTruthy();
     expect(screen.getByRole('button', { name: '工单 7' })).toBe(document.activeElement);
+    expect(within(screen.getByRole('region', { name: '工单详情 · 工单 7' })).getByText('已启用')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: '工单详情 · 工单 7' })).getByRole('button', { name: /职责 7/ })).toBeTruthy();
+  });
+
+  it('distinguishes missing prerequisite records from orders with no prerequisites in the overview', () => {
+    const { container } = render(<ResponsibilityMap nodes={[]} tasks={[
+      order('first', '独立工单'), order('second', '待核对工单', undefined, ['absent-order']),
+    ]} />);
+
+    expect(screen.queryByText('未记录前置依赖')).toBeNull();
+    expect(screen.getByText('有前置工单记录缺失')).toBeTruthy();
+    expect(links(container)).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '待核对工单' }));
+    expect(screen.getByText('前置工单记录缺失（absent-order）')).toBeTruthy();
+  });
+
+  it('distinguishes missing supervisors from roles with no supervisor in the overview', () => {
+    const { container } = render(<ResponsibilityMap nodes={[role('worker', '执行者', 'absent-supervisor')]} tasks={[]} />);
+
+    expect(screen.queryByText(/未记录上下级/)).toBeNull();
+    expect(screen.getByText('有上级记录缺失')).toBeTruthy();
+    expect(screen.getByText('上级记录缺失（absent-supervisor）')).toBeTruthy();
+    expect(links(container)).toEqual([]);
   });
 
   it('draws only recorded hierarchy and prerequisite edges, including links that skip a column', () => {

@@ -48,9 +48,10 @@ export function WarroomNavigation({project='',pending=0,open=true}:{project?:str
     {pages.map(([id,label,description,icon])=>{
       const path=destinations[id];
       const active=location.pathname===path||(id==='team'&&location.pathname.startsWith('/workspace/')&&![displayPath,destinations.projects].includes(location.pathname as never));
-      return <Link key={id} data-section={id} aria-label={label===description?label:label+' · '+description} to={destination(id,project)!} className={'warroom-nav-button'+(active?' active':'')} aria-current={active?'page':undefined}>
+      const title=label===description?label:label+' · '+description;
+      return <Link key={id} data-section={id} aria-label={id==='decisions'&&pending>0?title+'，'+pending+' 条待决策':title} to={destination(id,project)!} className={'warroom-nav-button'+(active?' active':'')} aria-current={active?'page':undefined}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round"><path d={icon}/></svg>
-        {label}{id==='decisions'&&pending>0&&<b aria-label={pending+' 条待决策'}>{pending}</b>}
+        {label}{id==='decisions'&&pending>0&&<b aria-hidden="true">{pending}</b>}
       </Link>;
     })}
   </nav>;

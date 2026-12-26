@@ -40,8 +40,8 @@ function useList<T>(key: string, path: string, enabled = true) {
   return { ...query, items: asList(query.data) };
 }
 
-function QueryError({ error }: { error: unknown }) {
-  return error ? <div className="inline-alert error" role="alert">{errorMessage(error)}</div> : null;
+function QueryError({ error, label }: { error: unknown; label?: string }) {
+  return error ? <div className="inline-alert error" role="alert">{label && `${label}读取失败。`}{errorMessage(error)}</div> : null;
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
@@ -51,10 +51,16 @@ function Empty({ children }: { children: React.ReactNode }) {
 function Organization({ projectId }: { projectId: string }) {
   const nodes = useList<NodeRecord>('responsibilities', `/api/v1/projects/${projectId}/responsibilities`);
   const tasks = useList<TaskRecord>('workspace-tasks', `/api/v1/projects/${projectId}/tasks`);
-  if (nodes.error || tasks.error) return <QueryError error={nodes.error || tasks.error} />;
   if (nodes.isLoading || tasks.isLoading) return <Empty>正在读取组织与工单…</Empty>;
-  if (!nodes.items.length && !tasks.items.length) return <Empty>尚未生成责任节点。</Empty>;
-  return <ResponsibilityMap key={projectId} nodes={nodes.items} tasks={tasks.items} />;
+  const availableNodes = nodes.data === undefined ? undefined : nodes.items;
+  const availableTasks = tasks.data === undefined ? undefined : tasks.items;
+  return <>
+    <QueryError error={nodes.error} label="责任节点" />
+    <QueryError error={tasks.error} label="工单" />
+    {availableNodes?.length === 0 && availableTasks?.length === 0
+      ? <Empty>尚未生成责任节点。</Empty>
+      : (availableNodes || availableTasks) && <ResponsibilityMap key={projectId} nodes={availableNodes} tasks={availableTasks} />}
+  </>;
 }
 
 function Collaborations({ projectId }: { projectId: string }) {

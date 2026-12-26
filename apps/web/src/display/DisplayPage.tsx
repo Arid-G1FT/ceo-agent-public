@@ -113,6 +113,10 @@ export default function DisplayPage(){
   useEffect(()=>{
     function receive(e:MessageEvent){
       if(e.source!==frame.current?.contentWindow||e.origin!=='null') return;
+      if(e.data?.type==='ceo-display-escape'){
+        if(!dialog.current?.open)setWindowMode(false);
+        return;
+      }
       if(e.data?.type==='ceo-display-ready'){sendMotion();send();return;}
       if(e.data?.type==='ceo-display-motion-state'&&typeof e.data.paused==='boolean'){
         setPaused(e.data.paused);return;

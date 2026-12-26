@@ -164,6 +164,31 @@ it('does not choose a recipient or fabricate a sender for a multi-order plan', (
   expect(item.fromNode).toBeUndefined();
 });
 
+it('binds a single implementation approval mapping to its exact order without exposing the mapping', () => {
+  const file = claimedFile('2026-12-22T12:00:00Z');
+  const task = file.tasks[0];
+  task.currentRun = undefined;
+  task.runs = [];
+  task.status = 'READY';
+  task.planning = {decision:'private-approval',version:1};
+  file.events = [];
+  const approval = add(file, 1, 'WORKFLOW_IMPLEMENTATION_APPROVED', {
+    digest:task.planning.decision, task_ids:{'private-order-key':'t1'},
+  });
+  const snapshot = projectDisplay(file);
+  expect(snapshot.events[0]).toMatchObject({node:'n1',motion:'dispatch'});
+  expect(snapshot.events[0].fromNode).toBeUndefined();
+  expect(JSON.stringify(snapshot)).not.toMatch(/private-approval|private-order-key/);
+
+  for (const task_ids of [null, {}, {build:1}, {build:'outside'}, {build:'t1',test:'outside'}, {build:'t1',test:'t1'}]) {
+    approval.payload.task_ids = task_ids;
+    expect(projectDisplay(file).events[0].motion).toBeUndefined();
+  }
+  approval.payload.task_ids = {build:'t1'};
+  approval.payload.digest = 'wrong-approval';
+  expect(projectDisplay(file).events[0].motion).toBeUndefined();
+});
+
 function submittedFile() {
   const file = claimedFile('2026-12-22T12:00:00Z');
   const task = file.tasks[0], run = task.currentRun!;
@@ -175,6 +200,57 @@ function submittedFile() {
     artifact_ids:run.artifact_ids, evidence_ids:run.evidence_ids, trace_id:'private-trace' });
   return file;
 }
+
+function quicklySubmittedBoardFile() {
+  const file = submittedFile();
+  const task = file.tasks[0], run = task.currentRun!;
+  run.lease_expires_at = '2026-12-22T10:59:50Z';
+  file.project.engineering = true;
+  file.draft = boardFile('SUBMITTED').draft;
+  const board = file.draft!.board!;
+  task.order = board.orders[0];
+  task.order.deliveries = run.artifact_ids!;
+  const submission = file.events.shift()!;
+  submission.event_id = 'event-3';
+  submission.cursor = 3;
+  submission.created_at = '2026-12-22T10:59:40Z';
+  const start = add(file, 2, 'WORKBENCH_UPDATED', {operation:'start',attempt_id:run.attempt_id});
+  start.created_at = '2026-12-22T10:59:20Z';
+  file.events.unshift(submission);
+  const step = (ref:string) => ({ status:'RECORDED', reason:'fixture', ref });
+  board.receipt_trail = { schema:1, project_id:'p1', iteration_id:null, intent:step('p1'), approval:step('approved'),
+    orders:[{ task_id:'t1', attempt_id:'a1', steps:{ dispatch:step('t1'), claim:step('a1'),
+      start:step('a1'), submission:step('private-artifact') }, first_gap:null }], owner_acceptance:{status:'UNVERIFIED',reason:'fixture'} };
+  return {file, start, submission};
+}
+
+it('keeps confirmed claim and start motions when the same board attempt has already submitted', () => {
+  const {file} = quicklySubmittedBoardFile();
+  const snapshot = projectDisplay(file);
+  expect(snapshot.events.map(e=>e.motion)).toEqual(['handoff','start','claim']);
+  expect(snapshot.tasks[0]).toMatchObject({status:'待独立复核',active:false});
+  expect(snapshot.tasks[0].workPhase).toBeUndefined();
+  expect(snapshot.agents[0].active).toBe(false);
+  expect(snapshot.counts?.active).toBe(0);
+  expect(JSON.stringify(snapshot)).not.toMatch(/private-|host-claimant|\ba1\b/);
+});
+
+it('withholds historical claim and start when the completed receipt chain is incomplete or mismatched', () => {
+  for (const invalidate of [
+    ({file, start}:ReturnType<typeof quicklySubmittedBoardFile>) => { file.events = file.events.filter(e=>e!==start); },
+    ({start}:ReturnType<typeof quicklySubmittedBoardFile>) => { start.created_at = '2026-12-22T10:59:20'; },
+    ({start}:ReturnType<typeof quicklySubmittedBoardFile>) => { start.payload.attempt_id = 'other-attempt'; },
+    ({start}:ReturnType<typeof quicklySubmittedBoardFile>) => { start.cursor = 4; },
+    ({submission}:ReturnType<typeof quicklySubmittedBoardFile>) => { submission.payload.evidence_ids = ['other-proof']; },
+    ({file}:ReturnType<typeof quicklySubmittedBoardFile>) => { file.draft!.board!.receipt_trail!.orders[0].steps.start.status = 'CONFLICT'; },
+  ]) {
+    const fixture = quicklySubmittedBoardFile();
+    invalidate(fixture);
+    const snapshot = projectDisplay(fixture.file);
+    expect(snapshot.events.some(e=>e.motion==='claim'||e.motion==='start')).toBe(false);
+    expect(snapshot.counts?.active).toBe(0);
+  }
+});
 
 function deliveredFile() {
   const file = submittedFile();
