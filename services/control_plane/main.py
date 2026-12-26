@@ -730,27 +730,37 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
 
     @application.post("/api/v1/attempts/{attempt_id}/evidence", status_code=201)
     def attach_evidence(attempt_id: str, body: EvidenceInput):
-        attempt = get("attempts", attempt_id)
-        existing = next((
-            item for item in store().list("evidence", "attempt_id", attempt_id)
-            if item["artifact_id"] == body.artifact_id
-        ), None)
-        if existing:
-            return existing
-        artifact = get("artifacts", body.artifact_id)
-        if artifact["attempt_id"] != attempt_id:
-            raise HTTPException(409, "artifact belongs to another attempt")
-        content = Path(artifact["storage_path"]).read_bytes()
-        if hashlib.sha256(content).hexdigest() != artifact["sha256"]:
-            raise HTTPException(409, "artifact hash does not match its immutable record")
-        task = get("tasks", attempt["task_id"])
-        evidence = store().insert("evidence", Evidence(
-            task_id=task["task_id"], attempt_id=attempt_id, **body.model_dump(),
-        ))
-        attempt["evidence_ids"].append(evidence["evidence_id"])
-        store().put("attempts", attempt)
-        emit(task["project_id"], "EVIDENCE_ATTACHED", {"evidence_id": evidence["evidence_id"], "attempt_id": attempt_id})
-        return evidence
+        db = store()
+        with db.transaction():
+            # Serialize the lookup, the attachment and its event as one command.
+            host.locked(db)
+            attempt = host.get(db, "attempts", attempt_id)
+            existing = next((
+                item for item in db.list("evidence", "attempt_id", attempt_id)
+                if item["artifact_id"] == body.artifact_id
+            ), None)
+            if existing and existing["evidence_id"] in attempt["evidence_ids"]:
+                return existing
+            artifact = host.get(db, "artifacts", body.artifact_id)
+            if artifact["attempt_id"] != attempt_id:
+                raise HTTPException(409, "artifact belongs to another attempt")
+            content = Path(artifact["storage_path"]).read_bytes()
+            if hashlib.sha256(content).hexdigest() != artifact["sha256"]:
+                raise HTTPException(409, "artifact hash does not match its immutable record")
+            task = host.get(db, "tasks", attempt["task_id"])
+            if existing and existing["task_id"] != task["task_id"]:
+                raise HTTPException(409, "evidence belongs to another task")
+            evidence = existing or db.insert("evidence", Evidence(
+                task_id=task["task_id"], attempt_id=attempt_id, **body.model_dump(),
+            ))
+            attempt["evidence_ids"].append(evidence["evidence_id"])
+            db.put("attempts", attempt)
+            # Restore a missing legacy link without duplicating its original event.
+            if not existing:
+                host.emit(db, task["project_id"], "EVIDENCE_ATTACHED", {
+                    "evidence_id": evidence["evidence_id"], "attempt_id": attempt_id,
+                })
+            return evidence
 
     @application.post("/api/v1/attempts/{attempt_id}/reviews", status_code=201)
     def submit_review(attempt_id: str, body: ReviewInput):
