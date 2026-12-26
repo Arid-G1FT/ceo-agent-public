@@ -49,6 +49,50 @@ function renderApp() {
 afterEach(cleanup);
 
 describe('task execution controls', () => {
+  it('explains the plan sizes and that planning does not execute work', async () => {
+    installMock(attempt, []);
+    renderApp();
+    const simple = await screen.findByRole('button', { name: '生成最小计划' });
+    const multi = screen.getByRole('button', { name: '生成多角色计划' });
+    const actions = simple.closest('.heading-actions')!;
+    expect(actions.contains(multi)).toBe(true);
+    expect(actions.textContent).toMatch(/1\s*张工单/);
+    expect(actions.textContent).toMatch(/3\s*张工单/);
+    expect(actions.textContent).toMatch(/先.*研究.*汇总/);
+    expect(actions.textContent).toMatch(/不.*执行/);
+  });
+
+  it('keeps each execution source visible in history and follows the selected record', async () => {
+    const runs = [
+      { ...attempt, attempt_id: 'a1', execution_round_seq: 1, provider: 'fake' },
+      { ...attempt, attempt_id: 'a2', execution_round_seq: 2, provider: 'kimi' },
+      { ...attempt, attempt_id: 'a3', execution_round_seq: 3, provider: 'host' },
+      { ...attempt, attempt_id: 'a4', execution_round_seq: 4, provider: 'other' },
+      { ...attempt, attempt_id: 'a5', execution_round_seq: 5, provider: undefined },
+    ];
+    installMock(attempt, [{ ...task, status: 'UNVERIFIED', attempts: runs }]);
+    renderApp();
+    const current = await screen.findByRole('region', { name: '本次执行' });
+    await waitFor(() => expect(current.textContent).toContain('第 5 次执行'));
+    expect(current.textContent).toContain('来源未知');
+    fireEvent.click(screen.getByText('查看以往执行'));
+    const history = screen.getByText('查看以往执行').closest('details')!;
+    const labels = ['模拟执行', 'Kimi 执行', '团队执行', '来源未知', '来源未知'];
+    const buttons = history.querySelectorAll('ol button');
+    expect(buttons).toHaveLength(5);
+    labels.forEach((label, index) => {
+      expect(buttons[index].textContent).toContain(label);
+      fireEvent.click(buttons[index]);
+      expect(current.textContent).toContain(label);
+    });
+  });
+
+  it('explains simulation before execution', async () => {
+    installMock(attempt, [task]);
+    renderApp();
+    const button = await screen.findByRole('button', { name: '模拟执行' });
+    expect(button.parentElement?.textContent).toMatch(/模拟.*不.*调用\s*Kimi/);
+  });
   it('requests a local multi-role DAG for a complex goal', async () => {
     const fetchMock = installMock(attempt, []);
     renderApp();

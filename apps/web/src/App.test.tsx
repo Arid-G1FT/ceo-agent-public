@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App';
@@ -39,6 +39,69 @@ describe('four console entries', () => {
   ])('renders %s without static business records', async (path, heading) => {
     renderApp(path);
     expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeTruthy();
+  });
+});
+
+describe('first project name', () => {
+  it.each([
+    ['整理风险清单。然后列出待决事项。', '整理风险清单'],
+    ['整理资料。', '整理资料'],
+    ['校对 README.en.md 和 v2.3.1。再提交。', '校对 README.en.md 和 v2.3.1'],
+    ['Check v1.7.2 notes. Provide an update.', 'Check v1.7.2 notes'],
+    ['对照收据\n整理差异', '对照收据'],
+    ['甲'.repeat(38) + '👩‍💻' + '甲乙丙', '甲'.repeat(38) + '👩‍💻…'],
+    ['A'.repeat(42) + '.md', 'A'.repeat(39) + '…'],
+  ])('previews and submits the first sentence while preserving the goal', async (goal, title) => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/projects' && init?.method === 'POST') return Promise.resolve(Response.json({ project_id: 'new', title, goal }));
+      return defaultFetch(input);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderApp('/projects/new');
+    fireEvent.change(screen.getByLabelText(/目标/), { target: { value: goal } });
+    const form = screen.getByLabelText('项目名称').closest('form')!;
+    expect(form.textContent).toContain(title);
+    fireEvent.click(screen.getByRole('button', { name: /创建项目/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/v1/projects' && init?.method === 'POST');
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ title, goal });
+  });
+
+  it('shortens a long default without splitting emoji and submits the preview', async () => {
+    const goal = '甲'.repeat(39) + '😀' + '乙'.repeat(10);
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/projects' && init?.method === 'POST') return Promise.resolve(Response.json({ project_id: 'new', goal }));
+      return defaultFetch(input);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderApp('/projects/new');
+    fireEvent.change(screen.getByLabelText(/目标/), { target: { value: goal } });
+    const form = screen.getByLabelText('项目名称').closest('form')!;
+    const preview = form.textContent;
+    fireEvent.click(screen.getByRole('button', { name: /创建项目/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/v1/projects' && init?.method === 'POST');
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body.goal).toBe(goal);
+    expect(body.title).toMatch(/(?:…|\.\.\.)$/);
+    expect(Array.from(body.title).length).toBeLessThanOrEqual(40);
+    expect(body.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    expect(preview).toContain(body.title);
+  });
+
+  it('keeps a user-supplied name and the full goal', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/projects' && init?.method === 'POST') return Promise.resolve(Response.json({ project_id: 'new' }));
+      return defaultFetch(input);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderApp('/projects/new');
+    fireEvent.change(screen.getByLabelText(/目标/), { target: { value: '第一句。完整目标。' } });
+    fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: '自选项目名' } });
+    fireEvent.click(screen.getByRole('button', { name: /创建项目/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/v1/projects' && init?.method === 'POST');
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ title: '自选项目名', goal: '第一句。完整目标。' });
   });
 });
 

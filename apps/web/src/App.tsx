@@ -16,6 +16,40 @@ import './TaskReading.css';
 import { WarroomBrand, WarroomNavigation, WarroomShell, displayPath } from './display/WarroomShell';
 const Display = lazy(() => import('./display/DisplayPage'));
 
+function defaultProjectTitle(goal: string) {
+  const text = goal.trim();
+  if (!text) return '';
+  // A period inside a version or filename is not a sentence boundary.
+  const boundary = text.search(/[。！？!?\r\n]|\.(?=\s|$)/u);
+  const sentence = (boundary < 0 ? text : text.slice(0, boundary)).trim() || text;
+  if (sentence.length <= 40) return sentence;
+  // Keep emoji sequences intact on browsers with grapheme support.
+  if (typeof Intl.Segmenter !== 'function') return Array.from(sentence).length <= 40 ? sentence : '新项目';
+  const characters: string[] = [];
+  for (const { segment } of new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(sentence)) {
+    characters.push(segment);
+    if (characters.length > 40) break;
+  }
+  if (characters.length <= 40) return sentence;
+  let prefix = characters.slice(0, 39).join('');
+  // Keep dotted names and versions whole when the length limit crosses one.
+  for (const match of sentence.matchAll(/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/g)) {
+    const start = match.index ?? 0;
+    if (start > 0 && start < prefix.length && start + match[0].length > prefix.length) {
+      prefix = sentence.slice(0, start);
+      break;
+    }
+  }
+  return prefix.trimEnd() + '…';
+}
+
+function executionSource(provider?: string) {
+  if (provider === 'fake') return '模拟执行';
+  if (provider === 'kimi') return 'Kimi 执行';
+  if (provider === 'host') return '团队执行';
+  return '来源未知';
+}
+
 
 const statusLabels: Record<string, string> = {
   DRAFT: '草稿', PLANNING: '规划中', ACTIVE: '活跃', PAUSED: '已暂停', COMPLETED: '已完成', CANCELLED: '已取消',
@@ -264,8 +298,9 @@ function ChatPage({ projectId, projects, projectsLoading }: { projectId: string;
   const [constraints, setConstraints] = useState('');
   const [deliverables, setDeliverables] = useState('');
   const [notice, setNotice] = useState('');
+  const defaultTitle = title.trim() ? '' : defaultProjectTitle(goal);
   const createProject = useMutation({
-    mutationFn: () => api<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify({ title: title.trim() || goal.trim().slice(0, 40), goal: goal.trim(), constraints: constraints.split('\n').map((s) => s.trim()).filter(Boolean), expected_deliverables: deliverables.split('\n').map((s) => s.trim()).filter(Boolean) }) }),
+    mutationFn: () => api<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify({ title: title.trim() || defaultTitle, goal: goal.trim(), constraints: constraints.split('\n').map((s) => s.trim()).filter(Boolean), expected_deliverables: deliverables.split('\n').map((s) => s.trim()).filter(Boolean) }) }),
     onSuccess: async (project) => {
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
       setNotice('项目已由本地服务创建。');
@@ -288,7 +323,7 @@ function ChatPage({ projectId, projects, projectsLoading }: { projectId: string;
         <p className="field-help" id="goal-help">创建项目后，可以再生成计划。外部操作、使用付费服务等仍需单独确认。</p>
         <div className="form-section-heading compact"><div><h2>补充限制和交付要求</h2><p>可选。每行一条，便于后续核对。</p></div></div>
         <div className="field-grid">
-          <div><label className="field-label" htmlFor="project-title">项目名称</label><input id="project-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="默认取目标开头" /></div>
+          <div><label className="field-label" htmlFor="project-title">项目名称</label><input id="project-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="可填写简短名称" aria-describedby="title-help" /><p className="field-help" id="title-help" style={{ overflowWrap: 'anywhere' }}>{defaultTitle ? <>留空将使用「{defaultTitle}」</> : '可选。留空时根据目标生成名称。'}</p></div>
           <div><label className="field-label" htmlFor="constraints">约束条件</label><textarea id="constraints" value={constraints} onChange={(e) => setConstraints(e.target.value)} placeholder={'例如：不访问外部账号\n例如：预算不超过…'} rows={3} /></div>
           <div><label className="field-label" htmlFor="deliverables">期望交付物</label><textarea id="deliverables" value={deliverables} onChange={(e) => setDeliverables(e.target.value)} placeholder={'例如：项目简报\n例如：风险清单'} rows={3} /></div>
         </div>
@@ -345,10 +380,13 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
     <PageHeading title={project?.title || '项目简报'} description={project?.goal || '在这里看各张工单的进度和接下来需要做什么。'} action={
       <div className="heading-actions">
         <div className="heading-meta"><Status value={project?.status} /><span>更新于 {formatDate(project?.updated_at)}</span></div>
-        {!tasks.length && tasksQuery.isSuccess && <>
-          <button className="button secondary" disabled={plan.isPending} onClick={() => plan.mutate(false)}>{plan.isPending ? '正在规划…' : '生成最小计划'}</button>
-          <button className="button primary" disabled={plan.isPending} onClick={() => plan.mutate(true)}>{plan.isPending ? '正在规划…' : '生成多角色计划'}</button>
-        </>}
+        {!tasks.length && tasksQuery.isSuccess && <div className="plan-options">
+          <button className="button secondary" disabled={plan.isPending} aria-describedby="simple-plan" onClick={() => plan.mutate(false)}>{plan.isPending ? '正在规划…' : '生成最小计划'}</button>
+          <p id="simple-plan">生成 1 张工单，直接处理目标。</p>
+          <button className="button primary" disabled={plan.isPending} aria-describedby="team-plan" onClick={() => plan.mutate(true)}>{plan.isPending ? '正在规划…' : '生成多角色计划'}</button>
+          <p id="team-plan">生成 3 张工单。先分别研究目标与方案，再汇总。</p>
+          <p className="plan-note">生成计划后，工单不会自动执行。</p>
+        </div>}
         {project && !teamManaged && !paused && readyCount > 0 && <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />}
       </div>
     } />
@@ -499,6 +537,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
           <h3>第 {attempt.execution_round_seq} 次执行</h3>
           <Status value={attempt.status} label={attempt.status === 'COMPLETED' ? '执行已结束' : undefined} />
         </div>
+        <p>{executionSource(attempt.provider)}</p>
         <p>已记录 {attempts.length} 条执行记录 · {attempt.artifact_ids?.length ?? 0} 份交付文件 · {attempt.evidence_ids?.length ?? 0} 条文件校验记录</p>
       </>}
       {Boolean(attempt?.validation_errors?.length) && <div className="inline-alert warning">本次执行记录未通过校验。原因见技术详情。</div>}
@@ -510,6 +549,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
       </div>}
     </section>
     {canRun && <div className="execution-actions" aria-label="任务执行">
+      <p className="record-help">模拟执行仅用于熟悉流程，不调用 Kimi。真实执行需要另行确认。</p>
       <button className="button secondary" disabled={busy} onClick={() => execute.mutate('fake')}>{hasRuns ? '再次模拟执行' : '模拟执行'}</button>
       <ConfirmKimi label={hasRuns ? '用 Kimi 重新执行' : 'Kimi 真实执行'} impact={'工单内容会发送给 Kimi 执行。' + kimiTaskScope} disabled={busy} pending={execute.isPending} run={() => execute.mutate('kimi')} />
     </div>}
@@ -518,7 +558,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
     {attempts.length > 1 && <RecordDetails label="查看以往执行">
       <ol className="attempt-list">{attempts.map(item => <li key={item.attempt_id}>
         <button className={item.attempt_id === attempt?.attempt_id ? 'selected' : ''} aria-pressed={item.attempt_id === attempt?.attempt_id} onClick={() => { setSelectedAttemptId(item.attempt_id); setNotice(''); }}>
-          <span className="timeline-marker" aria-hidden="true" /><span><strong>第 {item.execution_round_seq} 次执行</strong><small>{formatDate(item.updated_at || item.created_at)}</small></span><Status value={item.status} label={item.status === 'COMPLETED' ? '执行已结束' : undefined} />
+          <span className="timeline-marker" aria-hidden="true" /><span><strong>第 {item.execution_round_seq} 次执行</strong><small>{executionSource(item.provider)} · {formatDate(item.updated_at || item.created_at)}</small></span><Status value={item.status} label={item.status === 'COMPLETED' ? '执行已结束' : undefined} />
         </button>
       </li>)}</ol>
     </RecordDetails>}
