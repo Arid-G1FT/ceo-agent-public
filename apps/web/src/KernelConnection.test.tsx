@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { api } from './api';
 import { personalFetch } from './personal/fetch';
 import App from './App';
@@ -89,6 +89,102 @@ it.each([404, 503])('handles a missing session separately from a backend failure
   expect(localStorage.getItem('ceo-personal-session')).toBe(status === 404 ? null : 'old');
   expect(localStorage.getItem('ceo-personal-thread')).toBe(status === 404 ? null : 'old-thread');
   expect(writes).toEqual([]);
+});
+
+class ProjectStream extends EventTarget {
+  static opened: ProjectStream[] = [];
+  onerror?: () => void;
+  close = vi.fn();
+  url: string;
+  constructor(url: string) {
+    super();
+    this.url = url;
+    ProjectStream.opened.push(this);
+  }
+  emit(cursor: number) {
+    this.dispatchEvent(new MessageEvent('WORKBENCH_UPDATED', {
+      lastEventId: String(cursor), data: JSON.stringify({ project_id: 'p1', event_id: 'e' + cursor, cursor }),
+    }));
+  }
+}
+
+async function mountStream() {
+  ProjectStream.opened = [];
+  vi.stubGlobal('EventSource', ProjectStream);
+  const projects = ['p1', 'p2'].map(project_id => ({
+    project_id, title: project_id, goal: 'Goal', status: 'ACTIVE', metadata: {},
+  }));
+  vi.stubGlobal('fetch', async (path: string) => Response.json(path === '/api/v1/projects' ? projects : []));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount(client);
+  await screen.findByRole('option', { name: 'p2' });
+  expect(ProjectStream.opened).toHaveLength(1);
+  return { streams: ProjectStream.opened, client };
+}
+
+it('closes the live project stream on pagehide and resumes once at the last received cursor', async () => {
+  const { streams, client } = await mountStream();
+  const first = streams[0];
+  act(() => first.emit(9));
+  fireEvent(window, new Event('pageshow'));
+  expect(streams).toHaveLength(1);
+  fireEvent(window, new Event('pagehide'));
+  expect(first.close).toHaveBeenCalledOnce();
+  fireEvent(window, new Event('online'));
+  expect(streams).toHaveLength(1);
+  act(() => first.emit(99));
+  fireEvent(window, new Event('pageshow'));
+  fireEvent(window, new Event('pageshow'));
+  expect(streams).toHaveLength(2);
+  expect(streams[1].url).toBe('/api/v1/projects/p1/events/stream?after=9');
+  act(() => streams[1].emit(10));
+  const page = client.getQueryData<{ items: { event_id: string }[] }>(['events', 'p1']);
+  expect(page?.items.map(e => e.event_id)).toEqual(['e9', 'e10']);
+  cleanup();
+  fireEvent(window, new Event('pageshow'));
+  expect(streams[1].close).toHaveBeenCalledOnce();
+  expect(streams).toHaveLength(2);
+});
+
+it('ignores delayed errors and stops reconnect timers while the document is away', async () => {
+  const { streams } = await mountStream();
+  const initialOnline = onlineManager.isOnline();
+  const schedule = vi.spyOn(globalThis, 'setTimeout');
+  const cancel = vi.spyOn(globalThis, 'clearTimeout');
+  try {
+    fireEvent(window, new Event('online'));
+    expect(streams).toHaveLength(2);
+    act(() => streams[0].onerror?.());
+    expect(streams[1].close).not.toHaveBeenCalled();
+    fireEvent(window, new Event('offline'));
+    expect(onlineManager.isOnline()).toBe(false);
+    expect(streams[1].close).toHaveBeenCalledOnce();
+    const retry = schedule.mock.calls.findIndex(([, delay]) => delay === 3000);
+    expect(retry).toBeGreaterThanOrEqual(0);
+    fireEvent(window, new Event('pagehide'));
+    expect(cancel).toHaveBeenCalledWith(schedule.mock.results[retry].value);
+    fireEvent(window, new Event('offline'));
+    expect(schedule.mock.calls.filter(([, delay]) => delay === 3000)).toHaveLength(1);
+    expect(streams).toHaveLength(2);
+    fireEvent(window, new Event('pageshow'));
+    expect(streams).toHaveLength(3);
+  } finally {
+    cancel.mockRestore();
+    schedule.mockRestore();
+    cleanup();
+    onlineManager.setOnline(initialOnline);
+  }
+});
+
+it('does not reuse the old cursor or subscribe in a hidden document when changing project', async () => {
+  const { streams } = await mountStream();
+  act(() => streams[0].emit(12));
+  fireEvent(window, new Event('pagehide'));
+  fireEvent.change(screen.getByLabelText('当前项目'), { target: { value: 'p2' } });
+  expect(streams).toHaveLength(1);
+  fireEvent(window, new Event('pageshow'));
+  expect(streams).toHaveLength(2);
+  expect(streams[1].url).toBe('/api/v1/projects/p2/events/stream');
 });
 
 it('keeps the event history without reloading the workbench for every replayed event', async () => {

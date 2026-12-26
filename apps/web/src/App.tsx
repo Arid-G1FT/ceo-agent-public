@@ -165,6 +165,7 @@ function useProjectEvents(projectId: string) {
   const [connection, setConnection] = useState<'idle' | 'connecting' | 'live' | 'offline'>('idle');
   const [lastSync, setLastSync] = useState<string>();
   const cursorRef = useRef<string | undefined>(undefined);
+  const away = useRef(false);
   const seenRef = useRef(new Set<string>());
   const eventsQuery = useQuery({
     queryKey: ['events', projectId],
@@ -180,7 +181,7 @@ function useProjectEvents(projectId: string) {
     cursorRef.current = undefined;
     seenRef.current.clear();
     setLastSync(undefined);
-    if (!projectId) { setConnection('idle'); return; }
+    if (!projectId) setConnection('idle');
     let stopped = false;
     let source: EventSource | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -192,14 +193,23 @@ function useProjectEvents(projectId: string) {
         void queryClient.invalidateQueries({ queryKey });
       }
     };
+    const disconnect = () => {
+      const old = source;
+      source = undefined;
+      old?.close();
+      if (retry !== undefined) clearTimeout(retry);
+      retry = undefined;
+    };
     const connect = () => {
+      if (stopped || away.current || source || !projectId) return;
       setConnection('connecting');
       let coveredThrough = 0;
       const cursor = cursorRef.current ? `?after=${encodeURIComponent(cursorRef.current)}` : '';
-      source = new EventSource(`/api/v1/projects/${projectId}/events/stream${cursor}`);
-      source.onopen = () => { if (!stopped) setConnection('connecting'); };
+      const current = new EventSource(`/api/v1/projects/${projectId}/events/stream${cursor}`);
+      source = current;
+      current.onopen = () => { if (source === current) setConnection('connecting'); };
       const receive = (message: MessageEvent) => {
-        if (stopped) return;
+        if (source !== current) return;
         try {
           const event = JSON.parse(message.data) as EventRecord;
           if (event.project_id !== projectId) { setConnection('offline'); return; }
@@ -233,31 +243,39 @@ function useProjectEvents(projectId: string) {
         'PLANNING_SETTLED', 'PLANNING_APPROVED', 'PLANNING_ACTIVATED', 'PLANNING_RETURNED', 'PLANNING_REVOKED',
         'PLANNING_REOPENED', 'PLANNING_REAPPROVED', 'WORKBENCH_UPDATED',
       ];
-      eventNames.forEach((name) => source?.addEventListener(name, receive));
-      source.onerror = () => {
-        source?.close();
-        if (!stopped) { setConnection('offline'); retry = setTimeout(connect, 3000); }
-      };
+      eventNames.forEach((name) => current.addEventListener(name, receive));
+      current.onerror = () => { if (source === current) offline(); };
     };
     const offline = () => {
-      source?.close();
-      if (retry) clearTimeout(retry);
-      if (!stopped) { setConnection('offline'); retry = setTimeout(connect, 3000); }
+      disconnect();
+      if (stopped || away.current || !projectId) return;
+      setConnection('offline');
+      retry = setTimeout(connect, 3000);
     };
     const online = () => {
-      source?.close();
-      if (retry) clearTimeout(retry);
-      if (!stopped) connect();
+      disconnect();
+      connect();
+    };
+    // A history entry can keep React mounted. Release its connection until
+    // the document returns, retaining the cursor for this project only.
+    const hide = () => { away.current = true; disconnect(); };
+    const show = () => {
+      if (!away.current) return;
+      away.current = false;
+      connect();
     };
     window.addEventListener('offline', offline);
     window.addEventListener('online', online);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', show);
     connect();
     return () => {
       stopped = true;
-      source?.close();
-      if (retry) clearTimeout(retry);
+      disconnect();
       window.removeEventListener('offline', offline);
       window.removeEventListener('online', online);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', show);
     };
   }, [projectId, queryClient]);
   return { eventsQuery, connection, lastSync };
