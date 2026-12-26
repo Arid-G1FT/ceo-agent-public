@@ -1,22 +1,16 @@
-![CEO Agent Kernel · 多智能体协同工作系统](docs/assets/cover.jpg)
-
 # CEO Agent Kernel
 
-**把一个目标交给多个 Agent，最后由谁来判断它做完了？**
+**把目标交给团队，沿着工单查到每一份交付。** 这个多智能体协同工作系统让多个 Agent 按依赖接手任务，提交成果和证据，再由独立评审核对原件。
 
-CEO Agent Kernel 是一个多智能体协同工作系统。你说明目标和限制，协调者拆出有依赖关系的任务。执行者交回产物和证据，独立评审者检查原件。你可以在工作台里查看哪一步卡住、谁在处理，以及哪些决定还需要你来做。
+[看一次交付](#看一次交付)　·　[启动本地工作台](#启动本地工作台)　·　[了解权限边界](docs/v2-capability-matrix.md)　·　[English](README.en.md)
 
-**A multi-agent work system for assigning dependent tasks, tracking evidence and reviewing the original deliverables.**
+![本地模拟记录示意。第一张工单已执行，返回一个交付物和一份证据。工单仍显示未验证，等待独立复核。](docs/assets/first-review.png)
 
-[![Kernel CI](https://github.com/Arid-G1FT/ceo-agent-public/actions/workflows/kernel.yml/badge.svg?branch=main)](https://github.com/Arid-G1FT/ceo-agent-public/actions/workflows/kernel.yml)
-[![License MIT](https://img.shields.io/badge/license-MIT-385642)](LICENSE)
-[English](README.en.md) · [上手指南](docs/v2-guide.md) · [架构与示例](docs/how-it-works.md) · [验收协议](evaluation/kernel_acceptance/README.md) · [贡献指南](CONTRIBUTING.md)
-
-## 一份上线风险简报
+## 看一次交付
 
 > 登录超时已经复测，导出失败还没有。请整理一页风险清单，列出需要我决定的事项。只用模拟数据，不发布、不发消息。
 
-在本地工作台选择「生成多角色计划」，会得到三项任务。
+项目会拆成三张工单。前两张可以各自开始，最后一张要等两份研究结果。
 
 | 任务 | 输入 | 要交什么 |
 | --- | --- | --- |
@@ -24,36 +18,26 @@ CEO Agent Kernel 是一个多智能体协同工作系统。你说明目标和限
 | 方案与风险研究 | 同一份故障单 | 比较处理方案，指出未复测的风险 |
 | 综合决策简报 | 前两项的交付物 | 把事实、假设和待决定事项分开 |
 
-**怎样读结果**　单次执行显示「已完成」时，任务仍可处于「未验证」。附上证据后，仍然要独立审阅。即使 Kernel 已接受评审，是否上线也由有权限的人决定。
+在本地模拟中，第一项执行显示「已完成」。附上证据后，页面有 **1 个交付物、1 份证据**，工单仍是「未验证」。此时可以打开原件检查。V2 流程还要求独立评审，是否上线由有权限的人决定。[怎样读一份回执](docs/round-receipts.md)
 
-<details>
-<summary>查看本地工作台实拍 · 合成项目，使用模拟执行器</summary>
+### 两条任务线怎样汇合
 
-![本地简报页。首项模拟执行已有一次交付，任务仍为未验证，其余两项待调度。](docs/assets/briefing.png)
+下图来自另一个实际运行的本地项目。左边核对输入版本，中间分别检查缺字和运行自测。选中最右侧的交付核对，就能看到它等的是哪两份结果。
 
-页面上可以看到真实执行入口。本例只使用 `fake-v1`，没有调用 Kimi。这里展示的是开发版简报页，V2 的宿主原生评审流程见[架构导览](docs/how-it-works.md)。
+[![工作台的工单依赖图。最终核对需要合成字版自测和补字顺序两项工单，点开可查看责任人和前置工单。](docs/assets/task-dependencies.png)](docs/assets/task-dependencies.png)
 
-</details>
+[工作台预览 #41](https://github.com/Arid-G1FT/ceo-agent-public/pull/41) · 画面采自隔离项目，使用合成输入和自动复核。图中五张工单的完成状态只覆盖约定的脚本检查。此预览与下方主干开发版的界面有差异。
 
-## 本地试用
+## 启动本地工作台
 
-### 只看一个评测结果
-
-使用 Python 3.11+，CI 使用 3.12。下面是 Windows PowerShell 命令。新检出后在仓库根目录运行。这个离线样例无需启动数据库、配置模型或提供账号。
+使用 Windows PowerShell、Git、Python 3.11+ 和 Node.js 24+。首次安装需要联网。模拟体验无需模型密钥。请使用全新目录、独立终端和空白本地数据库，确认没有继承其他项目的 `CEO_AGENT_*` 或数据库连接配置。服务启动时会迁移所连接的库、恢复工作并检查到期计划。
 
 ```powershell
 git clone https://github.com/Arid-G1FT/ceo-agent-public.git
 cd ceo-agent-public
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r deploy/railway/requirements.txt
-.\.venv\Scripts\python.exe -m services.control_plane.learning_bridge score examples/learning/public-work-triage-v1.json
 ```
-
-查看输出中的 `holdout` 和 `status`。这份[合成样本](examples/learning/public-work-triage-v1.json)中，原规则和候选规则都答对 4 题中的 3 题。候选没有改善结果，因此返回 `NOT_PROMOTED`。这是一次离线评分，生产效果仍未知。[评分规则](docs/typed-learning-evaluation.md)
-
-### 打开工作台跑一个模拟任务
-
-继续使用上面的新检出和虚拟环境。需要 Node.js 24+。请使用没有其他项目 `CEO_AGENT_*` 配置的独立终端。默认数据库在本项目的 `data/`，启动时会迁移所连接的库、恢复未完成任务并检查到期计划。
 
 ```powershell
 Push-Location apps/web
@@ -68,6 +52,17 @@ npm run dev
 
 > [!IMPORTANT]
 > 「并行执行就绪任务」「Kimi 真实执行」「独立 Kimi 验收」走真实提供方，可能产生费用。首次体验只选模拟执行。开发服务绑定本机回环地址，[API 健康检查](http://127.0.0.1:8000/health)可单独访问。
+
+<details>
+<summary>只想看离线评分？装完 Python 依赖后运行这一条</summary>
+
+```powershell
+.\.venv\Scripts\python.exe -m services.control_plane.learning_bridge score examples/learning/public-work-triage-v1.json
+```
+
+这条命令不启动工作台，也不需要外部模型。查看 `holdout` 和 `status`。在[公开合成样本](examples/learning/public-work-triage-v1.json)上，两套规则都答对 4 题中的 3 题。候选规则没有提高得分，结果是 `NOT_PROMOTED`。[评分说明](docs/typed-learning-evaluation.md)
+
+</details>
 
 ## 系统如何协同
 
@@ -93,3 +88,6 @@ npm run dev
 [反馈问题](https://github.com/Arid-G1FT/ceo-agent-public/issues/new/choose) · [贡献流程](CONTRIBUTING.md) · [MIT 许可证](LICENSE) · [第三方组件与署名](THIRD_PARTY_NOTICES.md)
 
 请使用合成项目复现问题。真实会话、数据库、账号配置、费用账本、备份和原始验收回执由机主单独保管。原项目源码采用 MIT，第三方组件遵循各自许可。
+
+[![Kernel CI](https://github.com/Arid-G1FT/ceo-agent-public/actions/workflows/kernel.yml/badge.svg?branch=main)](https://github.com/Arid-G1FT/ceo-agent-public/actions/workflows/kernel.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-385642)](LICENSE)

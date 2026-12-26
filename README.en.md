@@ -1,28 +1,31 @@
-![CEO Agent Kernel](docs/assets/cover.jpg)
-
 # CEO Agent Kernel
 
-**Give a team of agents one goal, then inspect the work behind their answer.** The coordinator breaks the goal into tasks. The kernel tracks dependencies, scope and execution attempts. Workers submit artifacts and evidence. A separate reviewer checks the original work before the kernel accepts it.
+**Give a team of agents one goal. Follow the work orders to the evidence.** Agents pick up tasks when their inputs are ready, submit artifacts and evidence, and hand the originals to a separate reviewer.
 
-[中文首页](README.md) · [Architecture](docs/how-it-works.md) · [Host capabilities](docs/v2-capability-matrix.md) · [Development checks](evaluation/kernel_acceptance/README.md)
+[Follow a task](#follow-a-task) · [Run locally](#run-locally) · [Host permissions](docs/v2-capability-matrix.md) · [中文首页](README.md)
 
-## Try the offline example
+![The local simulator completed a run and attached one artifact and one evidence record. The task is still unverified.](docs/assets/first-review-en.png)
 
-In a fresh Windows checkout, use PowerShell and Python 3.11 or later. The example needs no model key or running service.
+## Follow a task
+
+Ask for a one-page release risk brief. Login has been retested. Export is still pending. Use fictional tickets only, with no publication or messages.
+
+One agent checks goals and limits, another compares risks, and a third assembles the brief from their work. The first simulated run produces one artifact and one evidence record. Its status is still **unverified**. The [V2 workflow](docs/how-it-works.md) requires an independent review of the original work.
+
+[![A separate five-task local run. The final check depends on both the self-test and the missing-character list.](docs/assets/task-dependencies.png)](docs/assets/task-dependencies.png)
+
+This [workbench preview](https://github.com/Arid-G1FT/ceo-agent-public/pull/41) shows an isolated local run with synthetic inputs and automated checks. The main-branch UI below differs from the preview.
+
+## Run locally
+
+Use a new Windows PowerShell checkout with Git, Python 3.11+ and Node.js 24+. Downloads require a network connection. The simulator needs no model key. Start in a clean shell without inherited database or `CEO_AGENT_*` settings and use a disposable local database. Startup may migrate the connected database, recover unfinished tasks and check due schedules.
 
 ```powershell
 git clone https://github.com/Arid-G1FT/ceo-agent-public.git
 cd ceo-agent-public
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r deploy/railway/requirements.txt
-.\.venv\Scripts\python.exe -m services.control_plane.learning_bridge score examples/learning/public-work-triage-v1.json
 ```
-
-Look for `NOT_PROMOTED`. Both the baseline and candidate get three of four public holdout examples right. There is no improvement to justify adoption. This demonstrates [offline scoring](docs/typed-learning-evaluation.md). Production impact is unknown.
-
-## Run a simulated project
-
-Use Node.js 24+ in a clean terminal with no inherited `CEO_AGENT_*` settings. **Use a new checkout and a disposable database.** Startup may migrate an existing database, recover work and check due schedules.
 
 ```powershell
 Push-Location apps/web
@@ -37,7 +40,18 @@ Open [New project](http://127.0.0.1:7100/projects/new). Ask for a one-page relea
 2. Select the first task and choose **模拟执行** once. If the timeline still shows zero attempts after `ATTEMPT_COMPLETED`, refresh the page before taking any further action.
 3. Choose **校验并附证据**. Look for one artifact and one evidence record. The task remains unverified. Stop here and press Ctrl+C in the terminal.
 
-[View the synthetic run](docs/assets/briefing.png). The parallel execution and Kimi execution or review controls may incur charges. The simulator illustrates the local task flow. Verification of native host dispatch and independent review is a separate exercise.
+Parallel execution and Kimi execution or review can incur charges. Stick to the simulator for this example.
+
+<details>
+<summary>Optional offline scoring example</summary>
+
+```powershell
+.\.venv\Scripts\python.exe -m services.control_plane.learning_bridge score examples/learning/public-work-triage-v1.json
+```
+
+Both policies score 3/4 on the public synthetic holdout, so the candidate is `NOT_PROMOTED`. [How scoring works](docs/typed-learning-evaluation.md)
+
+</details>
 
 ## What counts as done?
 
