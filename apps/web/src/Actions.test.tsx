@@ -196,6 +196,30 @@ describe('task execution controls', () => {
     expect(JSON.parse(String(call?.[1]?.body)).artifact_id).toBe('f1');
   });
 
+  it('does not offer a fresh check for a file whose evidence is already stored', async () => {
+    installMock({ ...attempt, evidence_ids: ['e1'] });
+    renderApp();
+    expect(await screen.findByText(/本次文件已有校验记录/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '校验并附证据' })).toBeNull();
+    expect(screen.getByRole('button', { name: '请 Kimi 复核' })).toBeTruthy();
+  });
+
+  it('keeps the latest file accessible when the attempt has several files and a partial record', async () => {
+    const request = installMock({ ...attempt, artifact_ids: ['f1', 'f2'], evidence_ids: ['e1'] });
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '补齐最新文件的校验记录' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining('"artifact_id":"f2"'),
+    })));
+  });
+
+  it('identifies the real provider before the batch confirmation is opened', async () => {
+    installMock();
+    renderApp();
+    const run = await screen.findByRole('button', { name: '并行执行就绪任务' });
+    expect(run.closest('.heading-actions')?.textContent).toMatch(/Kimi.*可能产生费用/);
+  });
+
   it('starts an independent Kimi review only when evidence exists', async () => {
     const fetchMock = installMock({ ...attempt, evidence_ids: ['e1'] });
     renderApp();

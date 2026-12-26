@@ -387,7 +387,10 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
           <p id="team-plan">生成 3 张工单。先分别研究目标与方案，再汇总。</p>
           <p className="plan-note">生成计划后，工单不会自动执行。</p>
         </div>}
-        {project && !teamManaged && !paused && readyCount > 0 && <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />}
+        {project && !teamManaged && !paused && readyCount > 0 && <>
+          <p className="record-help">此操作会调用 Kimi，可能产生费用。确认后才会执行。</p>
+          <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />
+        </>}
       </div>
     } />
     <section className="metric-strip" aria-label="项目概览">
@@ -491,6 +494,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
   const repairNeeded = attempt?.receipt_status === 'INVALID' || attempt?.receipt_status === 'QUARANTINED';
   const repairCount = attempt?.receipt_repair_round ?? 0;
   const hasEvidence = Boolean(attempt?.evidence_ids?.length);
+  const multipleFiles = (attempt?.artifact_ids?.length ?? 0) > 1;
   const hasRuns = Boolean(attempts.length || task.attempt_ids?.length);
   const projectParam = new URLSearchParams({ project: task.project_id });
   // An existing host work order remains team-managed even when viewing an older attempt.
@@ -515,6 +519,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
     if (attempt?.status === 'COMPLETED') {
       if (repairNeeded) return repairCount >= 2 ? '已用完两次记录修复机会，请核对原始失败原因。' : '本次执行记录未通过校验。可先修复记录，修复不会重跑工单。';
       if (attempt.review_id) return '本次已有复核记录。请在交付页确认结果与人工验收情况。';
+      if (hasEvidence && multipleFiles) return '本次执行已有校验记录。若最新文件尚未校验，可先补齐记录。';
       if (hasEvidence) return '本次文件已有校验记录。你可以发起单独的 Kimi 复核。';
       return latestArtifact ? '本次执行已生成文件。请先校验文件，再发起复核。' : '本次执行没有可校验的文件。请先查看执行记录。';
     }
@@ -543,7 +548,9 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
       {Boolean(attempt?.validation_errors?.length) && <div className="inline-alert warning">本次执行记录未通过校验。原因见技术详情。</div>}
       {attempt?.status === 'COMPLETED' && <div className="verification-actions" aria-label="文件核对与复核">
         {repairNeeded ? <ConfirmKimi key={attempt.attempt_id} label={`修复执行记录（已用 ${repairCount} 次，共 2 次）`} impact="会将上次输出和校验问题发送给 Kimi 修复记录，原工单不会重跑。" disabled={busy || repairCount >= 2} pending={repair.isPending} run={() => repair.mutate()} /> : <>
-          <button className="button secondary" disabled={busy || !latestArtifact} onClick={() => evidence.mutate()}>校验并附证据</button>
+          {(!hasEvidence || multipleFiles) && <button className="button secondary" disabled={busy || !latestArtifact} onClick={() => evidence.mutate()}>
+            {hasEvidence ? '补齐最新文件的校验记录' : '校验并附证据'}
+          </button>}
           <ConfirmKimi key={attempt.attempt_id} label="请 Kimi 复核" impact="文件内容会发送给 Kimi 检查。复核由 AI 完成，仍需人工验收。" disabled={busy || !hasEvidence || Boolean(attempt.review_id)} pending={review.isPending} run={() => review.mutate()} />
         </>}
       </div>}
