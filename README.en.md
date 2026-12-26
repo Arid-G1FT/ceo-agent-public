@@ -12,9 +12,9 @@ Ask for a one-page release risk brief. Login has been retested. Export is still 
 
 One agent checks goals and limits, another compares risks, and a third assembles the brief from their work. The first simulated run produces one artifact and one evidence record. Its status is still **unverified**. The [V2 workflow](docs/how-it-works.md) requires an independent review of the original work.
 
-[![A separate five-task local run. The final check depends on both the self-test and the missing-character list.](docs/assets/task-dependencies.png)](docs/assets/task-dependencies.png)
+[![A separate five-task local run. The final check needs the font self-test results and a priority order for drawing missing characters.](docs/assets/task-dependencies.png)](docs/assets/task-dependencies.png)
 
-This [workbench preview](https://github.com/Arid-G1FT/ceo-agent-public/pull/41) shows an isolated local run with synthetic inputs and automated checks. The main-branch UI below differs from the preview.
+This [workbench preview](https://github.com/Arid-G1FT/ceo-agent-public/pull/41) shows an isolated local run with synthetic inputs. All five tasks passed the scripted checks. User acceptance is a separate step. The main-branch UI below differs from the preview.
 
 ## Run locally
 
