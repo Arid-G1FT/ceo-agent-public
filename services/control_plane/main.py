@@ -480,11 +480,17 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
 
     def cancel_task_state(db, task):
         managed = []
-        for attempt_id in task["attempt_ids"]:
+        attempt_ids = task["attempt_ids"]
+        for attempt_id in attempt_ids:
             attempt = host.get(db, "attempts", attempt_id)
             if attempt["task_id"] != task["task_id"]:
                 raise HTTPException(409, "attempt does not belong to the task")
             if attempt.get("provider") == "host":
+                status = attempt["status"]
+                if (task["status"] != "DONE" and attempt_id != attempt_ids[-1]
+                        and (status in ("BLOCKED", "CANCELLED", "COMPLETED", "FAILED")
+                             or (status == "SUBMITTED" and attempt.get("review_id")))):
+                    continue
                 host.cancel_host_attempt(db, attempt, task)
                 continue
             active = attempt["status"] in ("RUNNING", "SUSPENDED", "PENDING")
