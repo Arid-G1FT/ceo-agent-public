@@ -187,15 +187,16 @@ function Routines({ projectId }: { projectId: string }) {
       const mixed = active.length > 0 && active.length < routineSchedules.length;
       const enabled = schedule ? active.length > 0 : routine.enabled;
       const toggle = (value: boolean) => mutation.mutate({ path: `/api/v1/routines/${routine.routine_id}`, body: { enabled: value, expected_version: routine.version } });
-      const nextRun = routineSchedules.reduce((earliest, item) => {
-        const timestamp = item.enabled ? Date.parse(item.next_run_at ?? '') : NaN;
-        return Number.isFinite(timestamp) && timestamp > now ? Math.min(earliest, timestamp) : earliest;
+      const nextRun = active.reduce((earliest, item) => {
+        const timestamp = Date.parse(item.next_run_at ?? '');
+        return Number.isFinite(timestamp) ? Math.min(earliest, timestamp) : earliest;
       }, Infinity);
       return <li key={routine.routine_id}>
         <div>
           <strong>{routine.name}</strong>
           <small>{mixed ? `部分启用（${active.length}/${routineSchedules.length}）` : enabled ? '已启用' : '未启用'} · {schedule ? '已设置运行时间' : schedules.isLoading ? '正在读取运行安排' : schedules.isError ? '运行安排读取失败' : '尚未设置运行时间'}</small>
-          {Number.isFinite(nextRun) && <small>下次运行 <time dateTime={new Date(nextRun).toISOString()}>{localTime(nextRun)}</time>（此设备时间）</small>}
+          {nextRun <= now && <small>有安排已到时间，正在等待最新运行记录</small>}
+          {Number.isFinite(nextRun) && nextRun > now && <small>下次运行 <time dateTime={new Date(nextRun).toISOString()}>{localTime(nextRun)}</time>（此设备时间）</small>}
           {!!active.length && !Number.isFinite(nextRun) && <small>下次运行时间待更新</small>}
           <TechnicalDetails fields={[
             ['工作编号', routine.routine_id], ['记录版本', routine.version],

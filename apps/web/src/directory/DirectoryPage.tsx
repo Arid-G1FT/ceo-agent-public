@@ -123,7 +123,8 @@ function ProjectRows({p,title,view,online}:{p:Project;title:string;view:Section;
       const work = b?.orders.find(o => o.task_id === proof?.task)?.title;
       return {
         key: a.artifact_id, label: assetTitle(a.name, work), to: href(id, 'asset', a.artifact_id, d ? token(d) : ''),
-        note: reviewText(a, proof), fields: [['文件名', a.name], ['文件编号', a.artifact_id], ['版本', a.version], ['原始复核状态', a.review_status]],
+        note: [a.version && `版本 ${a.version}`, reviewText(a, proof)].filter(Boolean).join(' · '),
+        fields: [['文件名', a.name], ['文件编号', a.artifact_id], ['版本', a.version], ['原始复核状态', a.review_status]],
       };
     }));
     technical = assets;
@@ -168,7 +169,7 @@ function ProjectRows({p,title,view,online}:{p:Project;title:string;view:Section;
     content = decisions.length ? <Entries items={decisions} /> : <p>本项目暂无需要你处理的请求。</p>;
   }
   return <article className="panel" aria-label={title} data-project={id}><h2>{title}</h2>
-    {view !== 'projects' && title !== p.title && <p>{p.goal}</p>}{content}
+    {content}
     <details className="record-details"><summary>技术详情</summary><div className="record-detail-body">
       <Fields fields={[[ '项目编号', id ], [ '原始登记状态', p.status ]]} />
       {technical.map(entry => entry.fields && <div key={entry.key}>

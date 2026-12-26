@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project } from '../api';
@@ -38,6 +38,24 @@ function expectCollapsed(value: string, scope: Pick<typeof screen, 'getByText'> 
   expect(details?.open).toBe(false);
   expect(details?.querySelector('summary')?.textContent).toBe('技术详情');
 }
+
+it('does not expose cached goals to distinguish projects whose records are unavailable', async () => {
+  openDirectory('inbox', [engineering, { ...engineering, project_id:'other', goal:'仅限项目内查看的安排' }], {detail:'forbidden'}, 403);
+  await waitFor(() => expect(screen.getAllByText(/无权读取/)).toHaveLength(2));
+  expect(screen.queryByText('仅限项目内查看的安排')).toBeNull();
+  expect(screen.queryByText(project.goal)).toBeNull();
+});
+
+it('keeps the actual version next to each file even when listing the revision first', async () => {
+  openDirectory('assets', [project], [
+    {artifact_id:'revision', name:'目录.pdf', version:'7', review_status:'AI_REVIEWED'},
+    {artifact_id:'original', name:'目录.pdf', version:'2', review_status:'REJECTED'},
+  ]);
+  const links = await screen.findAllByRole('link', {name:/目录.pdf/});
+  expect(links).toHaveLength(2);
+  expect(links[0].closest('li')?.textContent).toContain('版本 7');
+  expect(links[1].closest('li')?.textContent).toContain('版本 2');
+});
 
 it('shows readable registration states and keeps same-name projects distinguishable', async () => {
   openDirectory('projects', [project, { ...project, project_id: 'project-other', status: 'NEW_INTERNAL_STATE' }]);

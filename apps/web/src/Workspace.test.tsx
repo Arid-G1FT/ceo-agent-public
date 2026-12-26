@@ -295,6 +295,19 @@ describe('advanced workspace', () => {
     await waitFor(() => expect(container.querySelector('time')?.dateTime).toBe('2099-01-01T00:00:00.000Z'));
   });
 
+  it('does not promise a later run while another enabled schedule is already due', async () => {
+    installMock({
+      '/api/v1/projects/p1/schedules': [
+        { schedule_id:'overdue', routine_id:'r1', enabled:true, next_run_at:'2020-01-01T02:00:00Z', missed_policy:'run_once' },
+        { schedule_id:'later', routine_id:'r1', enabled:true, next_run_at:'2099-01-01T02:00:00Z' },
+      ],
+    });
+    const {container} = renderWorkspace('routines');
+    await screen.findByText(/已启用 · 已设置运行时间/);
+    expect(container.querySelector('time')).toBeNull();
+    expect(screen.getByText(/有安排已到时间/)).toBeTruthy();
+  });
+
   it('can stop an active schedule without enabling the disabled schedules first', async () => {
     const fetchMock = installMock({
       '/api/v1/projects/p1/schedules': [
