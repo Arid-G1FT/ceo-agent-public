@@ -20,6 +20,9 @@ def storage_sandbox(tmp_path):
     environment = {
         "CEO_AGENT_DB_BACKEND": "postgres",
         "CEO_AGENT_DB_EXISTING_ONLY": "1",
+        "CEO_AGENT_OWNER_RETURN_RECEIPTS": "1",
+        "CEO_AGENT_PLANNING": "1",
+        "CEO_AGENT_LOCAL_DRAFTS": "1",
         "PGHOST": "synthetic.invalid",
         "PGSERVICE": "synthetic-service",
         "PGPASSFILE": str(inherited / "synthetic-pgpass"),
@@ -70,6 +73,7 @@ def storage_sandbox(tmp_path):
 def assert_isolated(environment, directory, *path_keys):
     assert environment["CEO_AGENT_DB_BACKEND"] == "sqlite"
     assert "CEO_AGENT_DB_EXISTING_ONLY" not in environment
+    assert "CEO_AGENT_OWNER_RETURN_RECEIPTS" not in environment
     for key in path_keys:
         assert Path(environment[key]).resolve().is_relative_to(directory.resolve()), key
 

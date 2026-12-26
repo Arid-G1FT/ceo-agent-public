@@ -9,6 +9,7 @@ import pytest
 def lab(tmp_path, monkeypatch):
     monkeypatch.setenv("CEO_AGENT_DB_BACKEND", "sqlite")
     monkeypatch.delenv("CEO_AGENT_DB_EXISTING_ONLY", raising=False)
+    monkeypatch.delenv("CEO_AGENT_OWNER_RETURN_RECEIPTS", raising=False)
     monkeypatch.setenv("CEO_AGENT_DB", str(tmp_path / "kernel.db"))
     monkeypatch.setenv("CEO_AGENT_ARTIFACTS", str(tmp_path / "artifacts"))
     monkeypatch.setenv("CEO_AGENT_WORKSPACES", str(tmp_path / "workspaces"))

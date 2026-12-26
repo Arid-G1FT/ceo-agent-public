@@ -62,12 +62,14 @@ def kernel_api(directory):
         "CEO_AGENT_BACKUPS": str(directory / "backups"),
         "CEO_AGENT_WORKSPACES": str(directory / "workspaces"),
     }
-    existing_only = "CEO_AGENT_DB_EXISTING_ONLY"
+    # A temporary evaluation instance must never publish an owner runtime.
+    disabled = ("CEO_AGENT_DB_EXISTING_ONLY", "CEO_AGENT_OWNER_RETURN_RECEIPTS")
     generation = _child_generation
-    previous = {key: os.environ.get(key) for key in (*storage, existing_only)}
+    previous = {key: os.environ.get(key) for key in (*storage, *disabled)}
     try:
         os.environ.update(storage)
-        os.environ.pop(existing_only, None)
+        for key in disabled:
+            os.environ.pop(key, None)
         from services.control_plane.main import create_app
 
         with TestClient(create_app(), base_url="http://127.0.0.1") as client:

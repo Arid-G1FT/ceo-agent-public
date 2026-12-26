@@ -27,6 +27,7 @@ env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
 temporary = directory / f"tmp-{args.name}"
 temporary.mkdir(exist_ok=False)
 env.pop("CEO_AGENT_DB_EXISTING_ONLY", None)
+env.pop("CEO_AGENT_OWNER_RETURN_RECEIPTS", None)
 env.update(TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary))
 env.update(CEO_AGENT_DB_BACKEND="sqlite",
            CEO_AGENT_DB=str(temporary / "test-default.sqlite3"),
