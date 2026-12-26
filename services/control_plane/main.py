@@ -728,29 +728,60 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
         saved["receipt"] = receipt
         return saved
 
+    def announced_evidence(db, project_id, attempt_id, records):
+        # Only scan historical events when recovering detached legacy records.
+        by_id = {row["evidence_id"]: row for row in records}
+        cursor = 0
+        while True:
+            page = db.events(project_id, after=cursor)
+            for event in page["items"]:
+                if event["event_type"] != "EVIDENCE_ATTACHED":
+                    continue
+                payload = event["payload"]
+                if payload.get("attempt_id") == attempt_id and payload.get("evidence_id") in by_id:
+                    return by_id[payload["evidence_id"]]
+            if page["next_cursor"] >= page["latest_cursor"]:
+                return None
+            cursor = page["next_cursor"]
+
     @application.post("/api/v1/attempts/{attempt_id}/evidence", status_code=201)
     def attach_evidence(attempt_id: str, body: EvidenceInput):
-        attempt = get("attempts", attempt_id)
-        existing = next((
-            item for item in store().list("evidence", "attempt_id", attempt_id)
-            if item["artifact_id"] == body.artifact_id
-        ), None)
-        if existing:
-            return existing
-        artifact = get("artifacts", body.artifact_id)
-        if artifact["attempt_id"] != attempt_id:
-            raise HTTPException(409, "artifact belongs to another attempt")
-        content = Path(artifact["storage_path"]).read_bytes()
-        if hashlib.sha256(content).hexdigest() != artifact["sha256"]:
-            raise HTTPException(409, "artifact hash does not match its immutable record")
-        task = get("tasks", attempt["task_id"])
-        evidence = store().insert("evidence", Evidence(
-            task_id=task["task_id"], attempt_id=attempt_id, **body.model_dump(),
-        ))
-        attempt["evidence_ids"].append(evidence["evidence_id"])
-        store().put("attempts", attempt)
-        emit(task["project_id"], "EVIDENCE_ATTACHED", {"evidence_id": evidence["evidence_id"], "attempt_id": attempt_id})
-        return evidence
+        db = store()
+        with db.transaction():
+            # Serialize the lookup, the attachment and its event as one command.
+            host.locked(db)
+            attempt = host.get(db, "attempts", attempt_id)
+            matches = [
+                item for item in db.list("evidence", "attempt_id", attempt_id)
+                if item["artifact_id"] == body.artifact_id
+            ]
+            # An old race may have left duplicates. Preserve the linked one.
+            for item in matches:
+                if item["evidence_id"] in attempt["evidence_ids"]:
+                    return item
+            artifact = host.get(db, "artifacts", body.artifact_id)
+            if artifact["attempt_id"] != attempt_id:
+                raise HTTPException(409, "artifact belongs to another attempt")
+            content = Path(artifact["storage_path"]).read_bytes()
+            if hashlib.sha256(content).hexdigest() != artifact["sha256"]:
+                raise HTTPException(409, "artifact hash does not match its immutable record")
+            task = host.get(db, "tasks", attempt["task_id"])
+            if any(item["task_id"] != task["task_id"] for item in matches):
+                raise HTTPException(409, "evidence belongs to another task")
+            announced = announced_evidence(db, task["project_id"], attempt_id, matches) if matches else None
+            if matches:
+                evidence = announced or matches[0]
+            else:
+                evidence = db.insert("evidence", Evidence(
+                    task_id=task["task_id"], attempt_id=attempt_id, **body.model_dump(),
+                ))
+            attempt["evidence_ids"].append(evidence["evidence_id"])
+            db.put("attempts", attempt)
+            if not announced:
+                host.emit(db, task["project_id"], "EVIDENCE_ATTACHED", {
+                    "evidence_id": evidence["evidence_id"], "attempt_id": attempt_id,
+                })
+            return evidence
 
     @application.post("/api/v1/attempts/{attempt_id}/reviews", status_code=201)
     def submit_review(attempt_id: str, body: ReviewInput):
