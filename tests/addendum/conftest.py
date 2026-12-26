@@ -7,15 +7,21 @@ import pytest
 
 @pytest.fixture
 def lab(tmp_path, monkeypatch):
+    monkeypatch.setenv("CEO_AGENT_DB_BACKEND", "sqlite")
+    monkeypatch.delenv("CEO_AGENT_DB_EXISTING_ONLY", raising=False)
+    monkeypatch.delenv("CEO_AGENT_OWNER_RETURN_RECEIPTS", raising=False)
+    monkeypatch.setenv("CEO_AGENT_DB", str(tmp_path / "kernel.db"))
+    monkeypatch.setenv("CEO_AGENT_ARTIFACTS", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("CEO_AGENT_WORKSPACES", str(tmp_path / "workspaces"))
+    monkeypatch.setenv("CEO_AGENT_BACKUPS", str(tmp_path / "backups"))
+    monkeypatch.setenv("CEO_AGENT_LEDGER", str(tmp_path / "provider-ledger.json"))
+    proof = secrets.token_urlsafe(32)
+    monkeypatch.setenv("CEO_AGENT_DSH_HOST_SHA256", hashlib.sha256(proof.encode()).hexdigest())
+
     from fastapi.testclient import TestClient
     from services.control_plane.main import create_app
     from services.control_plane.store import Store
 
-    monkeypatch.setenv("CEO_AGENT_DB", str(tmp_path / "kernel.db"))
-    monkeypatch.setenv("CEO_AGENT_ARTIFACTS", str(tmp_path / "artifacts"))
-    monkeypatch.setenv("CEO_AGENT_WORKSPACES", str(tmp_path / "workspaces"))
-    proof = secrets.token_urlsafe(32)
-    monkeypatch.setenv("CEO_AGENT_DSH_HOST_SHA256", hashlib.sha256(proof.encode()).hexdigest())
     client = TestClient(create_app())
     db = Store()
     base = "/api/v2/host"
