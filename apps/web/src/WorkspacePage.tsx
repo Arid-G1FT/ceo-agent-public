@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -155,6 +155,18 @@ function Routines({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const routines = useList<Routine>('routines', `/api/v1/projects/${projectId}/routines`);
   const schedules = useList<Schedule>('schedules', `/api/v1/projects/${projectId}/schedules`);
+  const [now, setNow] = useState(Date.now);
+  const refreshRoutines = routines.refetch;
+  const refreshSchedules = schedules.refetch;
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      // The old time expires even if the next request is still in flight.
+      setNow(Date.now());
+      void refreshRoutines({ cancelRefetch: false });
+      void refreshSchedules({ cancelRefetch: false });
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [refreshRoutines, refreshSchedules]);
   const mutation = useMutation({
     mutationFn: ({ path, body }: { path: string; body: Record<string, unknown> }) => api<{ status?: string }>(path, { method: path.includes('/run') ? 'POST' : 'PATCH', body: JSON.stringify(body) }),
     onSuccess: async () => { await queryClient.invalidateQueries(); },
@@ -171,22 +183,28 @@ function Routines({ projectId }: { projectId: string }) {
       const routineSchedules = schedules.isSuccess ? schedules.items.filter(item => item.routine_id === routine.routine_id) : [];
       // Manual runs use the most recently created schedule.
       const schedule = routineSchedules.at(-1);
+      const active = routineSchedules.filter(item => item.enabled);
+      const mixed = active.length > 0 && active.length < routineSchedules.length;
+      const enabled = schedule ? active.length > 0 : routine.enabled;
+      const toggle = (value: boolean) => mutation.mutate({ path: `/api/v1/routines/${routine.routine_id}`, body: { enabled: value, expected_version: routine.version } });
       const nextRun = routineSchedules.reduce((earliest, item) => {
         const timestamp = item.enabled ? Date.parse(item.next_run_at ?? '') : NaN;
-        return Number.isFinite(timestamp) ? Math.min(earliest, timestamp) : earliest;
+        return Number.isFinite(timestamp) && timestamp > now ? Math.min(earliest, timestamp) : earliest;
       }, Infinity);
       return <li key={routine.routine_id}>
         <div>
           <strong>{routine.name}</strong>
-          <small>{routine.enabled ? '已启用' : '未启用'} · {schedule ? '已设置运行时间' : schedules.isLoading ? '正在读取运行安排' : schedules.isError ? '运行安排读取失败' : '尚未设置运行时间'}</small>
+          <small>{mixed ? `部分启用（${active.length}/${routineSchedules.length}）` : enabled ? '已启用' : '未启用'} · {schedule ? '已设置运行时间' : schedules.isLoading ? '正在读取运行安排' : schedules.isError ? '运行安排读取失败' : '尚未设置运行时间'}</small>
           {Number.isFinite(nextRun) && <small>下次运行 <time dateTime={new Date(nextRun).toISOString()}>{localTime(nextRun)}</time>（此设备时间）</small>}
+          {!!active.length && !Number.isFinite(nextRun) && <small>下次运行时间待更新</small>}
           <TechnicalDetails fields={[
             ['工作编号', routine.routine_id], ['记录版本', routine.version],
             ...(schedule ? [['排程编号', schedule.schedule_id], ['排程表达式', schedule.cron], ['排程时区', schedule.timezone]] as const : []),
           ]} />
         </div>
         <div className="record-actions">
-          <button className="button secondary" disabled={!schedule || mutation.isPending} onClick={() => mutation.mutate({ path: `/api/v1/routines/${routine.routine_id}`, body: { enabled: !routine.enabled, expected_version: routine.version } })}>{routine.enabled ? '停用' : '启用'}</button>
+          <button className="button secondary" disabled={!schedule || mutation.isPending} onClick={() => toggle(!enabled)}>{routineSchedules.length > 1 && '全部'}{enabled ? '停用' : '启用'}</button>
+          {mixed && <button className="button secondary" disabled={mutation.isPending} onClick={() => toggle(true)}>全部启用</button>}
           <button className="button primary" disabled={!schedule || mutation.isPending} onClick={() => mutation.mutate({ path: `/api/v1/routines/${routine.routine_id}/run`, body: {} })}>立即运行</button>
         </div>
       </li>;

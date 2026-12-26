@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PersonalApiError, personalFetch } from './fetch';
+import { assetTitle } from '../recordLabels';
 import type { Briefing, Item, Memory, Message, Thread } from './types';
 import './personal.css';
 
@@ -191,7 +192,7 @@ export function PersonalAgentPage() {
           <BriefingList title="待跟进" items={briefing.open_items} />
           <BriefingList title="我的项目" items={briefing.projects} kind="project" />
           <BriefingList title="定时跟进" items={briefing.routines} />
-          <BriefingList title="交付记录" items={briefing.deliveries} />
+          <BriefingList title="交付记录" items={briefing.deliveries} kind="delivery" projects={briefing.projects} />
           <BriefingList title="报告" items={briefing.reports} />
           <small>{briefing.review_note}</small>
         </> : <p>正在读取简报…</p>}</div>}
@@ -202,18 +203,26 @@ export function PersonalAgentPage() {
   </section>;
 }
 
-function BriefingList({ title, items, kind }: { title: string; items: Item[]; kind?: string }) {
+function BriefingList({ title, items, kind, projects }: { title: string; items: Item[]; kind?: 'project' | 'delivery'; projects?: Item[] }) {
   if (!items.length) return kind === 'project' ? <p>还没有项目</p> : null;
   return <section className="personal-briefing-group"><h3>{title}<span>{items.length}</span></h3>
     <ul>{items.map((item, index) => {
       const label = [item.title, item.reason, item.name, item.summary].find(v => typeof v === 'string' && v.trim());
-      const id = item.project_id ?? item.item_id ?? item.decision_id ?? item.artifact_id ?? item.report_id;
+      const delivery = kind === 'delivery';
+      const project = delivery && typeof item.project_id === 'string' ? projects?.find(p => p.project_id === item.project_id) : undefined;
+      const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : undefined;
+      const caption = delivery
+        ? [project?.title, name ? assetTitle(name, undefined, index+1) : `交付文件 ${index+1}`].filter(x => typeof x === 'string' && x.trim()).join(' · ')
+        : String(label ?? `事项 ${index+1}`);
+      const id = item.item_id ?? item.decision_id ?? item.artifact_id ?? item.report_id ?? item.project_id;
       return <li key={index}>
         {kind === 'project' && typeof item.project_id === 'string'
           ? <a href={`/workspace/organization?project=${encodeURIComponent(item.project_id)}`}>{String(label ?? `项目 ${index+1}`)}</a>
-          : <span>{String(label ?? `事项 ${index+1}`)}</span>}
+          : <span>{caption}</span>}
         {typeof item.status === 'string' && <small>{statusText(item.status)}</small>}
-        {(typeof id === 'string' || typeof item.status === 'string') && <details><summary>技术详情</summary>
+        {(typeof id === 'string' || typeof item.status === 'string' || (delivery && name)) && <details><summary>技术详情</summary>
+          {delivery && name && <small>文件名 {name}</small>}
+          {typeof item.project_id === 'string' && id !== item.project_id && <small>项目编号 {item.project_id}</small>}
           {typeof id === 'string' && <small>编号 {id}</small>}
           {typeof item.status === 'string' && <small>原始状态 {item.status}</small>}
         </details>}

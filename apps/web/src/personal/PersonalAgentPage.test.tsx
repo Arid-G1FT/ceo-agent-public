@@ -6,12 +6,15 @@ import { PersonalAgentPage } from './PersonalAgentPage';
 
 const base = '/api/v2/coordinator';
 let messages: Record<string, unknown>[];
+let projects: Record<string, unknown>[];
+let deliveries: Record<string, unknown>[];
 let provider = 'UNCONFIGURED';
 let failed = false;
 let corrected = false;
 let requests: { url: string; body: Record<string, unknown> }[];
 
 beforeEach(() => {
+  projects = []; deliveries = [];
   localStorage.clear(); messages = []; requests = []; provider = 'UNCONFIGURED'; failed = false; corrected = false;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(base, '');
@@ -29,7 +32,7 @@ beforeEach(() => {
     if (url === '/profile') result = { timezone: 'Asia/Shanghai', proactive_mode: 'observe' };
     if (url.startsWith('/memories?')) result = { items: [{ memory_id: 'mem1', normalized_key: 'language', statement: corrected ? '使用简体中文' : '使用中文', version: corrected ? 2 : 1, source_refs: [{ ref: 'explicit-user' }], origin: 'user', verification_status: 'USER_STATED' }] };
     if (url === '/memories/mem1/correct') { corrected = true; result = { memory_id: 'mem2', statement: body.statement }; }
-    if (url === '/briefing') result = { projects: [], open_items: [], decisions: [], routines: [], deliveries: [], reports: [], review_note: '未经人工抽验' };
+    if (url === '/briefing') result = { projects, open_items: [], decisions: [], routines: [], deliveries, reports: [], review_note: '未经人工抽验' };
     if (url === '/messages') {
       messages.push({ message_id: 'm1', role: 'user', content: body.content });
       if (provider === 'UNCONFIGURED') { status = 503; result = { detail: { status: 'UNCONFIGURED', message_id: 'm1', thread_id: 't1' } }; }
@@ -41,6 +44,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Personal Agent live API interface', () => {
+  it('describes files by project, retaining machine names and exact IDs only inside details', async () => {
+    projects = [{ project_id: 'project-only', title: '字形核验' }];
+    deliveries = [
+      { project_id: 'project-only', artifact_id: 'artifact-only', name: 'g1.json' },
+      { project_id: 'project-only', artifact_id: 'artifact-other', name: '手稿目录.pdf' },
+      { project_id: 'unknown-project', name: 'g2.json' },
+    ];
+    render(<PersonalAgentPage />);
+    const caption = await screen.findByText('字形核验 · 交付文件 1');
+    const row = caption.closest('li')!;
+    expect(row.querySelector('details')?.open).toBe(false);
+    expect(row.querySelector('details')?.textContent).toContain('g1.json');
+    expect(row.querySelector('details')?.textContent).toContain('artifact-only');
+    expect(screen.getByText('字形核验 · 手稿目录.pdf')).toBeTruthy();
+    expect(screen.getByText('交付文件 3')).toBeTruthy();
+  });
   it('shows persistent identity, thread, empty conversation and explicit provider state', async () => {
     render(<PersonalAgentPage />);
     expect(screen.getByRole('status').textContent).toContain('正在连接');

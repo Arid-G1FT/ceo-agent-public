@@ -26,3 +26,8 @@ const eventLabels: Record<string, string> = {
   ATTEMPT_SUSPENDED: '挂起执行', ATTEMPT_RESUMED: '恢复执行',
 };
 export function eventName(value: string) { return eventLabels[value] || value; }
+
+export function assetTitle(name: string, work?: string, number?: number) {
+  const opaqueName = /^(?:[a-z]\d+\.jsonl?|(?:(?:artifact[-_])?[a-f0-9]{12,}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.[a-z0-9]+)$/i;
+  return opaqueName.test(name) ? (work ? `${work}的交付文件` : number ? `交付文件 ${number}` : '交付文件') : name;
+}

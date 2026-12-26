@@ -1612,7 +1612,7 @@ if (CEO_LIVE) {
   }
 
   function clearMotion(){
-    packets.length=0;rings.length=0;papers.length=0;shots.length=0;flyInputs.length=0;receiptQueue.length=0;
+    packets.length=0;rings.length=0;papers.length=0;shots.length=0;flyInputs.length=0;
     SP.q.length=0;SP.webs.length=0;release();SP.anchor=null;
     SP.x=R.stage.x+SW*.53;SP.y=R.stage.y+SH*.5;SP.vx=0;SP.vy=0;plantLegs();
     wheelRot=0;wheelKick=0;motionUntil=0;showPhase();
@@ -1933,6 +1933,9 @@ if (CEO_LIVE) {
     if(seatsChanged)hoverAg=-1;
     sampleUsage(d);renderSeats(total,fresh);renderLivePanels(d,fresh);
     layout();drawReviewTotals();
+    // Changing seats invalidates coordinates only. Skip queued events only
+    // when the live record is no longer current.
+    if(!fresh)receiptQueue.length=0;
     if(!fresh||seatsChanged)clearMotion();
     const playing=fresh&&!paused&&!host.hidden;
     receiptQueue.push(...trackReceipts(d,playing));

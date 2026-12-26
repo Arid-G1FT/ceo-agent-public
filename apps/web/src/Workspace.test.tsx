@@ -284,15 +284,52 @@ describe('advanced workspace', () => {
     installMock({
       '/api/v1/projects/p1/routines': [{ routine_id: 'r1', name: '每日简报', enabled: true, version: 1 }],
       '/api/v1/projects/p1/schedules': [
-        { schedule_id: 'early', routine_id: 'r1', enabled: true, next_run_at: '2027-01-01T08:00:00+08:00' },
+        { schedule_id: 'early', routine_id: 'r1', enabled: true, next_run_at: '2099-01-01T08:00:00+08:00' },
         { schedule_id: 'ignored-invalid', routine_id: 'r1', enabled: true, next_run_at: 'invalid' },
-        { schedule_id: 'ignored-disabled', routine_id: 'r1', enabled: false, next_run_at: '2026-12-31T21:00:00Z' },
-        { schedule_id: 'another-routine', routine_id: 'r2', enabled: true, next_run_at: '2026-12-31T22:00:00Z' },
-        { schedule_id: 'latest-created', routine_id: 'r1', enabled: true, next_run_at: '2027-01-01T02:00:00Z' },
+        { schedule_id: 'ignored-disabled', routine_id: 'r1', enabled: false, next_run_at: '2098-12-31T21:00:00Z' },
+        { schedule_id: 'another-routine', routine_id: 'r2', enabled: true, next_run_at: '2098-12-31T22:00:00Z' },
+        { schedule_id: 'latest-created', routine_id: 'r1', enabled: true, next_run_at: '2099-01-01T02:00:00Z' },
       ],
     });
     const { container } = renderWorkspace('routines');
-    await waitFor(() => expect(container.querySelector('time')?.dateTime).toBe('2027-01-01T00:00:00.000Z'));
+    await waitFor(() => expect(container.querySelector('time')?.dateTime).toBe('2099-01-01T00:00:00.000Z'));
+  });
+
+  it('can stop an active schedule without enabling the disabled schedules first', async () => {
+    const fetchMock = installMock({
+      '/api/v1/projects/p1/schedules': [
+        { schedule_id: 'active', routine_id: 'r1', enabled: true, next_run_at: '2099-01-01T02:00:00Z' },
+        { schedule_id: 'disabled', routine_id: 'r1', enabled: false },
+      ],
+    });
+    renderWorkspace('routines');
+    const stop = await screen.findByRole('button', {name: '全部停用'});
+    expect(screen.getByText(/部分启用/)).toBeTruthy();
+    expect(screen.getByRole('button', {name: '全部启用'})).toBeTruthy();
+    fireEvent.click(stop);
+    await waitFor(() => expect(request(fetchMock, '/api/v1/routines/r1')?.[1]?.method).toBe('PATCH'));
+    expect(JSON.parse(String(request(fetchMock, '/api/v1/routines/r1')?.[1]?.body))).toEqual({enabled:false,expected_version:1});
+  });
+
+  it('stops presenting a passed time as the next run while the page remains open', async () => {
+    const due = Date.now() + 3600000;
+    const rows = [{schedule_id:'active', routine_id:'r1', enabled:true, next_run_at:new Date(due).toISOString()}];
+    const fetchMock = installMock({
+      '/api/v1/projects/p1/schedules': rows,
+      '/api/v1/projects/p1/routines': [{routine_id:'r1',name:'每日简报',enabled:true,version:1}],
+    });
+    vi.useFakeTimers({ toFake:['Date','setInterval','clearInterval'] });
+    try {
+      const {container} = renderWorkspace('routines');
+      await waitFor(() => expect(container.querySelector('time')).toBeTruthy());
+      const endpoint = '/api/v1/projects/p1/schedules';
+      const count = () => fetchMock.mock.calls.filter(([path]) => path === endpoint).length;
+      const before = count();
+      vi.setSystemTime(due + 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+      expect(container.querySelector('time')).toBeNull();
+      expect(count()).toBeGreaterThan(before);
+    } finally { vi.useRealTimers(); }
   });
 
   it('corrects memory with an optimistic-lock version', async () => {

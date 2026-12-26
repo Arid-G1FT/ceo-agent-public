@@ -62,6 +62,24 @@ it('keeps decorative wheel marks free of generated usage figures',async()=>{
   expect(wheel.includes('labelVal(')).toBe(false);
 });
 
+it('retains verified animations waiting for another seat page but discards stale events',async()=>{
+  const wheel=(await import('./cyberdaddy-v2.js?raw')).default;
+  const clear=wheel.slice(wheel.indexOf('  function clearMotion('),wheel.indexOf('  function playReceipt('));
+  const update=wheel.slice(wheel.indexOf('  function realSpider('),wheel.indexOf('  function seatAt('));
+  const run=new Function('fresh',[
+    'const tip={},flyTip={},host={},CEO_DATA={agents:[{id:"second"}]},ceoFresh=()=>fresh;',
+    'const pageSize=1,paused=false,assignSeats=agents=>agents.map(a=>({a})),trackReceipts=()=>[];',
+    'const noop=()=>{},sampleUsage=noop,renderSeats=noop,renderLivePanels=noop,layout=noop,drawReviewTotals=noop,paintLive=noop;',
+    'let page=0,shown=[{a:{id:"first"}}],hoverAg=1,motionUntil=1,wheelRot=0,wheelKick=0;',
+    'const packets=[],rings=[],papers=[],shots=[],flyInputs=[],receiptQueue=["review","deliver"],played=[];',
+    'const SP={q:[],webs:[]},release=noop,R={stage:{x:0,y:0}},SW=1,SH=1,plantLegs=noop,showPhase=noop;',
+    'const nextReceipt=()=>played.push(receiptQueue.shift());',
+    clear,update,'realSpider();return {played,receiptQueue};',
+  ].join('\n'));
+  expect(run(true)).toEqual({played:['review'],receiptQueue:['deliver']});
+  expect(run(false)).toEqual({played:[],receiptQueue:[]});
+});
+
 it('plays a newly observed receipt once its motion is verified without replaying initial, paused or stale history',async()=>{
   const wheel=(await import('./cyberdaddy-v2.js?raw')).default;
   // Load the real frame message helpers without starting the canvas loop in jsdom.
