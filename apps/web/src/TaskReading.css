@@ -1,0 +1,71 @@
+.task-reading :is(.page-heading h1, .panel-heading h2, .record-fields dd, .record-detail-body pre, .record-detail-body code) {
+  overflow-wrap: anywhere;
+}
+
+.task-reading :is(.task-main strong, .decision-row strong, .artifact-row strong) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.task-reading :is(.record-intro, .record-help, .record-run > p, .record-review p, .decision-actions p) {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.task-reading .metric-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.task-reading .metric-strip > div { min-height: 76px; padding: 10px 14px; gap: 5px; }
+.task-reading .metric-label { font-size: 12px; }
+.task-reading .metric-strip strong { font-size: 24px; }
+.task-reading .metric-strip > div:last-child { border-right: 1px solid var(--line-strong); }
+.task-reading .heading-actions { min-width: 0; max-width: min(100%, 330px); }
+.task-reading .panel-heading { gap: 12px; }
+.task-reading .panel-heading h2 { font-size: 16px; }
+.task-reading .task-state { flex: none; }
+.task-reading .record-next { border-inline-start: 2px solid var(--cyan); padding: 10px 14px; background: var(--panel-raised); }
+.task-reading .record-next h3,
+.task-reading .record-run-heading h3,
+.task-reading .record-review h3,
+.task-reading .decision-reason h3 { font-size: 14px; margin: 0 0 6px; }
+.task-reading .record-next p { font-size: 14px; line-height: 1.6; margin: 0; }
+.task-reading .record-next a { display: inline-block; font-size: 13px; font-weight: 700; margin-top: 8px; color: var(--cyan); }
+.task-reading .record-run { margin-top: 16px; }
+.task-reading .record-run-heading { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.task-reading .record-review { padding: 16px 0 4px; }
+.task-reading .decision-reason h3:not(:first-child) { margin-top: 14px; }
+.task-reading .decision-list > .record-help { padding: 10px 12px; }
+.task-reading .record-confirm { min-width: 0; flex: 1 1 140px; }
+.task-reading .heading-actions .record-confirm { flex: none; }
+.task-reading .record-confirm .button { width: 100%; }
+.task-reading .record-confirm-panel { padding: 10px; margin-top: 6px; border: 1px solid var(--line-strong); background: var(--panel-raised); }
+.task-reading .record-confirm-panel p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
+.task-reading .record-extra { margin-top: 16px; }
+.task-reading .record-create-link { padding-block: 0 18px; }
+.task-reading .record-delivery-receipt { padding: clamp(16px, 2vw, 28px); }
+.task-reading .record-events { margin: 0; padding-inline-start: 20px; }
+.task-reading .record-events > li { margin: 8px 0; }
+.task-reading .record-events p { margin: 0; }
+.task-reading .event-section > .record-details { padding-inline: 16px; }
+
+.record-details { min-width: 0; margin-top: 12px; border-top: 1px solid var(--line); color: var(--muted); }
+.record-details > summary { min-height: 44px; padding-block: 12px; cursor: pointer; font-size: 13px; font-weight: 700; color: var(--cyan); }
+.record-detail-body { min-width: 0; padding: 4px 0 10px; font-size: 12px; line-height: 1.6; }
+.record-detail-body :is(code, pre) { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.record-detail-body pre { margin: 8px 0; padding: 12px; border: 1px solid var(--line); background: var(--panel-raised); }
+.record-fields { margin: 0; }
+.record-fields > div { display: grid; grid-template-columns: minmax(75px, .5fr) minmax(0, 1fr); gap: 8px; padding: 4px 0; }
+.record-fields dd { min-width: 0; margin: 0; }
+.task-reading .decision-scope { padding: 10px 12px; margin-top: 12px; background: var(--panel-raised); }
+.task-reading .decision-scope dt { overflow-wrap: anywhere; color: var(--muted); }
+.task-reading .decision-scope dd { white-space: pre-wrap; }
+.record-details .hash-block { padding: 10px 0; }
+.record-alert { flex-wrap: wrap; }
+.record-alert p { margin: 0; }
+.record-alert .record-details { order: 1; flex-basis: 100%; margin-top: 0; }
+
+@media (max-width: 640px) {
+  .task-reading .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .task-reading .heading-actions { max-width: 100%; }
+  .task-reading .record-confirm { flex-basis: auto; }
+}

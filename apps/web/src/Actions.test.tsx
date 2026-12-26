@@ -27,10 +27,10 @@ function response(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
 }
 
-function installMock(currentAttempt = attempt, currentTasks: unknown[] | null = null) {
+function installMock(currentAttempt: typeof attempt & { session_id?: string } = attempt, currentTasks: unknown[] | null = null, activeProject: typeof project & {metadata?:object} = project) {
   const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
-    if (url === '/api/v1/projects') return response([project]);
+    if (url === '/api/v1/projects') return response([activeProject]);
     if (url === '/api/v1/projects/p1/tasks') return response(currentTasks ?? [{ ...task, attempt_ids: ['a1'] }]);
     if (url === '/api/v1/attempts/a1') return response(currentAttempt);
     if (url === '/api/v1/provider/status') return response({ provider: 'Kimi Code CLI', mode: 'real' });
@@ -58,11 +58,44 @@ describe('task execution controls', () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ complex: true });
   });
 
+  it('guides a team-managed submission back to the original conversation without offering local reruns', async () => {
+    const run = { ...attempt, status:'SUBMITTED', provider:'host', review_id:'r1' };
+    installMock(run, [{ ...task, status:'UNVERIFIED', attempt_ids:['a1'] }]);
+    renderApp();
+    await screen.findByText(/第 1 次执行/);
+    expect(screen.queryAllByText(/再次模拟执行|用 Kimi 重新执行/)).toHaveLength(0);
+    expect(screen.getByText(/原工作对话.*重新接单/)).toBeTruthy();
+  });
+
+  it('does not offer individual or batch Kimi execution before a managed order is claimed', async () => {
+    installMock(attempt, [task], { ...project, metadata:{execution_mode:'host'} });
+    renderApp();
+    await screen.findByText('接下来做什么');
+    expect(screen.queryAllByText(/并行执行就绪任务|Kimi 真实执行|模拟执行/)).toHaveLength(0);
+    expect(screen.getByText(/原工作对话.*接单/)).toBeTruthy();
+  });
+
+  it('does not claim the team is waiting to take a submitted task when its history is unavailable', async () => {
+    const fetchMock = installMock(attempt, [{...task,status:'UNVERIFIED',attempt_ids:['a1']}],
+      { ...project, metadata:{execution_mode:'host'} });
+    const ordinary = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, options) => String(url) === '/api/v1/attempts/a1'
+      ? Promise.resolve(new Response('{}',{status:503})) : ordinary(url,options));
+    renderApp();
+    await screen.findByText('数据未能载入');
+    expect(screen.queryByText(/等待团队接单/)).toBeNull();
+    expect(screen.getByText(/请先核实项目和执行记录/)).toBeTruthy();
+  });
+
   it('submits a real provider selection to the backend', async () => {
     const fetchMock = installMock();
     renderApp();
-    const button = await screen.findByRole('button', { name: 'Kimi 真实执行' });
+    const button = await screen.findByRole('button', { name: '用 Kimi 重新执行' });
     fireEvent.click(button);
+    expect(screen.getByText(/消耗账号用量，可能产生费用/)).toBeTruthy();
+    expect(screen.getByText(/前置工单.*交付文件全文.*仅本项目/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/tasks/t1/attempts', expect.objectContaining({ method: 'POST' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/tasks/t1/attempts', expect.objectContaining({ method: 'POST' })));
     const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/tasks/t1/attempts');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
@@ -73,6 +106,10 @@ describe('task execution controls', () => {
     renderApp();
     const button = await screen.findByRole('button', { name: '并行执行就绪任务' });
     fireEvent.click(button);
+    expect(screen.getByText(/当前有 1 张工单显示就绪.*把内容发送给 Kimi/)).toBeTruthy();
+    expect(screen.getByText(/前置工单.*交付文件全文.*仅本项目/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' })));
     const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/projects/p1/attempts:run-ready');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
@@ -82,6 +119,7 @@ describe('task execution controls', () => {
     const fetchMock = installMock();
     renderApp();
     fireEvent.click(await screen.findByRole('button', { name: '校验并附证据' }));
+    expect((screen.getByRole('button', { name: '请 Kimi 复核' }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({ method: 'POST' })));
     const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/attempts/a1/evidence');
     expect(JSON.parse(String(call?.[1]?.body)).artifact_id).toBe('f1');
@@ -90,8 +128,26 @@ describe('task execution controls', () => {
   it('starts an independent Kimi review only when evidence exists', async () => {
     const fetchMock = installMock({ ...attempt, evidence_ids: ['e1'] });
     renderApp();
-    fireEvent.click(await screen.findByRole('button', { name: '独立 Kimi 验收' }));
+    fireEvent.click(await screen.findByRole('button', { name: '请 Kimi 复核' }));
+    expect(screen.getByText(/文件内容会发送给 Kimi 检查.*仍需人工验收/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/attempts/a1/reviews/auto', expect.objectContaining({ method: 'POST' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attempts/a1/reviews/auto', expect.objectContaining({ method: 'POST' })));
+  });
+
+  it('shows the current work order and next step before its technical record', async () => {
+    installMock({ ...attempt, session_id: 'session-396-locally-generated-demo' });
+    renderApp();
+    expect(await screen.findByRole('heading', { name: 'Write brief', level: 2 })).toBeTruthy();
+    expect(await screen.findByText('本次执行已生成文件。请先校验文件，再发起复核。')).toBeTruthy();
+    expect(screen.getByText('第 1 次执行').closest('details')).toBeNull();
+    expect(screen.getByText('t1', { exact: true }).closest('details')?.open).toBe(false);
+    const session = screen.getByText('session-396-locally-generated-demo');
+    const technical = session.closest('details')!;
+    expect(technical.open).toBe(false);
+    fireEvent.click(technical.querySelector('summary')!);
+    expect(technical.open).toBe(true);
+    expect(technical.textContent).toContain('a1');
   });
 
   it('keeps fetched event history when a live event arrives', async () => {

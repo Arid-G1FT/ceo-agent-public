@@ -14,7 +14,7 @@ One agent checks goals and limits, another compares risks, and a third assembles
 
 [![A separate five-task local run. The final check needs the font self-test results and a priority order for drawing missing characters.](docs/assets/task-dependencies.png)](docs/assets/task-dependencies.png)
 
-This [workbench preview](https://github.com/Arid-G1FT/ceo-agent-public/pull/41) shows an isolated local run with synthetic inputs. All five tasks passed the scripted checks. User acceptance is a separate step. The main-branch UI below differs from the preview.
+Open **团队 → 工单顺序** to trace dependencies. This [workbench view](https://github.com/Arid-G1FT/ceo-agent-public/pull/41) shows an isolated local run with synthetic inputs. All five tasks passed the scripted checks. User acceptance is a separate step.
 
 ## Run locally
 
@@ -37,10 +37,10 @@ npm run dev
 Open [New project](http://127.0.0.1:7100/projects/new). Ask for a one-page release risk brief based on two fictional tickets. Mark login as retested and export as pending. Prohibit publication and messaging.
 
 1. Choose **创建项目** and **生成多角色计划**. The plan contains two research tasks and a brief that depends on both.
-2. Select the first task and choose **模拟执行** once. If the timeline still shows zero attempts after `ATTEMPT_COMPLETED`, refresh the page before taking any further action.
+2. In **工单**, select the first task and choose **模拟执行** once. Wait for **第 1 次执行** to show **执行已结束**. If no record appears, refresh before taking any further action.
 3. Choose **校验并附证据**. Look for one artifact and one evidence record. The task remains unverified. Stop here and press Ctrl+C in the terminal.
 
-Parallel execution and Kimi execution or review can incur charges. Stick to the simulator for this example.
+After confirmation, parallel execution, Kimi execution and Kimi review can send task and file contents to the provider and incur charges. Stick to the simulator for this example.
 
 <details>
 <summary>Optional offline scoring example</summary>

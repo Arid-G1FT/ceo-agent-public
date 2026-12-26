@@ -4,7 +4,7 @@ export type Project = {
   goal: string;
   constraints?: string[];
   expected_deliverables?: string[];
-  metadata?: { draft_registration?: string; workflow_contact?: string; engineering?: object };
+  metadata?: { execution_mode?: string; draft_registration?: string; workflow_contact?: string; engineering?: object };
   status: string;
   created_at?: string;
   updated_at?: string;

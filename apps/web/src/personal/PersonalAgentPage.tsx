@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PersonalApiError, personalFetch } from './fetch';
+import { assetTitle } from '../recordLabels';
 import type { Briefing, Item, Memory, Message, Thread } from './types';
 import './personal.css';
 
-const routeLabels: Record<string, string> = { direct_answer: '直接回复', memory_query: '记忆查询', tool_call: '只读工具', schedule: 'Routine', project: '项目规划', decision: '待决策' };
+const routeLabels: Record<string, string> = { direct_answer: '直接回复', memory_query: '记忆查询', tool_call: '只读工具', schedule: '定时跟进', project: '项目规划', decision: '待决策' };
+const statusLabels = new Map(Object.entries({
+  DRAFT: '草稿', OPEN: '待处理', ACTIVE: '进行中', PENDING: '待处理', READY: '可开始',
+  BLOCKED: '受阻', RUNNING: '正在执行', DONE: '已完成', COMPLETED: '已完成', SUBMITTED: '待复核',
+  UNVERIFIED: '未验证', REJECTED: '已拒绝', FAILED: '失败', VERIFIED: '已核验',
+  CANCELLED: '已取消', PAUSED: '已暂停', SUSPENDED: '已暂停', APPROVED: '已批准',
+}));
+const statusText = (value: unknown) => typeof value === 'string' ? statusLabels.get(value) ?? '状态待确认' : '';
 const makeKey = () => crypto.randomUUID();
 
 function hostId() {
@@ -135,7 +143,7 @@ export function PersonalAgentPage() {
         const tid = pending.current?.thread;
         pending.current = null; setDraft('');
         if (tid) await loadHistory(tid);
-        setNotice('消息已保存。配置 Web Provider 或从 Codex / DSH 继续对话。');
+        setNotice('消息已保存。网页还不能回复，请在 Codex 或 DeepSeek Harness 里继续。');
       } else setError(e instanceof Error ? e.message : '消息发送失败，请重试。');
     } finally { setBusy(false); textarea.current?.focus(); }
   }
@@ -161,14 +169,14 @@ export function PersonalAgentPage() {
   }
 
   return <section className="personal-page" aria-labelledby="personal-title">
-    <header className="personal-heading"><div><h1 id="personal-title">从目标开始。</h1><p><strong>chief-of-staff</strong><span>持续对话、记忆与项目跟进</span></p></div><div className="personal-state"><span role="status" aria-live="polite">{connection}</span>{provider === 'UNCONFIGURED' && <span className="personal-provider">Web Provider 未配置</span>}</div></header>
+    <header className="personal-heading"><div><h1 id="personal-title">从目标开始。</h1><p><strong>项目助理</strong><span>可以跨项目提问，也可以在这里修改你的偏好。</span></p></div><div className="personal-state"><span role="status" aria-live="polite">{connection}</span>{provider === 'UNCONFIGURED' && <span className="personal-provider">网页尚未接入回复模型</span>}</div></header>
     {error && <div role="alert" className="personal-error">{error}<button onClick={() => setRefresh(v => v + 1)}>重新连接</button></div>}
     <div className="personal-layout">
       <section className="personal-conversation" aria-label="持续对话">
-        <div className="personal-threadbar"><label htmlFor="personal-thread">当前对话</label><select id="personal-thread" value={thread} disabled={busy || !session} onChange={e => setThread(e.target.value)}>{threads.map(t => <option key={t.thread_id} value={t.thread_id}>{t.title} ({t.thread_id.slice(0, 8)})</option>)}</select><button disabled={busy || !connected} onClick={() => void newThread()}>新对话</button></div>
+        <div className="personal-threadbar"><label htmlFor="personal-thread">当前对话</label><select id="personal-thread" value={thread} disabled={busy || !session} onChange={e => setThread(e.target.value)}>{threads.map((t, i) => <option key={t.thread_id} value={t.thread_id}>{t.title || '对话'}{threads.filter(other => other.title === t.title).length > 1 ? ' · ' + (i + 1) : ''}</option>)}</select><button disabled={busy || !connected} onClick={() => void newThread()}>新对话</button></div>
         <div className="personal-history" role="log" aria-label="历史消息" aria-live="polite">
-          {!messages.length && <p className="personal-empty">开始一段对话，历史会持续保留。</p>}
-          {messages.map(m => <article key={m.message_id} className={`personal-message personal-${m.role}`}><span className="personal-speaker">{m.role === 'user' ? '你' : '幕僚长'}{m.proposal && <em>{routeLabels[m.proposal.route] || m.proposal.route}</em>}</span><p>{m.content}</p>{m.proposal?.route === 'project' && typeof m.response?.effect.project_id === 'string' && <a className="personal-project-result" href={`/workspace/organization?project=${encodeURIComponent(m.response.effect.project_id)}`}>项目 {m.response.effect.project_id} / {String(m.response.effect.status ?? '规划已提交')}</a>}</article>)}
+          {!messages.length && <p className="personal-empty">说说你想完成什么。比如，帮我整理本周还在等我决定的事项。</p>}
+          {messages.map(m => <article key={m.message_id} className={`personal-message personal-${m.role}`}><span className="personal-speaker">{m.role === 'user' ? '你' : '项目助理'}{m.proposal && <em>{Object.prototype.hasOwnProperty.call(routeLabels, m.proposal.route) ? routeLabels[m.proposal.route] : '处理建议'}</em>}</span><p>{m.content}</p>{m.proposal?.route === 'project' && typeof m.response?.effect.project_id === 'string' && <a className="personal-project-result" href={`/workspace/organization?project=${encodeURIComponent(m.response.effect.project_id)}`}>查看项目 · {statusText(m.response.effect.status) || '查看规划'}</a>}</article>)}
         </div>
         <form className="personal-compose" onSubmit={e => { e.preventDefault(); void send(); }}>
           <label htmlFor="personal-message">发送消息</label><textarea id="personal-message" ref={textarea} value={draft} onChange={e => setDraft(e.target.value)} maxLength={20000} rows={3} placeholder="说说你需要什么，简单请求直接处理。" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
@@ -178,23 +186,56 @@ export function PersonalAgentPage() {
       </section>
       <aside className="personal-context" aria-label="个人上下文">
         <nav aria-label="个人上下文视图"><button aria-pressed={tab === 'briefing'} onClick={() => setTab('briefing')}>跨项目简报</button><button aria-pressed={tab === 'memory'} onClick={() => setTab('memory')}>记忆与偏好</button></nav>
-        {tab === 'memory' ? <div className="personal-context-body"><h2>用户记忆</h2><label htmlFor="personal-query">检索记忆</label><input id="personal-query" value={query} onChange={e => setQuery(e.target.value)} placeholder="关键词" />{!memories.length && <p className="personal-empty">没有匹配记忆。可从宿主对话保存明确偏好。</p>}{memories.map(memory => <article className="personal-memory" key={memory.memory_id}><h3>{memory.normalized_key}</h3><p>{memory.statement}</p><small>版本 {memory.version} / {memory.verification_status === 'USER_STATED' ? '用户明确提供' : '未经人工抽验'}</small><details><summary>来源</summary><pre>{JSON.stringify(memory.source_refs, null, 2)}</pre></details><button onClick={() => { setCorrection(memory); setStatement(memory.statement); }}>纠正 {memory.normalized_key}</button></article>)}{correction && <form className="personal-correction" onSubmit={e => { e.preventDefault(); void saveCorrection(); }}><label htmlFor="personal-correction">纠正内容</label><textarea id="personal-correction" value={statement} onChange={e => setStatement(e.target.value)} required maxLength={10000} /><button type="submit" disabled={busy}>保存纠正</button><button type="button" onClick={() => setCorrection(null)}>取消</button></form>}</div> : <div className="personal-context-body"><h2>跨项目简报</h2>{briefing ? <><BriefingList title="项目索引" empty="还没有项目" items={briefing.projects} kind="project" /><BriefingList title="未决事项" empty="没有未决事项" items={briefing.open_items} /><BriefingList title="待决策" empty="没有待决策" items={briefing.decisions} /><BriefingList title="Routine" empty="没有 Routine" items={briefing.routines} /><BriefingList title="可信交付" empty="没有可信交付" items={briefing.deliveries} /><BriefingList title="报告" empty="没有报告" items={briefing.reports} /><small>{briefing.review_note}</small></> : <p>正在读取简报…</p>}</div>}
-        {tab === 'briefing' && briefing && <RoutineActivity pending={briefing.pending_triggers ?? []} reports={briefing.routine_reports ?? []} />}
+        {tab === 'memory' ? <div className="personal-context-body"><h2>用户记忆</h2><label htmlFor="personal-query">检索记忆</label><input id="personal-query" value={query} onChange={e => setQuery(e.target.value)} placeholder="关键词" />{!memories.length && <p className="personal-empty">没有匹配记忆。可以在 Codex 或 DeepSeek Harness 对话中明确告诉助理你的偏好。</p>}{memories.map(memory => <article className="personal-memory" key={memory.memory_id}><h3>{memory.normalized_key === 'language' ? '语言偏好' : '已记录的偏好'}</h3><p>{memory.statement}</p><small>版本 {memory.version} / {memory.verification_status === 'USER_STATED' ? '用户明确提供' : '未经人工抽验'}</small><details><summary>技术详情</summary><small>记录名称 {memory.normalized_key}</small><pre>{JSON.stringify(memory.source_refs, null, 2)}</pre></details><button onClick={() => { setCorrection(memory); setStatement(memory.statement); }} aria-label={'修改 ' + (memory.normalized_key === 'language' ? '语言偏好' : memory.statement)}>修改偏好</button></article>)}{correction && <form className="personal-correction" onSubmit={e => { e.preventDefault(); void saveCorrection(); }}><label htmlFor="personal-correction">纠正内容</label><textarea id="personal-correction" value={statement} onChange={e => setStatement(e.target.value)} required maxLength={10000} /><button type="submit" disabled={busy}>保存纠正</button><button type="button" onClick={() => setCorrection(null)}>取消</button></form>}</div> : <div className="personal-context-body"><h2>跨项目简报</h2>{briefing ? <>
+          {!briefing.decisions.length && !briefing.open_items.length && !briefing.pending_triggers?.length && <p>目前没有需要你决定或跟进的事。</p>}
+          <BriefingList title="待我决定" items={briefing.decisions} />
+          <BriefingList title="待跟进" items={briefing.open_items} />
+          <BriefingList title="我的项目" items={briefing.projects} kind="project" />
+          <BriefingList title="定时跟进" items={briefing.routines} />
+          <BriefingList title="交付记录" items={briefing.deliveries} kind="delivery" projects={briefing.projects} />
+          <BriefingList title="报告" items={briefing.reports} />
+          <small>{briefing.review_note}</small>
+        </> : <p>正在读取简报…</p>}</div>}
+        {tab === 'briefing' && briefing && Boolean(briefing.pending_triggers?.length || briefing.routine_reports?.length) && <RoutineActivity pending={briefing.pending_triggers ?? []} reports={briefing.routine_reports ?? []} />}
         {profile && <footer>时区 {profile.timezone}<span>主动模式：{profile.proactive_mode === 'observe' ? '观察（默认静默）' : '辅助'}</span></footer>}
       </aside>
     </div>
   </section>;
 }
 
-function BriefingList({ title, empty, items, kind }: { title: string; empty: string; items: Item[]; kind?: string }) {
-  return <section className="personal-briefing-group"><h3>{title}<span>{items.length}</span></h3>{!items.length ? <p>{empty}</p> : <ul>{items.map((item, index) => <li key={String(item.project_id ?? item.item_id ?? index)}>{kind === 'project' && typeof item.project_id === 'string' ? <a href={`/workspace/organization?project=${encodeURIComponent(item.project_id)}`}>{String(item.title ?? item.project_id)}</a> : <span>{String(item.title ?? item.reason ?? item.name ?? item.summary ?? item.decision_id ?? item.artifact_id ?? item.report_id ?? '事项')}</span>}{typeof item.status === 'string' && <small>{item.status}</small>}</li>)}</ul>}</section>;
+function BriefingList({ title, items, kind, projects }: { title: string; items: Item[]; kind?: 'project' | 'delivery'; projects?: Item[] }) {
+  if (!items.length) return kind === 'project' ? <p>还没有项目</p> : null;
+  return <section className="personal-briefing-group"><h3>{title}<span>{items.length}</span></h3>
+    <ul>{items.map((item, index) => {
+      const label = [item.title, item.reason, item.name, item.summary].find(v => typeof v === 'string' && v.trim());
+      const delivery = kind === 'delivery';
+      const project = delivery && typeof item.project_id === 'string' ? projects?.find(p => p.project_id === item.project_id) : undefined;
+      const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : undefined;
+      const caption = delivery
+        ? [project?.title, name ? assetTitle(name, undefined, index+1) : `交付文件 ${index+1}`].filter(x => typeof x === 'string' && x.trim()).join(' · ')
+        : String(label ?? `事项 ${index+1}`);
+      const id = item.item_id ?? item.decision_id ?? item.artifact_id ?? item.report_id ?? item.project_id;
+      return <li key={index}>
+        {kind === 'project' && typeof item.project_id === 'string'
+          ? <a href={`/workspace/organization?project=${encodeURIComponent(item.project_id)}`}>{String(label ?? `项目 ${index+1}`)}</a>
+          : <span>{caption}</span>}
+        {typeof item.status === 'string' && <small>{statusText(item.status)}</small>}
+        {(typeof id === 'string' || typeof item.status === 'string' || (delivery && name)) && <details><summary>技术详情</summary>
+          {delivery && name && <small>文件名 {name}</small>}
+          {typeof item.project_id === 'string' && id !== item.project_id && <small>项目编号 {item.project_id}</small>}
+          {typeof id === 'string' && <small>编号 {id}</small>}
+          {typeof item.status === 'string' && <small>原始状态 {item.status}</small>}
+        </details>}
+      </li>;
+    })}</ul>
+  </section>;
 }
 
 function RoutineActivity({ pending, reports }: { pending: Item[]; reports: Message[] }) {
-  return <section className="personal-routine-activity" aria-label="Routine 跟进">
-    <h3>Routine 跟进</h3>
+  return <section className="personal-routine-activity" aria-label="自动跟进记录">
+    <h3>自动跟进记录</h3>
     {!pending.length && !reports.length && <p>没有待处理触发或应用内汇报</p>}
-    {pending.map(item => <article key={String(item.trigger_id)}><strong>{item.waiting_status === 'HOST_PROCESSING' ? '宿主正在处理' : '等待宿主处理'}</strong><small>触发 {String(item.trigger_id)}</small><small>来源 {String(item.source_id)}</small></article>)}
-    {reports.map(report => <article key={report.message_id}><strong>已汇报</strong><p>{report.content}</p><small>应用内汇报 / 来源会话 {report.source_session_id}</small><small>触发 {report.source_trigger_id}</small><details><summary>汇报来源</summary><pre>{JSON.stringify(report.source_refs ?? [], null, 2)}</pre></details></article>)}
+    {pending.map(item => <article key={String(item.trigger_id)}><strong>{item.waiting_status === 'HOST_PROCESSING' ? '应用正在处理' : '等待应用处理'}</strong><details><summary>技术详情</summary><small>触发编号 {String(item.trigger_id)}</small><small>来源 {String(item.source_id)}</small></details></article>)}
+    {reports.map(report => <article key={report.message_id}><strong>已汇报</strong><p>{report.content}</p><details><summary>技术详情</summary><small>来源对话 {report.source_session_id}</small><small>触发编号 {report.source_trigger_id}</small><pre>{JSON.stringify(report.source_refs ?? [], null, 2)}</pre></details></article>)}
   </section>;
 }

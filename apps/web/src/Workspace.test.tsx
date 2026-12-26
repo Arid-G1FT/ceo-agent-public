@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import WorkspacePage from './WorkspacePage';
 
 const projectId = 'p1';
@@ -15,11 +15,18 @@ function response(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
 }
 
+function deferredResponse() {
+  let resolve!: (value: Promise<Response>) => void;
+  const pending = new Promise<Response>(done => { resolve = done; });
+  return { pending, respond: (body: unknown, status?: number) => resolve(response(body, status)) };
+}
+
 function installMock(overrides: Record<string, unknown> = {}) {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url in overrides) {
       const value = overrides[url];
+      if (typeof value === 'function') return (value as () => Promise<Response>)();
       return value instanceof Response ? Promise.resolve(value) : response(value);
     }
     if (url === `/api/v1/projects/${projectId}/responsibilities`) return response([node]);
@@ -40,11 +47,13 @@ function installMock(overrides: Record<string, unknown> = {}) {
   return fetchMock;
 }
 
-function renderWorkspace(section: string) {
+function renderWorkspace(section: string, otherProject = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/workspace/${section}?project=${projectId}`]}>
+  const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/workspace/${section}?project=${projectId}`]}>
+    {otherProject && <Link to={`/workspace/${section}?project=p2`}>切到项目 B</Link>}
     <Routes><Route path="/workspace/:section" element={<WorkspacePage />} /></Routes>
   </MemoryRouter></QueryClientProvider>);
+  return { ...view, client };
 }
 
 function request(fetchMock: ReturnType<typeof installMock>, url: string) {
@@ -57,29 +66,283 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function openCollaborationDetails() {
+  const details = screen.getByText('co1').closest('details')!;
+  expect(details.open).toBe(false);
+  fireEvent.click(within(details).getByText('技术详情'));
+  expect(details.open).toBe(true);
+  return within(details);
+}
+
 describe('advanced workspace', () => {
   it('shows responsibility hierarchy and a textual DAG from real records', async () => {
     installMock();
     renderWorkspace('organization');
-    expect(await screen.findByRole('heading', { name: '组织与责任' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '团队分工', level: 1 })).toBeTruthy();
     expect(await screen.findByText('根协调者')).toBeTruthy();
-    expect(screen.getByRole('list', { name: '责任节点列表' })).toBeTruthy();
-    expect(screen.getByText('根节点 · 无上级')).toBeTruthy();
+    expect(screen.getByRole('list', { name: '团队角色列表' })).toBeTruthy();
+    expect(screen.getByText('未登记上级')).toBeTruthy();
+  });
+
+  it.each(['tasks', 'responsibilities'] as const)('shows available organization data while %s is pending', async (pendingSide) => {
+    const pending = deferredResponse();
+    installMock({
+      '/api/v1/projects/p1/tasks': () => pendingSide === 'tasks' ? pending.pending : response([
+        { task_id: 'task1', title: '先写草稿', status: 'READY', node_id: node.node_id },
+      ]),
+      '/api/v1/projects/p1/responsibilities': () => pendingSide === 'responsibilities' ? pending.pending : response([node]),
+    });
+    renderWorkspace('organization');
+    if (pendingSide === 'tasks') {
+      expect(await screen.findByRole('button', { name: '根协调者' })).toBeTruthy();
+      expect(screen.getByText('正在读取工单…')).toBeTruthy();
+      expect(screen.queryByText('0 张工单')).toBeNull();
+      await act(async () => pending.respond([]));
+      expect(await screen.findByText('0 张工单')).toBeTruthy();
+    } else {
+      expect(await screen.findByRole('button', { name: '先写草稿' })).toBeTruthy();
+      expect(screen.getByText('正在读取团队角色…')).toBeTruthy();
+      expect(screen.queryByText(/负责角色记录缺失/)).toBeNull();
+      await act(async () => pending.respond([node]));
+      const details = screen.getByRole('region', { name: '工单详情 · 先写草稿' });
+      expect(await within(details).findByRole('button', { name: /根协调者/ })).toBeTruthy();
+    }
+  });
+
+  it('keeps two immediate destinations and opens the managed pages without dropping the project', async () => {
+    const fetchMock = installMock();
+    renderWorkspace('organization');
+    const navigation = screen.getByRole('navigation', { name: '团队与项目管理' });
+    expect(Array.from(navigation.querySelectorAll(':scope > a'), link => link.textContent)).toEqual(['团队分工', '协作']);
+    expect(within(navigation).getByRole('link', { name: '团队分工' }).getAttribute('aria-current')).toBe('page');
+    const summary = within(navigation).getByText('项目管理');
+    const group = summary.closest('details')!;
+    expect(group.open).toBe(false);
+    expect(summary.tagName).toBe('SUMMARY');
+
+    fireEvent.click(summary);
+    expect(group.open).toBe(true);
+    const permissions = within(group).getByRole('link', { name: '权限检查' });
+    expect(permissions.getAttribute('href')).toBe('/workspace/permissions?project=p1');
+    expect(within(group).getAllByRole('link')).toHaveLength(5);
+    fireEvent.click(permissions);
+    expect(await screen.findByRole('heading', { name: '权限检查', level: 1 })).toBeTruthy();
+    expect(permissions.getAttribute('aria-current')).toBe('page');
+    expect(summary.textContent).toContain('当前：权限检查');
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('names the active managed page on a deep link with project management collapsed', async () => {
+    installMock();
+    renderWorkspace('routines');
+    expect(await screen.findByRole('heading', { name: '定时工作', level: 1 })).toBeTruthy();
+    const current = screen.getByText('当前：定时工作');
+    expect(current.closest('details')?.open).toBe(false);
+    expect(await screen.findByText('每日简报')).toBeTruthy();
   });
 
   it('shows real collaborations without inventing participant activity', async () => {
-    installMock();
+    sessionStorage.setItem('ceo-agent-device-token', 'test-session');
+    const fetchMock = installMock({
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '已登记的协作消息' }] },
+    });
     renderWorkspace('collaboration');
     expect(await screen.findByText('统一交付口径')).toBeTruthy();
-    expect(screen.getByText(/消息与结论需打开后端记录核对/)).toBeTruthy();
+    expect(screen.getByText('2 位参与者 · 开放讨论')).toBeTruthy();
+    expect(screen.getByText(/这里显示登记的参与人数和议题状态/)).toBeTruthy();
+    expect(screen.queryByText(/正在发言/)).toBeNull();
+    const details = openCollaborationDetails();
+    expect(request(fetchMock, '/api/v1/collaborations/co1')).toBeUndefined();
+    expect(details.queryByRole('link', { name: '打开协作原始记录' })).toBeNull();
+    fireEvent.click(details.getByRole('button', { name: '打开协作原始记录' }));
+    expect(await details.findByText(/已登记的协作消息/)).toBeTruthy();
+    const init = request(fetchMock, '/api/v1/collaborations/co1')?.[1];
+    expect(init?.method ?? 'GET').toBe('GET');
+    expect(init?.headers).toMatchObject({ 'X-Device-Token': 'test-session' });
+    expect(init?.cache).toBe('no-store');
+    expect(screen.queryByText('test-session')).toBeNull();
+  });
+
+  it('removes a previously read collaboration record while retrying and after losing access', async () => {
+    const denied = deferredResponse();
+    let allowed = true;
+    installMock({
+      '/api/v1/collaborations/co1': () => allowed
+        ? response({ collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '先前读到的协作正文' }] })
+        : denied.pending,
+    });
+    renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    const details = openCollaborationDetails();
+    fireEvent.click(details.getByRole('button', { name: '打开协作原始记录' }));
+    expect(await details.findByText(/先前读到的协作正文/)).toBeTruthy();
+    allowed = false;
+    fireEvent.click(details.getByRole('button', { name: '重新读取协作原始记录' }));
+    expect(details.queryByText(/先前读到的协作正文/)).toBeNull();
+    await act(async () => denied.respond({ detail: '设备授权已撤销' }, 403));
+    expect((await details.findByRole('alert')).textContent).toContain('当前身份没有权限。');
+    expect(details.queryByText(/先前读到的协作正文/)).toBeNull();
+  });
+
+  it('clears open original records when the project collaboration list loses authorization', async () => {
+    let allowed = true;
+    installMock({
+      '/api/v1/projects/p1/collaborations': () => allowed
+        ? response([{ collaboration_id: 'co1', topic: '统一交付口径', status: 'OPEN', participant_node_ids: [] }])
+        : response({ detail: '设备会话无效' }, 401),
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '项目下的协作正文' }] },
+    });
+    const { client } = renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    fireEvent.click(openCollaborationDetails().getByRole('button', { name: '打开协作原始记录' }));
+    expect(await screen.findByText(/项目下的协作正文/)).toBeTruthy();
+    allowed = false;
+    await act(async () => { await client.invalidateQueries({ queryKey: ['collaborations'] }); });
+    expect((await screen.findByRole('alert')).textContent).toContain('当前身份没有权限。');
+    expect(screen.queryByText(/项目下的协作正文/)).toBeNull();
+    expect(screen.queryByText('统一交付口径')).toBeNull();
+  });
+
+  it('clears other open records when a collaboration request reports an invalid device session', async () => {
+    installMock({
+      '/api/v1/projects/p1/collaborations': [
+        { collaboration_id: 'co1', topic: '统一交付口径', status: 'OPEN', participant_node_ids: [] },
+        { collaboration_id: 'co2', topic: '分配交付工作', status: 'OPEN', participant_node_ids: [] },
+      ],
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '先前打开的协作正文' }] },
+      '/api/v1/collaborations/co2': () => response({ detail: '设备会话无效' }, 401),
+    });
+    renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    fireEvent.click(openCollaborationDetails().getByRole('button', { name: '打开协作原始记录' }));
+    expect(await screen.findByText(/先前打开的协作正文/)).toBeTruthy();
+    const second = within(screen.getByText('co2').closest('details')!);
+    fireEvent.click(second.getByText('技术详情'));
+    fireEvent.click(second.getByRole('button', { name: '打开协作原始记录' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('当前身份没有权限。');
+    expect(screen.queryByText(/先前打开的协作正文/)).toBeNull();
+    expect(screen.queryByText('统一交付口径')).toBeNull();
+  });
+
+  it('cancels a pending collaboration read when the selected project changes', async () => {
+    const pending = deferredResponse();
+    const fetchMock = installMock({
+      '/api/v1/collaborations/co1': () => pending.pending,
+      '/api/v1/projects/p2/collaborations': [{ collaboration_id: 'co2', topic: '项目 B 的协作议题', status: 'OPEN', participant_node_ids: [] }],
+    });
+    renderWorkspace('collaboration', true);
+    await screen.findByText('统一交付口径');
+    fireEvent.click(openCollaborationDetails().getByRole('button', { name: '打开协作原始记录' }));
+    await waitFor(() => expect(request(fetchMock, '/api/v1/collaborations/co1')).toBeDefined());
+    const signal = request(fetchMock, '/api/v1/collaborations/co1')?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole('link', { name: '切到项目 B' }));
+    expect(await screen.findByText('项目 B 的协作议题')).toBeTruthy();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => pending.respond({ collaboration_id: 'co1', project_id: 'p1', messages: [{ content: '项目 A 的协作正文' }] }));
+    expect(screen.queryByText(/项目 A 的协作正文/)).toBeNull();
+    expect(screen.queryByText('统一交付口径')).toBeNull();
+  });
+
+  it('does not show an original collaboration record from a different project', async () => {
+    installMock({
+      '/api/v1/collaborations/co1': { collaboration_id: 'co1', project_id: 'p2', messages: [{ content: '其他项目的协作正文' }] },
+    });
+    renderWorkspace('collaboration');
+    await screen.findByText('统一交付口径');
+    const details = openCollaborationDetails();
+    fireEvent.click(details.getByRole('button', { name: '打开协作原始记录' }));
+    expect(await details.findByRole('alert')).toBeTruthy();
+    expect(details.queryByText(/其他项目的协作正文/)).toBeNull();
+  });
+
+  it('shows an unverified collaboration conclusion outside technical details', async () => {
+    installMock({
+      '/api/v1/projects/p1/collaborations': [{
+        collaboration_id: 'co2', topic: '交付复核', status: 'RESOLVED', conclusion_status: 'UNVERIFIED', participant_node_ids: ['n1', 'n2'],
+      }],
+    });
+    renderWorkspace('collaboration');
+    expect((await screen.findByText('结论待核验')).closest('details')).toBeNull();
   });
 
   it('runs a routine through its existing schedule', async () => {
     const fetchMock = installMock();
     renderWorkspace('routines');
-    fireEvent.click(await screen.findByRole('button', { name: '立即运行' }));
+    const run = await screen.findByRole('button', { name: '立即运行' });
+    await waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText('未启用 · 已设置运行时间')).toBeTruthy();
+    const schedule = screen.getByText('17 8 * * *');
+    expect(schedule.closest('details')?.open).toBe(false);
+    fireEvent.click(run);
     await waitFor(() => expect(request(fetchMock, '/api/v1/routines/r1/run')?.[1]?.method).toBe('POST'));
     expect(JSON.parse(String(request(fetchMock, '/api/v1/routines/r1/run')?.[1]?.body))).toEqual({});
+    expect((await screen.findByText(/生成的报告尚未经过人工抽查/)).closest('details')).toBeNull();
+  });
+
+  it('shows the earliest valid next run among enabled schedules for the same routine', async () => {
+    installMock({
+      '/api/v1/projects/p1/routines': [{ routine_id: 'r1', name: '每日简报', enabled: true, version: 1 }],
+      '/api/v1/projects/p1/schedules': [
+        { schedule_id: 'early', routine_id: 'r1', enabled: true, next_run_at: '2099-01-01T08:00:00+08:00' },
+        { schedule_id: 'ignored-invalid', routine_id: 'r1', enabled: true, next_run_at: 'invalid' },
+        { schedule_id: 'ignored-disabled', routine_id: 'r1', enabled: false, next_run_at: '2098-12-31T21:00:00Z' },
+        { schedule_id: 'another-routine', routine_id: 'r2', enabled: true, next_run_at: '2098-12-31T22:00:00Z' },
+        { schedule_id: 'latest-created', routine_id: 'r1', enabled: true, next_run_at: '2099-01-01T02:00:00Z' },
+      ],
+    });
+    const { container } = renderWorkspace('routines');
+    await waitFor(() => expect(container.querySelector('time')?.dateTime).toBe('2099-01-01T00:00:00.000Z'));
+  });
+
+  it('does not promise a later run while another enabled schedule is already due', async () => {
+    installMock({
+      '/api/v1/projects/p1/schedules': [
+        { schedule_id:'overdue', routine_id:'r1', enabled:true, next_run_at:'2020-01-01T02:00:00Z', missed_policy:'run_once' },
+        { schedule_id:'later', routine_id:'r1', enabled:true, next_run_at:'2099-01-01T02:00:00Z' },
+      ],
+    });
+    const {container} = renderWorkspace('routines');
+    await screen.findByText(/已启用 · 已设置运行时间/);
+    expect(container.querySelector('time')).toBeNull();
+    expect(screen.getByText(/有安排已到时间/)).toBeTruthy();
+  });
+
+  it('can stop an active schedule without enabling the disabled schedules first', async () => {
+    const fetchMock = installMock({
+      '/api/v1/projects/p1/schedules': [
+        { schedule_id: 'active', routine_id: 'r1', enabled: true, next_run_at: '2099-01-01T02:00:00Z' },
+        { schedule_id: 'disabled', routine_id: 'r1', enabled: false },
+      ],
+    });
+    renderWorkspace('routines');
+    const stop = await screen.findByRole('button', {name: '全部停用'});
+    expect(screen.getByText(/部分启用/)).toBeTruthy();
+    expect(screen.getByRole('button', {name: '全部启用'})).toBeTruthy();
+    fireEvent.click(stop);
+    await waitFor(() => expect(request(fetchMock, '/api/v1/routines/r1')?.[1]?.method).toBe('PATCH'));
+    expect(JSON.parse(String(request(fetchMock, '/api/v1/routines/r1')?.[1]?.body))).toEqual({enabled:false,expected_version:1});
+  });
+
+  it('stops presenting a passed time as the next run while the page remains open', async () => {
+    const due = Date.now() + 3600000;
+    const rows = [{schedule_id:'active', routine_id:'r1', enabled:true, next_run_at:new Date(due).toISOString()}];
+    const fetchMock = installMock({
+      '/api/v1/projects/p1/schedules': rows,
+      '/api/v1/projects/p1/routines': [{routine_id:'r1',name:'每日简报',enabled:true,version:1}],
+    });
+    vi.useFakeTimers({ toFake:['Date','setInterval','clearInterval'] });
+    try {
+      const {container} = renderWorkspace('routines');
+      await waitFor(() => expect(container.querySelector('time')).toBeTruthy());
+      const endpoint = '/api/v1/projects/p1/schedules';
+      const count = () => fetchMock.mock.calls.filter(([path]) => path === endpoint).length;
+      const before = count();
+      vi.setSystemTime(due + 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+      expect(container.querySelector('time')).toBeNull();
+      expect(count()).toBeGreaterThan(before);
+    } finally { vi.useRealTimers(); }
   });
 
   it('corrects memory with an optimistic-lock version', async () => {
@@ -95,9 +358,25 @@ describe('advanced workspace', () => {
   it('evaluates a learning candidate against a selected suite', async () => {
     const fetchMock = installMock();
     renderWorkspace('learning');
-    fireEvent.click(await screen.findByRole('button', { name: '运行五类评测' }));
+    const run = await screen.findByRole('button', { name: '运行五类测试' });
+    await waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(run);
     await waitFor(() => expect(request(fetchMock, '/api/v1/learning/candidates/c1/evaluate')?.[1]?.method).toBe('POST'));
     expect(JSON.parse(String(request(fetchMock, '/api/v1/learning/candidates/c1/evaluate')?.[1]?.body))).toEqual({ suite_id: 'suite1' });
+  });
+
+  it('does not present failed tests or pending human review as a pass', async () => {
+    installMock({
+      '/api/v1/projects/p1/learning': [{
+        candidate_id: 'c1', title: '小范围改进', status: 'REJECTED', proposed_steps: ['trim_names'], evaluation_run_id: 'eval1',
+      }],
+      '/api/v1/projects/p1/evaluations': [{ run_id: 'eval1', status: 'FAILED' }],
+    });
+    renderWorkspace('learning');
+    expect((await screen.findByText('测试未通过')).closest('details')).toBeNull();
+    expect((await screen.findByText('最近一次自动测试：未通过')).closest('details')).toBeNull();
+    expect(screen.getByText(/自动测试结果未经人工抽查/)).toBeTruthy();
+    expect(screen.getByText('trim_names').closest('details')?.open).toBe(false);
   });
 
   it('submits a side-effect-free permission simulation', async () => {
@@ -111,12 +390,37 @@ describe('advanced workspace', () => {
     });
   });
 
+  it('keeps the authorization decision and reason visible while hiding technical fields', async () => {
+    const fetchMock = installMock({
+      '/api/v1/permissions/check': { decision: 'DENY', reason_code: 'CAPABILITY_NOT_DELEGATED' },
+    });
+    renderWorkspace('permissions');
+    await screen.findByRole('option', { name: '根协调者' });
+    const customConditions = screen.getByText('技术详情与自定义条件').closest('details')!;
+    expect(customConditions.open).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '模拟权限检查' }));
+    const result = await screen.findByRole('status');
+    expect(result.textContent).toContain('拒绝读取');
+    expect(result.textContent).toContain('该角色当前没有获授所选能力。');
+    expect(result.closest('details')).toBeNull();
+    expect(screen.getByText('CAPABILITY_NOT_DELEGATED').closest('details')?.open).toBe(false);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url)).toEqual(['/api/v1/permissions/check']);
+
+    fireEvent.click(within(customConditions).getByText('技术详情与自定义条件'));
+    fireEvent.change(screen.getByLabelText('资源路径'), { target: { value: 'project/p1/other' } });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByText(/使用下方填写的自定义条件/)).toBeTruthy();
+  });
+
   it('revokes the current device with authentication and If-Match', async () => {
     sessionStorage.setItem('ceo-agent-device-token', 'test-session');
     sessionStorage.setItem('ceo-agent-device-id', 'd1');
     const fetchMock = installMock();
     renderWorkspace('settings');
-    fireEvent.click(await screen.findByRole('button', { name: '撤销此设备' }));
+    const revoke = await screen.findByRole('button', { name: '撤销此设备' });
+    expect(screen.getByText('d1').closest('details')?.open).toBe(false);
+    expect(screen.queryByText('test-session')).toBeNull();
+    fireEvent.click(revoke);
     await waitFor(() => expect(request(fetchMock, '/api/v1/identity/devices/d1/revoke')?.[1]?.method).toBe('POST'));
     const init = request(fetchMock, '/api/v1/identity/devices/d1/revoke')?.[1];
     expect(init?.headers).toMatchObject({ 'X-Device-Token': 'test-session', 'If-Match': '2' });
@@ -127,11 +431,15 @@ describe('advanced workspace', () => {
   it('creates a backup and runs an isolated restore drill', async () => {
     const fetchMock = installMock({
       '/api/v1/system/backups': [{ backup_id: 'b1', status: 'CREATED', version: 1 }],
+      '/api/v1/system/backups/b1/restore-drill': { status: 'PASSED', scope: 'local isolated restore' },
     });
     renderWorkspace('settings');
     fireEvent.click(await screen.findByRole('button', { name: '创建本地备份' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/system/backups', expect.objectContaining({ method: 'POST' })));
     fireEvent.click(await screen.findByRole('button', { name: '隔离恢复演练' }));
     await waitFor(() => expect(request(fetchMock, '/api/v1/system/backups/b1/restore-drill')?.[1]?.method).toBe('POST'));
+    expect((await screen.findByText(/隔离恢复演练：通过。演练未经过人工抽查/)).closest('details')).toBeNull();
+    expect(screen.getByText('local isolated restore').closest('details')?.open).toBe(false);
+    expect(screen.getByText(/本地备份未加密/).closest('details')).toBeNull();
   });
 });

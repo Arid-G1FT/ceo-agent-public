@@ -1,0 +1,186 @@
+.workspace-page .workspace-nav {
+  display: grid;
+  grid-template-columns: repeat(2, max-content) minmax(14rem, 17rem);
+  align-items: start;
+  gap: 8px;
+  margin-bottom: 24px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace-page .workspace-nav a,
+.workspace-page .workspace-management > summary {
+  min-height: 44px;
+  padding: 10px 14px;
+  color: var(--text);
+  font-size: .9rem;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.workspace-page .workspace-nav a {
+  display: block;
+  text-decoration: none;
+}
+
+.workspace-page .workspace-management {
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.workspace-page .workspace-management > summary,
+.workspace-page .workspace-technical > summary {
+  cursor: pointer;
+}
+
+.workspace-page .workspace-management > summary small {
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 400;
+}
+
+.workspace-page .workspace-management-links {
+  display: grid;
+  padding: 4px 7px 7px;
+  border-top: 1px solid var(--line);
+}
+
+.workspace-page .workspace-nav a:hover,
+.workspace-page .workspace-management > summary:hover {
+  background: var(--panel-raised);
+}
+
+.workspace-page .workspace-nav a[aria-current=page],
+.workspace-page .workspace-management[data-current=true] > summary {
+  background: var(--selected);
+  box-shadow: inset 0 -2px var(--cyan);
+}
+
+.workspace-page :is(a, summary):focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
+
+.workspace-page .page-description,
+.workspace-page .workspace-empty,
+.workspace-page .record-list strong,
+.workspace-page .workspace-form label {
+  font-size: .94rem;
+}
+
+.workspace-page .workspace-empty {
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 24px 20px;
+  color: var(--muted);
+  text-align: start;
+  line-height: 1.65;
+}
+
+.workspace-page :is(.workspace-guidance, .workspace-note, .workspace-form p, .record-list small, .inline-alert) {
+  color: var(--muted);
+  font-size: .84rem;
+  line-height: 1.6;
+}
+
+.workspace-page .workspace-guidance {
+  margin: 0;
+  padding: 14px 20px;
+}
+
+.workspace-page .workspace-note {
+  padding: 14px 20px;
+  background: var(--panel-raised);
+}
+
+.workspace-page .inline-alert.error,
+.workspace-page [data-outcome=FAILED],
+.workspace-page .permission-result[data-outcome=DENY] strong {
+  color: var(--red);
+}
+
+.workspace-page .permission-result[data-outcome=REQUIRE_APPROVAL] strong {
+  color: var(--yellow);
+}
+
+.workspace-page .permission-result {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.workspace-page .permission-result strong {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.workspace-page :is(.permission-result p, .workspace-technical p) {
+  margin: 4px 0;
+}
+
+.workspace-page .workspace-technical {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: .81rem;
+  overflow-wrap: anywhere;
+}
+
+.workspace-page .workspace-technical > summary {
+  min-height: 36px;
+  padding: 8px 0;
+}
+
+.workspace-page .workspace-technical dl {
+  display: grid;
+  grid-template-columns: fit-content(42%) minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 0 0 8px;
+  line-height: 1.5;
+}
+
+.workspace-page .workspace-technical dd {
+  margin: 0;
+}
+
+.workspace-page .workspace-technical code {
+  font-size: inherit;
+}
+
+.workspace-page .workspace-original-record {
+  max-height: 24rem;
+  margin: 8px 0 0;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+}
+
+.workspace-page .workspace-permission-fields {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.workspace-page .record-list .button {
+  min-height: 44px;
+}
+
+@media (max-width: 560px) {
+  .workspace-page .workspace-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 16px;
+  }
+
+  .workspace-page .workspace-management {
+    grid-column: 1 / -1;
+  }
+
+  .workspace-page .workspace-technical > summary {
+    min-height: 44px;
+    padding-block: 11px;
+  }
+}

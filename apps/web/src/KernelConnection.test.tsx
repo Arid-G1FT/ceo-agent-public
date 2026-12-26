@@ -46,7 +46,12 @@ it('never represents a misrouted API as an empty project list', async () => {
   mount();
   await screen.findByText('本地服务连接失败');
   expect(screen.queryByText('暂无项目')).toBeNull();
-  expect(screen.getAllByText(/HTML/).length).toBeGreaterThan(0);
+  const diagnostic = screen.getByText(/HTML/);
+  const details = diagnostic.closest('details')!;
+  expect(details.open).toBe(false);
+  fireEvent.click(details.querySelector('summary')!);
+  expect(details.open).toBe(true);
+  expect(diagnostic.textContent).toContain('HTML');
 });
 
 it('opens the same engineering draft and saves a scope without issuing work', async () => {

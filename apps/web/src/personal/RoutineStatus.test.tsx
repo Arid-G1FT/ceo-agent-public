@@ -26,10 +26,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('distinguishes waiting host assessment from a completed real report and its sources', async () => {
   render(<PersonalAgentPage />);
-  expect(await screen.findByText('等待宿主处理')).toBeTruthy();
+  expect(await screen.findByText('等待应用处理')).toBeTruthy();
   expect(screen.getByText('已汇报')).toBeTruthy();
   expect(screen.getByText('来自宿主的实际应用内报告')).toBeTruthy();
-  expect(screen.getByText(/host-source-real/)).toBeTruthy();
+  expect(screen.getByText(/host-source-real/).closest('details')?.open).toBe(false);
+  expect(screen.getByText(/trigger-waiting/).closest('details')?.open).toBe(false);
   expect(screen.getByText(/trigger-reported/)).toBeTruthy();
   expect(screen.getByText(/p-real/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /发送提醒|自动处理/ })).toBeNull();

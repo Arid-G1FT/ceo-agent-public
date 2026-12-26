@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Draft } from '../Engineering';
-import { destination, isTheme, managerDestination } from './WarroomShell';
+import { destination, managerDestination } from './WarroomShell';
 describe('warroom safe navigation protocol',()=>{
   it('only permits fixed existing UI routes and encodes a project',()=>{
     expect(destination('decisions','id&x=1')).toBe('/decisions?project=id%26x%3D1');
@@ -17,8 +17,8 @@ describe('warroom safe navigation protocol',()=>{
     expect(managerDestination({...draft,board:{...draft.board!,roles:{...draft.board!.roles,other:'负责人'}}},'p')).toBeNull();
     expect(managerDestination({...draft,board:{...draft.board!,roles:{root:'根协调者'}}},'p')).toBeNull();
   });
-  it('theme is a finite visual preference, not an authority',()=>{
-    for(const x of ['spider','ops','ops-dark'])expect(isTheme(x)).toBe(true);
-    for(const x of ['dark','https://example.com',{},null])expect(isTheme(x)).toBe(false);
+  it('rejects the retired office and theme commands and preserves the team project',()=>{
+    for(const x of ['office','ops','ops-dark','theme'])expect(destination(x,'p')).toBeNull();
+    expect(destination('team','p')).toBe('/workspace/organization?project=p');
   });
 });
