@@ -25,7 +25,7 @@ export type TaskRecord = {
 type View = 'organization' | 'tasks';
 type Card = { id: string; title: string; status: string; caption?: string };
 type Link = { from: string; to: string };
-type Point = { x: number; y: number };
+type Point = { x: number; y: number; width?: number };
 type Graph = { cards: Card[]; links: Link[]; hasMissingReferences: boolean };
 
 const views = [
@@ -61,7 +61,45 @@ function groupBy<T>(items: readonly T[], keyOf: (item: T) => string) {
   return groups;
 }
 
-function placeCards(cards: Card[], links: Link[]) {
+// A team with a single supervisor, or many checks feeding one report,
+// has one shared connection. Route it outside each column of peers.
+function placeParallel(columns: string[][], width: number) {
+  const joining = columns[1].length === 1;
+  const hub = columns[joining ? 1 : 0][0];
+  const peers = columns[joining ? 0 : 1];
+  const margin = 16;
+  const gutter = 32;
+  const usable = width - margin * 2;
+  const capacity = Math.max(1, Math.floor(usable / (164 + gutter)));
+  const rows = Math.ceil(peers.length / capacity);
+  const count = Math.ceil(peers.length / rows);
+  const stride = Math.min(usable / count, cardWidth + gutter);
+  const left = (width - stride * count) / 2;
+  const height = margin * 2 + (rows + 1) * cardHeight + (rows - 1) * rowGap + 48;
+  const hubWidth = Math.min(usable, cardWidth + 42);
+  const points = new Map<string, Point>();
+  points.set(hub, { x: (width - hubWidth) / 2, y: joining ? height - cardHeight - margin : margin, width: hubWidth });
+  peers.forEach((id, index) => {
+    const row = Math.floor(index / count);
+    points.set(id, {
+      x: left + gutter / 2 + (index % count) * stride,
+      y: margin + (joining ? 0 : cardHeight + 48) + row * (cardHeight + rowGap),
+      width: stride - gutter,
+    });
+  });
+  return { points, height, width, joining, ids: columns.flat(), unresolved: new Set<string>() };
+}
+
+function parallelPath(from: Point, to: Point, joining: boolean) {
+  if (joining) {
+    const x = from.x + from.width!;
+    return `M${x} ${from.y + cardHeight / 2} H${x + 16} V${to.y - 24} H${to.x + to.width! / 2} V${to.y - 2}`;
+  }
+  const y = from.y + cardHeight;
+  return `M${from.x + from.width! / 2} ${y} V${y + 24} H${to.x - 16} V${to.y + cardHeight / 2} H${to.x - 2}`;
+}
+
+function placeCards(cards: Card[], links: Link[], width: number) {
   const incoming = groupBy(links, link => link.to);
   const outgoing = groupBy(links, link => link.from);
   const remaining = new Map(cards.map(card => [card.id, incoming.get(card.id)?.length ?? 0]));
@@ -82,6 +120,11 @@ function placeCards(cards: Card[], links: Link[]) {
     column = next;
   }
 
+  if (width >= 208 && !remaining.size && cards.length >= 6 && links.length === cards.length - 1 &&
+      columns.length === 2 && columns.some(column => column.length === 1)) {
+    return placeParallel(columns, width);
+  }
+
   // Keep cycles and their downstream nodes together without implying a hierarchy inside the column.
   if (remaining.size) columns.push([...remaining.keys()]);
   const points = new Map<string, Point>();
@@ -92,7 +135,7 @@ function placeCards(cards: Card[], links: Link[]) {
   }));
   const rows = columns.reduce((max, ids) => Math.max(max, ids.length), 1);
   return {
-    ids: columns.flat(), points, unresolved: new Set(remaining.keys()),
+    ids: columns.flat(), points, unresolved: new Set(remaining.keys()), joining: undefined,
     width: padding * 2 + columns.length * cardWidth + Math.max(0, columns.length - 1) * columnGap + 12,
     height: top + rows * cardHeight + (rows - 1) * rowGap + padding,
   };
@@ -134,7 +177,21 @@ function Diagram({ cards, links, hasMissingReferences, available, view, selected
   onSelect: (id: string) => void;
 }) {
   const marker = useId();
-  const layout = useMemo(() => links.length ? placeCards(cards, links) : undefined, [cards, links]);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const canWrap = !hasMissingReferences && cards.length >= 6 && links.length === cards.length - 1;
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element || !canWrap) return;
+    const measure = () => setWidth(element.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [canWrap]);
+  const layout = useMemo(() => links.length ? placeCards(cards, links, canWrap ? width : 0) : undefined,
+    [cards, links, canWrap, width]);
   const indexed = new Map(cards.map(card => [card.id, card]));
   const ids = layout?.ids ?? cards.map(card => card.id);
   const edges = links.map((link, index) => ({ ...link, offset: index % 5 * 4 }));
@@ -157,7 +214,7 @@ function Diagram({ cards, links, hasMissingReferences, available, view, selected
         : !layout && <span>{view === 'organization' ? '这些角色同属本项目，未记录上下级' : '没有工单需要等其他工单完成'}</span>}
       {Boolean(layout?.unresolved.size) && <span className="responsibility-map__cycle">检测到循环关系</span>}
     </div>
-    <div className="responsibility-map__viewport" data-scroll={layout || cards.length > 12 ? true : undefined}>
+    <div ref={viewport} className="responsibility-map__viewport" data-scroll={layout || cards.length > 12 ? true : undefined}>
       <div className="responsibility-map__canvas" data-peers={peers || undefined} data-connected={Boolean(layout)} style={layout && { width: layout.width, height: layout.height }}>
         {peers && <div className="responsibility-map__team">
           <svg aria-hidden="true" width="24" height="20" viewBox="0 0 24 20" fill="currentColor">
@@ -178,7 +235,7 @@ function Diagram({ cards, links, hasMissingReferences, available, view, selected
             const highlighted = isHighlighted(link);
             return <path key={JSON.stringify([link.from, link.to])} className="responsibility-map__wire"
               data-from={link.from} data-to={link.to} data-selected={highlighted}
-              d={linkPath(from, to, link.offset)} markerEnd={`url(#${marker}-${highlighted})`} />;
+              d={layout.joining === undefined ? linkPath(from, to, link.offset) : parallelPath(from, to, layout.joining)} markerEnd={`url(#${marker}-${highlighted})`} />;
           })}
         </svg>}
         <ul className="responsibility-map__cards" aria-label={view === 'organization' ? '团队角色列表' : '工单列表'} role="list">
@@ -189,7 +246,7 @@ function Diagram({ cards, links, hasMissingReferences, available, view, selected
             const active = id === selected;
             const nameId = `${marker}-name-${index}`;
             const captionId = `${marker}-caption-${index}`;
-            return <li key={id} style={point && { left: point.x, top: point.y, width: cardWidth, height: cardHeight }}>
+            return <li key={id} style={point && { left: point.x, top: point.y, width: point.width ?? cardWidth, height: cardHeight }}>
               <button ref={active ? selectedButton : undefined} className="responsibility-map__card" type="button"
                 aria-pressed={active} aria-labelledby={nameId} aria-describedby={captionId} onClick={() => onSelect(id)} title={card.title}>
                 <strong id={nameId}>{card.title}</strong>
