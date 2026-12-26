@@ -459,6 +459,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
     if (task.status === 'CANCELLED') return '工单已取消，当前没有需要你执行的操作。';
     if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
     if (paused) return '项目已暂停。请联系项目负责人确认何时恢复。';
+    if (!project || !attemptsQuery.isSuccess) return '请先核实项目和执行记录，再决定下一步。';
     if (teamManaged) {
       const latest = attempts.at(-1);
       if (latest?.status === 'RUNNING') return '团队已接单。请在原工作对话中查看执行进展。';
@@ -466,7 +467,6 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
       if (task.status === 'BLOCKED') return '工单暂时无法推进。请在原工作对话中核对原因。';
       return latest ? '请在原工作对话中核对最新记录。如需修改，由团队重新接单。' : '请回到原工作对话，等待团队接单。';
     }
-    if (!project || !attemptsQuery.isSuccess) return '请先核实项目和执行记录，再决定下一步。';
     if (task.status === 'BLOCKED') return attempt?.status === 'SUSPENDED'
       ? '执行已暂停，等你处理审批请求后才能继续。'
       : '工单暂时无法推进。请查看前置工单或联系项目负责人。';

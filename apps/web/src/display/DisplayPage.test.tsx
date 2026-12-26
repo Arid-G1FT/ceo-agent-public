@@ -66,8 +66,8 @@ it('retains verified animations waiting for another seat page but discards stale
   const wheel=(await import('./cyberdaddy-v2.js?raw')).default;
   const clear=wheel.slice(wheel.indexOf('  function clearMotion('),wheel.indexOf('  function playReceipt('));
   const update=wheel.slice(wheel.indexOf('  function realSpider('),wheel.indexOf('  function seatAt('));
-  const run=new Function('fresh',[
-    'const tip={},flyTip={},host={},CEO_DATA={agents:[{id:"second"}]},ceoFresh=()=>fresh;',
+  const run=new Function('fresh','projectPaused',[
+    'const tip={},flyTip={},host={},CEO_DATA={agents:[{id:"second"}],projectPaused},ceoFresh=()=>fresh;',
     'const pageSize=1,paused=false,assignSeats=agents=>agents.map(a=>({a})),trackReceipts=()=>[];',
     'const noop=()=>{},sampleUsage=noop,renderSeats=noop,renderLivePanels=noop,layout=noop,drawReviewTotals=noop,paintLive=noop;',
     'let page=0,shown=[{a:{id:"first"}}],hoverAg=1,motionUntil=1,wheelRot=0,wheelKick=0;',
@@ -78,6 +78,7 @@ it('retains verified animations waiting for another seat page but discards stale
   ].join('\n'));
   expect(run(true)).toEqual({played:['review'],receiptQueue:['deliver']});
   expect(run(false)).toEqual({played:[],receiptQueue:[]});
+  expect(run(true,true)).toEqual({played:[],receiptQueue:[]});
 });
 
 it('plays a newly observed receipt once its motion is verified without replaying initial, paused or stale history',async()=>{

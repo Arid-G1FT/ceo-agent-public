@@ -75,6 +75,18 @@ describe('task execution controls', () => {
     expect(screen.getByText(/原工作对话.*接单/)).toBeTruthy();
   });
 
+  it('does not claim the team is waiting to take a submitted task when its history is unavailable', async () => {
+    const fetchMock = installMock(attempt, [{...task,status:'UNVERIFIED',attempt_ids:['a1']}],
+      { ...project, metadata:{execution_mode:'host'} });
+    const ordinary = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, options) => String(url) === '/api/v1/attempts/a1'
+      ? Promise.resolve(new Response('{}',{status:503})) : ordinary(url,options));
+    renderApp();
+    await screen.findByText('数据未能载入');
+    expect(screen.queryByText(/等待团队接单/)).toBeNull();
+    expect(screen.getByText(/请先核实项目和执行记录/)).toBeTruthy();
+  });
+
   it('submits a real provider selection to the backend', async () => {
     const fetchMock = installMock();
     renderApp();

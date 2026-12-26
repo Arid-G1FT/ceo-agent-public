@@ -1933,11 +1933,12 @@ if (CEO_LIVE) {
     if(seatsChanged)hoverAg=-1;
     sampleUsage(d);renderSeats(total,fresh);renderLivePanels(d,fresh);
     layout();drawReviewTotals();
-    // Changing seats invalidates coordinates only. Skip queued events only
-    // when the live record is no longer current.
-    if(!fresh)receiptQueue.length=0;
-    if(!fresh||seatsChanged)clearMotion();
-    const playing=fresh&&!paused&&!host.hidden;
+    // A paused project still has readable records, but no live handoffs.
+    // Changing the seat page alone only invalidates the old coordinates.
+    const live=fresh&&!d.projectPaused;
+    if(!live)receiptQueue.length=0;
+    if(!live||seatsChanged)clearMotion();
+    const playing=live&&!paused&&!host.hidden;
     receiptQueue.push(...trackReceipts(d,playing));
     if(receiptQueue.length>100)receiptQueue.splice(0,receiptQueue.length-100);
     if(playing&&!motionUntil&&receiptQueue.length)nextReceipt();
@@ -1987,7 +1988,7 @@ if (CEO_LIVE) {
   function liveFrame(now){
     requestAnimationFrame(liveFrame);
     const dt=Math.min(.05,(now-prev)/1000)*speed;prev=now;
-    if(host.hidden||paused||!ceoFresh())return;
+    if(host.hidden||paused||!ceoFresh()||CEO_DATA.projectPaused)return;
     inspectSeat(now);
     if(!(SP.tgt||SP.q.length||SP.webs.length||SP.anchor||packets.length||papers.length||rings.length||shots.length||flyInputs.length||wheelKick||motionUntil)){
       if(now-clockAt>=1000){clockAt=now;realRoom();}

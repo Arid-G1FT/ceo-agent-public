@@ -18,7 +18,7 @@ export type DisplayEvent = {
   recipients?: string[];
 };
 export type DisplaySnapshot = {
-  state: DisplayState; project: string; checked: string | null; latestCursor?: number;
+  state: DisplayState; project: string; projectPaused?: boolean; checked: string | null; latestCursor?: number;
   agents: DisplayAgent[]; tasks: DisplayTask[]; events: DisplayEvent[];
   counts: { total: number; nodes: number; active: number; waiting: number; accepted: number } | null;
   usage: { input: number; coverage: string } | null;
@@ -361,6 +361,7 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
     && integer(m.native_calls) && m.native_calls >= m.measured_calls && integer(m.input_tokens)
     ? {input:m.input_tokens, coverage:m.measured_calls+'/'+m.native_calls} : null;
   const total = tasks.length, active = tasks.filter(t=>t.active).length, done = tasks.filter(t=>t.accepted).length;
-  return { state:'fresh', project:clean(file.project.title), checked:file.checked, agents, tasks, events, latestCursor,
+  return { state:'fresh', project:clean(file.project.title), projectPaused:file.project.status === 'PAUSED',
+    checked:file.checked, agents, tasks, events, latestCursor,
     counts:{total,nodes:agents.length,active,accepted:done,waiting:total-active-done}, usage };
 }
