@@ -735,12 +735,15 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
             # Serialize the lookup, the attachment and its event as one command.
             host.locked(db)
             attempt = host.get(db, "attempts", attempt_id)
-            existing = next((
+            matches = [
                 item for item in db.list("evidence", "attempt_id", attempt_id)
                 if item["artifact_id"] == body.artifact_id
-            ), None)
-            if existing and existing["evidence_id"] in attempt["evidence_ids"]:
-                return existing
+            ]
+            # An old race may have left duplicates. Preserve the linked one.
+            for item in matches:
+                if item["evidence_id"] in attempt["evidence_ids"]:
+                    return item
+            existing = matches[0] if matches else None
             artifact = host.get(db, "artifacts", body.artifact_id)
             if artifact["attempt_id"] != attempt_id:
                 raise HTTPException(409, "artifact belongs to another attempt")
@@ -755,11 +758,22 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
             ))
             attempt["evidence_ids"].append(evidence["evidence_id"])
             db.put("attempts", attempt)
-            # Restore a missing legacy link without duplicating its original event.
-            if not existing:
-                host.emit(db, task["project_id"], "EVIDENCE_ATTACHED", {
-                    "evidence_id": evidence["evidence_id"], "attempt_id": attempt_id,
-                })
+            if existing:
+                # Earlier versions committed the row, link and event separately.
+                # Check the full history only when recovering a detached record.
+                cursor = 0
+                while True:
+                    page = db.events(task["project_id"], after=cursor)
+                    if any(event["event_type"] == "EVIDENCE_ATTACHED"
+                           and event["payload"].get("evidence_id") == evidence["evidence_id"]
+                           and event["payload"].get("attempt_id") == attempt_id for event in page["items"]):
+                        return evidence
+                    if page["next_cursor"] >= page["latest_cursor"]:
+                        break
+                    cursor = page["next_cursor"]
+            host.emit(db, task["project_id"], "EVIDENCE_ATTACHED", {
+                "evidence_id": evidence["evidence_id"], "attempt_id": attempt_id,
+            })
             return evidence
 
     @application.post("/api/v1/attempts/{attempt_id}/reviews", status_code=201)

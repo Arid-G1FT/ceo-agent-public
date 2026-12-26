@@ -6,7 +6,7 @@ from threading import Barrier
 import pytest
 from fastapi.testclient import TestClient
 
-from packages.contracts.schemas import Artifact
+from packages.contracts.schemas import Artifact, Evidence
 from services.control_plane.main import create_app
 from services.control_plane.store import Store
 
@@ -15,6 +15,9 @@ from services.control_plane.store import Store
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CEO_AGENT_DB_BACKEND", "sqlite")
     monkeypatch.delenv("CEO_AGENT_DB_EXISTING_ONLY", raising=False)
+    monkeypatch.delenv("CEO_AGENT_OWNER_RETURN_RECEIPTS", raising=False)
+    monkeypatch.setenv("CEO_AGENT_WORKSPACES", str(tmp_path / "workspaces"))
+    monkeypatch.setenv("CEO_AGENT_BACKUPS", str(tmp_path / "backups"))
     monkeypatch.setenv("CEO_AGENT_DB", str(tmp_path / "closure.sqlite3"))
     monkeypatch.setenv("CEO_AGENT_ARTIFACTS", str(tmp_path / "artifacts"))
     monkeypatch.setenv("CEO_AGENT_LEDGER", str(tmp_path / "usage-ledger.json"))
@@ -99,7 +102,7 @@ def add_second_artifact(attempt, tmp_path):
 
 
 def evidence_events(project_id):
-    return [event for event in Store().events(project_id)["items"] if event["event_type"] == "EVIDENCE_ATTACHED"]
+    return [event for event in Store().events(project_id, limit=500)["items"] if event["event_type"] == "EVIDENCE_ATTACHED"]
 
 
 @pytest.mark.parametrize("same_file", [False, True], ids=["different-files", "same-file"])
@@ -145,11 +148,15 @@ def test_existing_unlinked_evidence_is_reattached_without_duplicate_event(client
     project_id = project["project_id"]
     attempt_id = attempt["attempt_id"]
     second = add_second_artifact(attempt, tmp_path)
+    # The original event can be past the first page of a busy project.
+    db = Store()
+    with db.transaction():
+        for index in range(101):
+            db.event(project_id, "PROGRESS", {"step": index}, f"progress-{index}")
     first_record = attach_evidence(client, attempt)
     second_record = attach_evidence(client, attempt, artifact_id=second)
     retained_id = first_record["evidence_id"]
     missing_id = second_record["evidence_id"]
-    db = Store()
     db.update("attempts", attempt_id, {"evidence_ids": [retained_id]})
     prior_events = evidence_events(project_id)
     assert len(prior_events) == 2
@@ -161,6 +168,40 @@ def test_existing_unlinked_evidence_is_reattached_without_duplicate_event(client
     assert sorted(detail["evidence_ids"]) == sorted([retained_id, missing_id])
     assert sorted(row["evidence_id"] for row in db.list("evidence", "attempt_id", attempt_id)) == sorted([retained_id, missing_id])
     assert evidence_events(project_id) == prior_events
+
+
+def test_legacy_duplicate_keeps_the_linked_record(client):
+    project, task, attempt = project_with_attempt(client)
+    first = attach_evidence(client, attempt)
+    db = Store()
+    second = db.insert("evidence", Evidence(
+        task_id=task["task_id"], attempt_id=attempt["attempt_id"],
+        artifact_id=first["artifact_id"], statement="parallel request",
+    ))
+    db.update("attempts", attempt["attempt_id"], {"evidence_ids": [second["evidence_id"]]})
+    db.event(project["project_id"], "EVIDENCE_ATTACHED", {
+        "evidence_id": second["evidence_id"], "attempt_id": attempt["attempt_id"],
+    }, "old-duplicate")
+    events = evidence_events(project["project_id"])
+    assert attach_evidence(client, attempt) == second
+    assert db.get("attempts", attempt["attempt_id"])["evidence_ids"] == [second["evidence_id"]]
+    assert evidence_events(project["project_id"]) == events
+    assert len(db.list("evidence", "attempt_id", attempt["attempt_id"])) == 2
+
+
+def test_interrupted_attachment_restores_missing_event_once(client):
+    project, task, attempt = project_with_attempt(client)
+    db = Store()
+    saved = db.insert("evidence", Evidence(
+        task_id=task["task_id"], attempt_id=attempt["attempt_id"],
+        artifact_id=attempt["artifact_ids"][0], statement="interrupted attachment",
+    ))
+    assert not evidence_events(project["project_id"])
+    assert attach_evidence(client, attempt) == saved
+    assert attach_evidence(client, attempt) == saved
+    assert db.get("attempts", attempt["attempt_id"])["evidence_ids"] == [saved["evidence_id"]]
+    events = evidence_events(project["project_id"])
+    assert [event["payload"]["evidence_id"] for event in events] == [saved["evidence_id"]]
 
 
 def test_evidence_and_link_roll_back_when_event_fails(client, monkeypatch):
