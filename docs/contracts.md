@@ -553,7 +553,7 @@ Secret 样式内容、未授权跨项目写入和无可靠来源的 VERIFIED 升
 | GET | `/api/v1/projects/{project_id}/notifications` | 通知状态 |
 | GET | `/api/v1/projects/{project_id}/outbox` | Outbox 状态 |
 
-ScheduleRun 唯一键为 `schedule_id＋scheduled_at`；手动运行使用独立 `manual_run_id`。渠道接受、真机送达和已读分开，不相互冒充。后台循环只在本机服务运行时有效。
+计划触发按 `schedule_id` 和 `scheduled_at` 去重。手动运行按实际选中的 `schedule_id` 和 `manual_run_id` 去重。同一调度重试会返回原有运行和报告，其他调度可以独立使用相同的手工编号。渠道接受、真机送达和已读分开，不相互冒充。后台循环只在本机服务运行时有效。
 
 ### 8.6 系统运维与全局暂停
 
