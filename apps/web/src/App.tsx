@@ -17,7 +17,7 @@ import { WarroomBrand, WarroomNavigation, WarroomShell, displayPath } from './di
 const Display = lazy(() => import('./display/DisplayPage'));
 
 function defaultProjectTitle(goal: string) {
-  const text = goal.trim();
+  const text = goal.trim().replace(/^\d+\.\s+(?=\S)/u, '');
   if (!text) return '';
   // A period inside a version or filename is not a sentence boundary.
   const boundary = text.search(/[。！？!?\r\n]|\.(?=\s|$)/u);
@@ -374,7 +374,11 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   if (!projectId) return <EmptyProject />;
   const teamManaged = project?.metadata?.execution_mode === 'host';
   const paused = project?.status === 'PAUSED';
-  const readyCount = tasks.filter(task => task.status === 'READY').length;
+  const done = new Set(tasks.filter(task => task.status === 'DONE').map(task => task.task_id));
+  const dependenciesDone = (task: Task) => (task.dependencies ?? []).every(id => done.has(id));
+  const taskStatus = (task: Task) => task.status === 'READY' && !dependenciesDone(task)
+    ? <Status value="BLOCKED" label="等待前置工单" /> : <Status value={task.status} />;
+  const readyIds = tasks.filter(task => task.status === 'READY' && dependenciesDone(task)).map(task => task.task_id);
   const pendingCount = decisions.filter(decision => pendingDecision(decision, projectId)).length;
   return <div className="page briefing-page task-reading">
     <PageHeading title={project?.title || '项目简报'} description={project?.goal || '在这里看各张工单的进度和接下来需要做什么。'} action={
@@ -387,9 +391,9 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
           <p id="team-plan">生成 3 张工单。先分别研究目标与方案，再汇总。</p>
           <p className="plan-note">生成计划后，工单不会自动执行。</p>
         </div>}
-        {project && !teamManaged && !paused && readyCount > 0 && <>
+        {project && !teamManaged && !paused && tasksQuery.isSuccess && readyIds.length > 0 && <>
           <p className="record-help">此操作会调用 Kimi，可能产生费用。确认后才会执行。</p>
-          <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />
+          <ConfirmKimi key={JSON.stringify([projectId, ...readyIds])} label="并行执行就绪任务" impact={`当前有 ${readyIds.length} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />
         </>}
       </div>
     } />
@@ -397,7 +401,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
       <div><span className="metric-label">工单总数</span><strong>{tasksQuery.isSuccess ? tasks.length : '—'}</strong></div>
       <div><span className="metric-label">执行中</span><strong>{tasksQuery.isSuccess ? tasks.filter((t) => ['IN_PROGRESS', 'RUNNING'].includes(t.status)).length : '—'}</strong></div>
       <div className={pendingCount ? 'metric-attention' : ''}><span className="metric-label">待我决定</span><strong>{decisionsQuery.isSuccess ? pendingCount : '—'}</strong></div>
-      <div><span className="metric-label">等待处理</span><strong>{tasksQuery.isSuccess ? tasks.filter((t) => ['BLOCKED', 'FAILED'].includes(t.status)).length : '—'}</strong></div>
+      <div><span className="metric-label">等待处理</span><strong>{tasksQuery.isSuccess ? tasks.filter(t => ['BLOCKED', 'FAILED'].includes(t.status) || (t.status === 'READY' && !dependenciesDone(t))).length : '—'}</strong></div>
     </section>
     {!tasks.length && tasksQuery.isSuccess && <p className="record-help">还没有工单。请先生成计划，再选择要执行的任务。</p>}
     {(plan.error || executeReady.error) && <div className="inline-alert error" role="alert"><PlainError error={plan.error || executeReady.error} /></div>}
@@ -409,12 +413,12 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
       <section className="panel task-panel" aria-labelledby="task-heading">
         <div className="panel-heading"><h2 id="task-heading">项目工单</h2></div>
         <StatePanel loading={tasksQuery.isLoading} error={tasksQuery.error} empty={!tasks.length} onRetry={() => void tasksQuery.refetch()}>
-          <div className="task-list">{tasks.map(task => <button key={task.task_id} className={`task-row ${selectedTask?.task_id === task.task_id ? 'selected' : ''}`} onClick={() => selectTask(task.task_id)} aria-pressed={selectedTask?.task_id === task.task_id}><span className="task-main"><strong>{task.title}</strong>{task.description && <small>{task.description}</small>}</span><span className="task-state"><Status value={task.status} /><small>{formatDate(task.updated_at || task.created_at)}</small></span><span className="row-arrow" aria-hidden="true">›</span></button>)}</div>
+          <div className="task-list">{tasks.map(task => <button key={task.task_id} className={`task-row ${selectedTask?.task_id === task.task_id ? 'selected' : ''}`} onClick={() => selectTask(task.task_id)} aria-pressed={selectedTask?.task_id === task.task_id}><span className="task-main"><strong>{task.title}</strong>{task.description && <small>{task.description}</small>}</span><span className="task-state">{taskStatus(task)}<small>{formatDate(task.updated_at || task.created_at)}</small></span><span className="row-arrow" aria-hidden="true">›</span></button>)}</div>
         </StatePanel>
       </section>
       <section className="panel inspector-panel" aria-labelledby="inspector-heading">
-        <div className="panel-heading"><h2 id="inspector-heading">{selectedTask?.title || '工单详情'}</h2>{selectedTask && <Status value={selectedTask.status} />}</div>
-        {selectedTask ? <TaskInspector key={selectedTask.task_id} task={selectedTask} project={project} /> : <div className="state-panel"><strong>选择一张工单查看进度</strong></div>}
+        <div className="panel-heading"><h2 id="inspector-heading">{selectedTask?.title || '工单详情'}</h2>{selectedTask && taskStatus(selectedTask)}</div>
+        {selectedTask ? <TaskInspector key={selectedTask.task_id} task={selectedTask} project={project} dependenciesDone={dependenciesDone(selectedTask)} /> : <div className="state-panel"><strong>选择一张工单查看进度</strong></div>}
       </section>
     </div>
     {(localCodexContact(project?.metadata?.workflow_contact) || localCodexContact(selectedTask?.workflow_contact)) && <section className="record-extra" aria-label="项目联络">
@@ -440,7 +444,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   </div>;
 }
 
-function TaskInspector({ task, project }: { task: Task; project?: Project }) {
+function TaskInspector({ task, project, dependenciesDone }: { task: Task; project?: Project; dependenciesDone: boolean }) {
   const queryClient = useQueryClient();
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>();
   const [notice, setNotice] = useState('');
@@ -455,7 +459,24 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
   const attempts = task.attempts ?? attemptsQuery.data ?? [];
   const historyReady = !!task.attempts || attemptsQuery.isSuccess;
   const attempt = attempts.find((item) => item.attempt_id === selectedAttemptId) || attempts.at(-1);
-  const latestArtifact = attempt?.artifact_ids?.at(-1);
+  const fileIds = attempt?.artifact_ids ?? [];
+  const hasEvidence = Boolean(attempt?.evidence_ids?.length);
+  const checkLinks = fileIds.length > 1 && hasEvidence && attempt?.status === 'COMPLETED' && attempt.provider !== 'host';
+  const files = useQuery({
+    queryKey: ['artifacts', task.project_id],
+    queryFn: () => api<Artifact[] | { items: Artifact[] }>(`/api/v1/projects/${task.project_id}/artifacts`),
+    enabled: checkLinks,
+  });
+  // The newest file may already be checked. Only use links for this execution.
+  const linked = asList(files.data).filter(file => file.attempt_id === attempt?.attempt_id && fileIds.includes(file.artifact_id));
+  const records = new Set(linked.flatMap(file => file.evidence_ids ?? []));
+  const linksReady = !checkLinks || (files.isSuccess && !files.isFetching
+    && new Set(linked.map(file => file.artifact_id)).size === fileIds.length && linked.length === fileIds.length
+    && linked.every(file => Array.isArray(file.evidence_ids))
+    && records.size === attempt.evidence_ids?.length && attempt.evidence_ids.every(id => records.has(id)));
+  const missing = new Set(linked.filter(file => !file.evidence_ids?.length).map(file => file.artifact_id));
+  const unchecked = !hasEvidence ? fileIds.at(-1)
+    : checkLinks && linksReady ? fileIds.filter(id => missing.has(id)).at(-1) : undefined;
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['attempts', task.task_id] }),
@@ -470,7 +491,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
     onSuccess: async (result) => { setNotice(result.provider === 'fake' ? '模拟结果已保存。模拟执行不会调用 Kimi。' : '已收到 Kimi 执行记录，请查看当前状态和交付物。'); await refresh(); },
   });
   const evidence = useMutation({
-    mutationFn: () => api(`/api/v1/attempts/${attempt?.attempt_id}/evidence`, { method: 'POST', body: JSON.stringify({ artifact_id: latestArtifact, statement: '本地服务已核对 Artifact SHA-256 与来源 Attempt；未经人工抽验。' }) }),
+    mutationFn: () => api(`/api/v1/attempts/${attempt?.attempt_id}/evidence`, { method: 'POST', body: JSON.stringify({ artifact_id: unchecked, statement: '本地服务已核对 Artifact SHA-256 与来源 Attempt；未经人工抽验。' }) }),
     onSuccess: async () => { setNotice('当前文件的校验记录已保存。'); await refresh(); },
   });
   const review = useMutation({
@@ -493,14 +514,12 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
   const errors = [execute.error, evidence.error, review.error, repair.error, suspend.error].filter(Boolean);
   const repairNeeded = attempt?.receipt_status === 'INVALID' || attempt?.receipt_status === 'QUARANTINED';
   const repairCount = attempt?.receipt_repair_round ?? 0;
-  const hasEvidence = Boolean(attempt?.evidence_ids?.length);
-  const multipleFiles = (attempt?.artifact_ids?.length ?? 0) > 1;
   const hasRuns = Boolean(attempts.length || task.attempt_ids?.length);
   const projectParam = new URLSearchParams({ project: task.project_id });
   // An existing host work order remains team-managed even when viewing an older attempt.
   const teamManaged = project?.metadata?.execution_mode === 'host' || attempts.some(item => item.provider === 'host');
   const paused = project?.status === 'PAUSED';
-  const canRun = project && !paused && !teamManaged && historyReady && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
+  const canRun = project && !paused && !teamManaged && dependenciesDone && historyReady && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
   const nextStep = () => {
     if (task.status === 'CANCELLED') return '工单已取消，当前没有需要你执行的操作。';
     if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
@@ -513,15 +532,18 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
       if (task.status === 'BLOCKED') return '工单暂时无法推进。请在原工作对话中核对原因。';
       return latest ? '请在原工作对话中核对最新记录。如需修改，由团队重新接单。' : '请回到原工作对话，等待团队接单。';
     }
+    if (!dependenciesDone) return '等前置工单全部完成后，就可以执行这张工单。';
     if (task.status === 'BLOCKED') return attempt?.status === 'SUSPENDED'
       ? '执行已暂停，等你处理审批请求后才能继续。'
       : '工单暂时无法推进。请查看前置工单或联系项目负责人。';
     if (attempt?.status === 'COMPLETED') {
       if (repairNeeded) return repairCount >= 2 ? '已用完两次记录修复机会，请核对原始失败原因。' : '本次执行记录未通过校验。可先修复记录，修复不会重跑工单。';
       if (attempt.review_id) return '本次已有复核记录。请在交付页确认结果与人工验收情况。';
-      if (hasEvidence && multipleFiles) return '本次执行已有校验记录。若最新文件尚未校验，可先补齐记录。';
+      if (!linksReady) return files.isFetching ? '正在核对每份文件的校验记录。' : '文件和校验记录尚未对应，请重新核对后再继续。';
+      if (hasEvidence && unchecked) return `还有 ${missing.size} 份文件没有校验记录。请逐份补齐，再发起复核。`;
+      if (hasEvidence && fileIds.length > 1) return '本次执行的所有文件都有校验记录。你可以发起单独的 Kimi 复核。';
       if (hasEvidence) return '本次文件已有校验记录。你可以发起单独的 Kimi 复核。';
-      return latestArtifact ? '本次执行已生成文件。请先校验文件，再发起复核。' : '本次执行没有可校验的文件。请先查看执行记录。';
+      return unchecked ? '本次执行已生成文件。请先校验文件，再发起复核。' : '本次执行没有可校验的文件。请先查看执行记录。';
     }
     if (attempt?.status === 'FAILED') return '上次执行失败。请核对记录，再决定是否重试。';
     if (attempt?.status === 'RUNNING') return '本次执行仍在进行，完成后回这里查看结果。';
@@ -533,7 +555,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
       <h3>接下来做什么</h3>
       <p>{nextStep()}</p>
       {task.status === 'BLOCKED' && attempt?.status === 'SUSPENDED' && <NavLink to={`/decisions?${projectParam}`}>去待我决定</NavLink>}
-      {task.status === 'DONE' && latestArtifact && <NavLink to={`/delivery?${projectParam}`}>查看交付</NavLink>}
+      {task.status === 'DONE' && fileIds.length > 0 && <NavLink to={`/delivery?${projectParam}`}>查看交付</NavLink>}
     </section>
     {task.status === 'UNVERIFIED' && <div className="inline-alert warning">结果尚未验证。</div>}
     <section aria-label="本次执行" className="record-run">
@@ -546,12 +568,13 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
         <p>已记录 {attempts.length} 条执行记录 · {attempt.artifact_ids?.length ?? 0} 份交付文件 · {attempt.evidence_ids?.length ?? 0} 条文件校验记录</p>
       </>}
       {Boolean(attempt?.validation_errors?.length) && <div className="inline-alert warning">本次执行记录未通过校验。原因见技术详情。</div>}
-      {attempt?.status === 'COMPLETED' && <div className="verification-actions" aria-label="文件核对与复核">
+      {attempt?.status === 'COMPLETED' && !teamManaged && <div className="verification-actions" aria-label="文件核对与复核">
         {repairNeeded ? <ConfirmKimi key={attempt.attempt_id} label={`修复执行记录（已用 ${repairCount} 次，共 2 次）`} impact="会将上次输出和校验问题发送给 Kimi 修复记录，原工单不会重跑。" disabled={busy || repairCount >= 2} pending={repair.isPending} run={() => repair.mutate()} /> : <>
-          {(!hasEvidence || multipleFiles) && <button className="button secondary" disabled={busy || !latestArtifact} onClick={() => evidence.mutate()}>
-            {hasEvidence ? '补齐最新文件的校验记录' : '校验并附证据'}
+          {!linksReady && !files.isFetching && <button className="button secondary" disabled={busy} onClick={() => void refresh()}>重新核对文件记录</button>}
+          {unchecked && <button className="button secondary" disabled={busy} onClick={() => evidence.mutate()}>
+            {hasEvidence ? (unchecked === fileIds.at(-1) ? '补齐最新文件的校验记录' : '补齐较早文件的校验记录') : '校验并附证据'}
           </button>}
-          <ConfirmKimi key={attempt.attempt_id} label="请 Kimi 复核" impact="文件内容会发送给 Kimi 检查。复核由 AI 完成，仍需人工验收。" disabled={busy || !hasEvidence || Boolean(attempt.review_id)} pending={review.isPending} run={() => review.mutate()} />
+          <ConfirmKimi key={attempt.attempt_id} label="请 Kimi 复核" impact="文件内容会发送给 Kimi 检查。复核由 AI 完成，仍需人工验收。" disabled={busy || !hasEvidence || !linksReady || Boolean(unchecked) || Boolean(attempt.review_id)} pending={review.isPending} run={() => review.mutate()} />
         </>}
       </div>}
     </section>

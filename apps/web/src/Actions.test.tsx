@@ -33,6 +33,10 @@ function installMock(currentAttempt: typeof attempt & { session_id?: string } = 
     if (url === '/api/v1/projects') return response([activeProject]);
     if (url === '/api/v1/projects/p1/tasks') return response(currentTasks ?? [{ ...task, attempt_ids: ['a1'] }]);
     if (url === '/api/v1/attempts/a1') return response(currentAttempt);
+    if (url === '/api/v1/projects/p1/artifacts') return response(currentAttempt.artifact_ids.map((id, index) => ({
+      artifact_id: id, attempt_id: currentAttempt.attempt_id,
+      evidence_ids: index === 0 ? currentAttempt.evidence_ids : [],
+    })));
     if (url === '/api/v1/provider/status') return response({ provider: 'Kimi Code CLI', mode: 'real' });
     if (url === '/api/v1/projects/p1/events') return response({ items: [{ event_id: 'old-event', project_id: 'p1', event_type: 'PROJECT_CREATED', payload: {}, created_at: '2026-11-15T00:00:00Z' }] });
     return response([]);
@@ -159,6 +163,52 @@ describe('task execution controls', () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
   });
 
+  it.each([
+    ['READY', 'READY', 2],
+    ['DONE', 'READY', 1],
+    ['DONE', 'DONE', 1],
+  ])('counts only READY work with DONE dependencies (%s, %s)', async (first, second, expected) => {
+    const tasks = [
+      { ...task, task_id: 't1', title: '上游一', status: first },
+      { ...task, task_id: 't2', title: '上游二', status: second },
+      { ...task, task_id: 't3', title: '汇总', dependencies: ['t1', 't2'] },
+    ];
+    const request = installMock(attempt, tasks);
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '并行执行就绪任务' }));
+    expect(screen.getByText(new RegExp(`当前有 ${expected} 张工单`))).toBeTruthy();
+    expect(screen.getByText(/消耗账号用量，可能产生费用/)).toBeTruthy();
+    expect(request).not.toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('does not offer batch or individual execution when the only READY task is waiting on a dependency', async () => {
+    const request = installMock(attempt, [
+      { ...task, task_id: 't3', title: '汇总', dependencies: ['t1'] },
+      { ...task, task_id: 't1', title: '前置工单', status: 'IN_PROGRESS' },
+    ]);
+    renderApp();
+    await screen.findByRole('heading', { name: '汇总', level: 2 });
+    await waitFor(() => expect(screen.getByText('接下来做什么')).toBeTruthy());
+    expect(screen.getByText(/等前置工单全部完成后/)).toBeTruthy();
+    expect(screen.getByText('等待处理').nextElementSibling?.textContent).toBe('1');
+    expect(screen.queryByRole('button', { name: '并行执行就绪任务' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '模拟执行' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Kimi 真实执行' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '确认调用 Kimi' })).toBeNull();
+    expect(request).not.toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('allows a READY work order once its dependency is DONE', async () => {
+    installMock(attempt, [
+      { ...task, task_id: 't3', title: '汇总', dependencies: ['t1'] },
+      { ...task, task_id: 't1', title: '前置工单', status: 'DONE' },
+    ]);
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Kimi 真实执行' }));
+    expect(screen.getByText(/消耗账号用量，可能产生费用/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '确认调用 Kimi' })).toBeTruthy();
+  });
+
   it.each(['ids', 'embedded'])('shows the first simulated result without a reload (%s)', async source => {
     const run = { ...attempt, provider: 'fake' };
     const fetchMock = installMock(run, [task]);
@@ -211,6 +261,46 @@ describe('task execution controls', () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({
       method: 'POST', body: expect.stringContaining('"artifact_id":"f2"'),
     })));
+  });
+
+  it('does not offer a duplicate check when all files have evidence', async () => {
+    const artifacts = [{ artifact_id: 'f1', attempt_id: 'a1', evidence_ids: ['e1'] }, { artifact_id: 'f2', attempt_id: 'a1', evidence_ids: ['e2'] }];
+    const request = installMock({ ...attempt, artifact_ids: ['f1', 'f2'], evidence_ids: artifacts.flatMap(item => item.evidence_ids) });
+    const fallback = request.getMockImplementation()!;
+    request.mockImplementation((url, init) => String(url) === '/api/v1/projects/p1/artifacts' ? response(artifacts) : fallback(url, init));
+    renderApp();
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/projects/p1/artifacts', expect.anything()));
+    expect(await screen.findByText(/所有文件都有校验记录/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /补齐.*校验记录/ })).toBeNull();
+    expect(request).not.toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('checks the earlier missing file when the latest file already has evidence', async () => {
+    const artifacts = [{ artifact_id: 'f1', attempt_id: 'a1', evidence_ids: [] }, { artifact_id: 'f2', attempt_id: 'a1', evidence_ids: ['e2'] }];
+    const request = installMock({ ...attempt, artifact_ids: ['f1', 'f2'], evidence_ids: ['e2'] });
+    const fallback = request.getMockImplementation()!;
+    request.mockImplementation((url, init) => String(url) === '/api/v1/projects/p1/artifacts' ? response(artifacts) : fallback(url, init));
+    renderApp();
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/projects/p1/artifacts', expect.anything()));
+    fireEvent.click(await screen.findByRole('button', { name: /补齐.*校验记录/ }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining('"artifact_id":"f1"'),
+    })));
+  });
+
+  it.each([
+    [{ artifact_id: 'f1', attempt_id: 'a1', evidence_ids: ['e1'] }],
+    [{ artifact_id: 'f1', attempt_id: 'a1', evidence_ids: ['e1'] }, { artifact_id: 'f2', attempt_id: 'other', evidence_ids: [] }],
+    [{ artifact_id: 'f1', attempt_id: 'a1', evidence_ids: [] }, { artifact_id: 'f2', attempt_id: 'a1', evidence_ids: ['other'] }],
+  ])('requires complete links to the selected execution before suggesting another check', async (...artifacts) => {
+    const request = installMock({ ...attempt, artifact_ids: ['f1', 'f2'], evidence_ids: ['e1'] });
+    const fallback = request.getMockImplementation()!;
+    request.mockImplementation((url, init) => String(url) === '/api/v1/projects/p1/artifacts' ? response(artifacts) : fallback(url, init));
+    renderApp();
+    expect(await screen.findByRole('button', { name: '重新核对文件记录' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /补齐.*校验记录/ })).toBeNull();
+    expect((screen.getByRole('button', { name: '请 Kimi 复核' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(request).not.toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({ method: 'POST' }));
   });
 
   it('identifies the real provider before the batch confirmation is opened', async () => {

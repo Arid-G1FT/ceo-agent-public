@@ -46,6 +46,10 @@ describe('first project name', () => {
   it.each([
     ['整理风险清单。然后列出待决事项。', '整理风险清单'],
     ['整理资料。', '整理资料'],
+    ['1. 整理收入报表\n2. 检查预算', '整理收入报表'],
+    ['1.\n整理收入报表\n2. 检查预算', '整理收入报表'],
+    ['12. Compare the quotes. Select a supplier.', 'Compare the quotes'],
+    ['1.2.0 补丁说明。保留链接。', '1.2.0 补丁说明'],
     ['校对 README.en.md 和 v2.3.1。再提交。', '校对 README.en.md 和 v2.3.1'],
     ['Check v1.7.2 notes. Provide an update.', 'Check v1.7.2 notes'],
     ['对照收据\n整理差异', '对照收据'],
