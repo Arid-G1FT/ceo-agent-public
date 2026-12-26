@@ -88,6 +88,32 @@
   .warroom-nav-button[data-section=projects]{border:0;margin:0}
   .warroom-shell :is(button,.button,select,.warroom-nav-button,.project-select-wrap select){min-height:44px}
 }
+/* Console header: keep the menu on the same row as the project at phone widths. */
+@media(min-width:761px) and (max-width:800px){
+  .warroom-shell .console-topbar .menu-button{display:none}
+}
+@media(max-width:760px){
+  .warroom-shell .console-topbar{
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto 44px;
+    grid-template-areas:'brand project status menu';gap:4px;
+  }
+  .console-topbar .warroom-brand{grid-area:brand;gap:5px}
+  .console-topbar .warroom-brand strong{font-size:19px}
+  .warroom-shell .console-topbar .project-select-wrap{grid-area:project;min-width:0;gap:2px}
+  .warroom-shell .console-topbar .project-select-wrap select{min-width:0}
+  .warroom-shell .console-topbar .header-status{grid-area:status;white-space:nowrap;margin:0}
+  .warroom-shell .console-topbar .menu-button{grid-area:menu;margin:0;width:44px}
+  .console-topbar .warroom-navigation{grid-column:1/-1;grid-row:2;min-width:0}
+}
+@media(max-width:360px){
+  .warroom-shell .console-topbar{
+    grid-template-columns:minmax(0,1fr) minmax(44px,auto);
+    grid-template-areas:'brand status' 'project menu';
+  }
+  .warroom-shell .console-topbar .header-status{justify-self:end}
+  .warroom-shell .console-topbar .menu-button{justify-self:end}
+  .console-topbar .warroom-navigation{grid-row:3}
+}
 @media(prefers-reduced-motion:reduce){.warroom-shell *{transition:none!important;scroll-behavior:auto!important;animation:none!important}}
 /* Tactical panel composition carried into actual project records, not simulated metrics. */
 .warroom-shell .engineering{width:min(100% - 24px,1460px);margin:12px auto;padding:clamp(14px,2vw,28px)}

@@ -20,6 +20,15 @@
 .task-reading .metric-strip strong { font-size: 24px; }
 .task-reading .metric-strip > div:last-child { border-right: 1px solid var(--line-strong); }
 .task-reading .heading-actions { min-width: 0; max-width: min(100%, 330px); }
+.task-reading .plan-options {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+}
+.task-reading .plan-options p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.task-reading .plan-options .plan-note { grid-column: 1 / -1; }
+.task-reading .execution-actions .record-help { flex-basis: 100%; margin: 0; }
 .task-reading .panel-heading { gap: 12px; }
 .task-reading .panel-heading h2 { font-size: 16px; }
 .task-reading .task-state { flex: none; }

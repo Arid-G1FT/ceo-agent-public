@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App';
@@ -39,6 +39,119 @@ describe('four console entries', () => {
   ])('renders %s without static business records', async (path, heading) => {
     renderApp(path);
     expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeTruthy();
+  });
+});
+
+describe('console navigation', () => {
+  it('connects the menu button to its navigation and returns focus on Escape', async () => {
+    renderApp('/projects/new');
+    const menu = await screen.findByRole('button', { name: '打开导航' });
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    expect(nav.id).toBeTruthy();
+    expect(menu.getAttribute('aria-controls')).toBe(nav.id);
+    fireEvent.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    const link = nav.querySelector('a')!;
+    link.focus();
+    fireEvent.keyDown(link, { key: 'Escape' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it('closes the menu when another project is selected', async () => {
+    vi.stubGlobal('fetch', (url: RequestInfo | URL) => String(url) === '/api/v1/projects'
+      ? Promise.resolve(Response.json([{ project_id: 'one', title: '甲项目', status: 'ACTIVE' }, { project_id: 'two', title: '乙项目', status: 'ACTIVE' }]))
+      : defaultFetch(url));
+    renderApp('/briefing?project=one');
+    await screen.findByRole('option', { name: '乙项目' });
+    const menu = screen.getByRole('button', { name: '打开导航' });
+    fireEvent.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.change(screen.getByLabelText('当前项目'), { target: { value: 'two' } });
+    await waitFor(() => expect(menu.getAttribute('aria-expanded')).toBe('false'));
+    expect((screen.getByLabelText('当前项目') as HTMLSelectElement).value).toBe('two');
+  });
+});
+
+describe('first project name', () => {
+  it.each([
+    ['整理风险清单。然后列出待决事项。', '整理风险清单'],
+    ['整理资料。', '整理资料'],
+    ['1. 整理收入报表\n2. 检查预算', '整理收入报表'],
+    ['1.\n整理收入报表\n2. 检查预算', '整理收入报表'],
+    ['12. Compare the quotes. Select a supplier.', 'Compare the quotes'],
+    ['1.2.0 补丁说明。保留链接。', '1.2.0 补丁说明'],
+    ['校对 README.en.md 和 v2.3.1。再提交。', '校对 README.en.md 和 v2.3.1'],
+    ['Check v1.7.2 notes. Provide an update.', 'Check v1.7.2 notes'],
+    ['对照收据\n整理差异', '对照收据'],
+    ['甲'.repeat(38) + '👩‍💻' + '甲乙丙', '甲'.repeat(38) + '👩‍💻…'],
+    ['A'.repeat(42) + '.md', 'A'.repeat(39) + '…'],
+  ])('previews and submits the first sentence while preserving the goal', async (goal, title) => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/projects' && init?.method === 'POST') return Promise.resolve(Response.json({ project_id: 'new', title, goal }));
+      return defaultFetch(input);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderApp('/projects/new');
+    fireEvent.change(screen.getByLabelText(/目标/), { target: { value: goal } });
+    const form = screen.getByLabelText('项目名称').closest('form')!;
+    expect(form.textContent).toContain(title);
+    fireEvent.click(screen.getByRole('button', { name: /创建项目/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/v1/projects' && init?.method === 'POST');
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ title, goal });
+  });
+
+  it('keeps distinct long project names when the browser lacks a segmenter', () => {
+    const original = Object.getOwnPropertyDescriptor(Intl, 'Segmenter');
+    try {
+      Object.defineProperty(Intl, 'Segmenter', { configurable: true, value: undefined });
+      renderApp('/projects/new');
+      for (const name of ['甲', '乙']) {
+        fireEvent.change(screen.getByLabelText(/目标/), { target: { value: name.repeat(45) } });
+        expect(screen.getByLabelText('项目名称').closest('form')!.textContent).toContain(name.repeat(39) + '…');
+      }
+    } finally {
+      if (original) Object.defineProperty(Intl, 'Segmenter', original);
+      else Reflect.deleteProperty(Intl, 'Segmenter');
+    }
+  });
+
+  it('shortens a long default without splitting emoji and submits the preview', async () => {
+    const goal = '甲'.repeat(39) + '😀' + '乙'.repeat(10);
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/projects' && init?.method === 'POST') return Promise.resolve(Response.json({ project_id: 'new', goal }));
+      return defaultFetch(input);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderApp('/projects/new');
+    fireEvent.change(screen.getByLabelText(/目标/), { target: { value: goal } });
+    const form = screen.getByLabelText('项目名称').closest('form')!;
+    const preview = form.textContent;
+    fireEvent.click(screen.getByRole('button', { name: /创建项目/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/v1/projects' && init?.method === 'POST');
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body.goal).toBe(goal);
+    expect(body.title).toMatch(/(?:…|\.\.\.)$/);
+    expect(Array.from(body.title).length).toBeLessThanOrEqual(40);
+    expect(body.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    expect(preview).toContain(body.title);
+  });
+
+  it('keeps a user-supplied name and the full goal', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/projects' && init?.method === 'POST') return Promise.resolve(Response.json({ project_id: 'new' }));
+      return defaultFetch(input);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderApp('/projects/new');
+    fireEvent.change(screen.getByLabelText(/目标/), { target: { value: '第一句。完整目标。' } });
+    fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: '自选项目名' } });
+    fireEvent.click(screen.getByRole('button', { name: /创建项目/ }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects', expect.objectContaining({ method: 'POST' })));
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/v1/projects' && init?.method === 'POST');
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ title: '自选项目名', goal: '第一句。完整目标。' });
   });
 });
 
