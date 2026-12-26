@@ -185,7 +185,10 @@ function Diagram({ cards, links, hasMissingReferences, available, view, selected
     if (!element || !canWrap) return;
     const measure = () => setWidth(element.clientWidth);
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
@@ -202,20 +205,28 @@ function Diagram({ cards, links, hasMissingReferences, available, view, selected
     return <p className="responsibility-map__empty">{available ? `尚未生成${label}。` : `${label}暂不可用。`}</p>;
   }
 
+  const parallel = layout?.joining !== undefined;
+  let legend = view === 'organization' ? '上级指向下属' : '从先做的工单指向后做的工单';
+  if (parallel) {
+    if (view === 'organization') legend = `${links.length} 位成员向同一位负责人汇报`;
+    else legend = layout.joining ? `先完成 ${links.length} 张工单，再开始最后一张`
+      : `先完成第一张工单，再开始其余 ${links.length} 张`;
+  }
+
   const peers = !layout && view === 'organization' && ids.length > 1;
   const summary = view === 'organization' ? `${cards.length} 个角色` : `${cards.length} 张工单`;
   return <>
     <div className="responsibility-map__diagram-meta">
       <strong>{summary}</strong>
-      {layout && <span className="responsibility-map__legend"><i aria-hidden="true" />
-        {view === 'organization' ? '上级指向下属' : '从先做的工单指向后做的工单'}
+      {layout && <span className="responsibility-map__legend">
+        {!parallel && <i aria-hidden="true" />}{legend}
       </span>}
       {hasMissingReferences ? <span>{view === 'organization' ? '有上级记录缺失' : '有前置工单记录缺失'}</span>
         : !layout && <span>{view === 'organization' ? '这些角色同属本项目，未记录上下级' : '没有工单需要等其他工单完成'}</span>}
       {Boolean(layout?.unresolved.size) && <span className="responsibility-map__cycle">检测到循环关系</span>}
     </div>
     <div ref={viewport} className="responsibility-map__viewport" data-scroll={layout || cards.length > 12 ? true : undefined}>
-      <div className="responsibility-map__canvas" data-peers={peers || undefined} data-connected={Boolean(layout)} style={layout && { width: layout.width, height: layout.height }}>
+      <div className="responsibility-map__canvas" data-peers={peers || undefined} data-parallel={parallel || undefined} data-connected={Boolean(layout)} style={layout && { width: layout.width, height: layout.height }}>
         {peers && <div className="responsibility-map__team">
           <svg aria-hidden="true" width="24" height="20" viewBox="0 0 24 20" fill="currentColor">
             <circle cx="12" cy="5" r="4" /><path d="M5 19v-2a7 7 0 0 1 14 0v2z" />

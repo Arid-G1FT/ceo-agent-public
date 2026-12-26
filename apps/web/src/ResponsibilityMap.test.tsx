@@ -98,6 +98,7 @@ describe('responsibility map', () => {
       const list = screen.getByRole('list', { name: team ? '团队角色列表' : '工单列表' });
       const items = within(list).getAllByRole('listitem');
       expect(items).toHaveLength(15);
+      expect(screen.getByText(team ? '14 位成员向同一位负责人汇报' : '先完成 14 张工单，再开始最后一张')).toBeTruthy();
       expect(links(container)).toHaveLength(14);
       for (let i = 0; i < 14; i++) {
         expect(links(container)).toContainEqual(team ? ['lead', 'role-' + i] : ['work-' + i, 'report']);
@@ -123,6 +124,27 @@ describe('responsibility map', () => {
       fireEvent.click(within(detail).getByRole('button', { name: team ? /负责人/ : /汇总/ }));
       expect(within(list).getByRole('button', { name: team ? '负责人' : '汇总' })).toBe(document.activeElement);
     } finally {
+      width.mockRestore();
+    }
+  });
+
+  it('reflows after resizing without ResizeObserver and keeps the selected card', () => {
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1419);
+    vi.stubGlobal('ResizeObserver', undefined);
+    try {
+      const workers = Array.from({ length: 9 }, (_, i) => role('role-' + i, '检查 ' + i, 'lead'));
+      const { container } = render(<ResponsibilityMap nodes={[role('lead', '负责人'), ...workers]} tasks={[]} />);
+      const list = screen.getByRole('list', { name: '团队角色列表' });
+      const selected = within(list).getByRole('button', { name: '检查 8' });
+      fireEvent.click(selected);
+      width.mockReturnValue(246);
+      fireEvent(window, new Event('resize'));
+      const items = within(list).getAllByRole('listitem');
+      expect(items.every(({ style }) => parseFloat(style.left) + parseFloat(style.width) <= 246)).toBe(true);
+      expect(links(container)).toHaveLength(9);
+      expect(selected.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
       width.mockRestore();
     }
   });

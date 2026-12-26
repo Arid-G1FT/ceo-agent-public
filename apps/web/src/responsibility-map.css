@@ -179,6 +179,10 @@
   overflow-wrap: anywhere;
 }
 
+.responsibility-map__canvas[data-parallel] .responsibility-map__card strong {
+  text-wrap: balance;
+}
+
 .responsibility-map__card-meta {
   display: flex;
   align-items: baseline;
