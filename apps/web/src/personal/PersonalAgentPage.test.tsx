@@ -44,10 +44,10 @@ describe('Personal Agent live API interface', () => {
   it('shows persistent identity, thread, empty conversation and explicit provider state', async () => {
     render(<PersonalAgentPage />);
     expect(screen.getByRole('status').textContent).toContain('正在连接');
-    expect(await screen.findByText('chief-of-staff')).toBeTruthy();
-    expect(await screen.findByText('Web Provider 未配置')).toBeTruthy();
+    expect(await screen.findByText('项目助理')).toBeTruthy();
+    expect(await screen.findByText('网页尚未接入回复模型')).toBeTruthy();
     expect(screen.getByLabelText('当前对话')).toBeTruthy();
-    expect(screen.getByText('开始一段对话，历史会持续保留。')).toBeTruthy();
+    expect(screen.getByText('说说你想完成什么。比如，帮我整理本周还在等我决定的事项。')).toBeTruthy();
   });
   it('saves user input with Enter and shows no fabricated assistant when unconfigured', async () => {
     render(<PersonalAgentPage />);
@@ -56,7 +56,7 @@ describe('Personal Agent live API interface', () => {
     fireEvent.change(input, { target: { value: '记住我的明确偏好' } });
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: false });
     expect(await screen.findByText('记住我的明确偏好')).toBeTruthy();
-    expect(screen.getByText('消息已保存。配置 Web Provider 或从 Codex / DSH 继续对话。')).toBeTruthy();
+    expect(screen.getByText('消息已保存。网页还不能回复，请在 Codex 或 DeepSeek Harness 里继续。')).toBeTruthy();
     expect(screen.queryByText('真实 API 回复')).toBeNull();
     expect(requests.filter(r => r.url === '/messages')).toHaveLength(1);
   });
@@ -67,14 +67,14 @@ describe('Personal Agent live API interface', () => {
     fireEvent.change(input, { target: { value: '创建研究项目' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     expect(await screen.findByText('真实 API 回复')).toBeTruthy();
-    expect(screen.getByRole('link', { name: /项目 p1/ }).getAttribute('href')).toContain('p1');
+    expect(screen.getByRole('link', { name: /查看项目.*草稿/ }).getAttribute('href')).toContain('p1');
     expect(screen.getByText('项目规划')).toBeTruthy();
   });
   it('corrects versioned memory through the actual endpoint', async () => {
     render(<PersonalAgentPage />);
     fireEvent.click(await screen.findByRole('button', { name: '记忆与偏好' }));
     expect(await screen.findByText('使用中文')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '纠正 language' }));
+    fireEvent.click(screen.getByRole('button', { name: '修改 语言偏好' }));
     fireEvent.change(screen.getByLabelText('纠正内容'), { target: { value: '使用简体中文' } });
     fireEvent.click(screen.getByRole('button', { name: '保存纠正' }));
     expect(await screen.findByText('使用简体中文')).toBeTruthy();
@@ -84,14 +84,16 @@ describe('Personal Agent live API interface', () => {
     render(<PersonalAgentPage />);
     fireEvent.click(await screen.findByRole('button', { name: '跨项目简报' }));
     expect(await screen.findByText('还没有项目')).toBeTruthy();
-    for (const label of ['没有未决事项', '没有待决策', '没有 Routine', '没有可信交付']) expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.getByText('目前没有需要你决定或跟进的事。')).toBeTruthy();
+    expect(screen.queryByText('定时跟进')).toBeNull();
+    expect(screen.queryByText('交付记录')).toBeNull();
     expect(screen.getByText('未经人工抽验')).toBeTruthy();
   });
   it('recovers from a connection error using retry', async () => {
     failed = true; render(<PersonalAgentPage />);
     expect(await screen.findByRole('alert')).toBeTruthy();
     failed = false; fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
-    expect(await screen.findByText('chief-of-staff')).toBeTruthy();
+    expect(await screen.findByText('项目助理')).toBeTruthy();
   });
   it('keeps a multiline message on Shift+Enter and offers new threads', async () => {
     render(<PersonalAgentPage />); const input = await screen.findByLabelText('发送消息');

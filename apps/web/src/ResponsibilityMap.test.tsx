@@ -21,6 +21,12 @@ function links(container: HTMLElement) {
   ]);
 }
 
+function expectCollapsedId(scope: HTMLElement, id: string) {
+  const details = within(scope).getByText(id).closest('details');
+  expect(details?.open).toBe(false);
+  return details!;
+}
+
 function renderOrganization(responses: { responsibilities: NodeRecord[] | string; tasks: TaskRecord[] | string }) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const payload = url === '/api/v1/projects/test-project/responsibilities' ? responses.responsibilities : responses.tasks;
@@ -49,13 +55,16 @@ describe('organization workspace partial results', () => {
       responsibilities: [role('chief', '协调者'), role('worker', '执行者', 'chief')],
       tasks: '工单服务返回 503',
     });
-    expect((await screen.findByRole('alert')).textContent).toContain('工单服务返回 503');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('工单服务返回 503');
+    expect(within(alert).getByText('读取工单失败。').closest('details')).toBeNull();
+    expect(within(alert).getByText('工单服务返回 503').closest('details')?.open).toBe(false);
     expect(await screen.findByRole('button', { name: '执行者' })).toBeTruthy();
     expect(links(container)).toEqual([['chief', 'worker']]);
     expect(screen.queryByText('0 张工单')).toBeNull();
     expect(screen.queryByText('暂无负责工单')).toBeNull();
 
-    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+    fireEvent.click(screen.getByRole('tab', { name: '工单顺序' }));
     expect(screen.queryByText('尚未生成工单。')).toBeNull();
     expect(screen.getByRole('alert').textContent).toContain('工单服务返回 503');
   });
@@ -68,10 +77,10 @@ describe('organization workspace partial results', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('职责服务返回 503');
     expect(await screen.findByRole('button', { name: '交付' })).toBeTruthy();
     expect(links(container)).toEqual([['prepare', 'deliver']]);
-    expect(screen.queryByText(/责任角色记录缺失/)).toBeNull();
+    expect(screen.queryByText(/负责角色记录缺失/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('tab', { name: '组织图' }));
-    expect(screen.queryByText('尚未生成责任节点。')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: '分工图' }));
+    expect(screen.queryByText('尚未生成团队角色。')).toBeNull();
     expect(screen.getByRole('alert').textContent).toContain('职责服务返回 503');
   });
 });
@@ -82,16 +91,19 @@ describe('responsibility map', () => {
     const tasks = nodes.map((node, i) => order(`order-${i}`, `工单 ${i + 1}`, node.node_id));
     const { container } = render(<ResponsibilityMap nodes={nodes} tasks={tasks} />);
 
-    const roster = screen.getByRole('list', { name: '责任节点列表' });
+    const roster = screen.getByRole('list', { name: '团队角色列表' });
     expect(within(roster).getAllByRole('button')).toHaveLength(7);
     expect(within(roster).getAllByText('1 张工单')).toHaveLength(7);
     expect(links(container)).toEqual([]);
 
     fireEvent.click(within(roster).getByRole('button', { name: '职责 7' }));
-    const details = screen.getByRole('region', { name: '职责详情 · 职责 7' });
-    expect(within(details).getByText('根节点 · 无上级')).toBeTruthy();
+    const details = screen.getByRole('region', { name: '角色详情 · 职责 7' });
+    expect(within(details).getByText('未登记上级')).toBeTruthy();
+    const technical = expectCollapsedId(details, 'role-6');
+    fireEvent.click(within(technical).getByText('技术详情'));
+    expect(technical.open).toBe(true);
     fireEvent.click(within(details).getByRole('button', { name: /工单 7/ }));
-    expect(screen.getByRole('tab', { name: '工单依赖图', selected: true })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: '工单顺序', selected: true })).toBeTruthy();
     expect(screen.getByRole('button', { name: '工单 7' })).toBe(document.activeElement);
     expect(within(screen.getByRole('region', { name: '工单详情 · 工单 7' })).getByText('已启用')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: '工单详情 · 工单 7' })).getByRole('button', { name: /职责 7/ })).toBeTruthy();
@@ -102,11 +114,13 @@ describe('responsibility map', () => {
       order('first', '独立工单'), order('second', '待核对工单', undefined, ['absent-order']),
     ]} />);
 
-    expect(screen.queryByText('未记录前置依赖')).toBeNull();
+    expect(screen.queryByText('没有工单需要等其他工单完成')).toBeNull();
     expect(screen.getByText('有前置工单记录缺失')).toBeTruthy();
     expect(links(container)).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: '待核对工单' }));
-    expect(screen.getByText('前置工单记录缺失（absent-order）')).toBeTruthy();
+    const details = screen.getByRole('region', { name: '工单详情 · 待核对工单' });
+    expect(within(details).getByText('前置工单记录缺失').closest('details')).toBeNull();
+    expectCollapsedId(details, 'absent-order');
   });
 
   it('distinguishes missing supervisors from roles with no supervisor in the overview', () => {
@@ -114,7 +128,9 @@ describe('responsibility map', () => {
 
     expect(screen.queryByText(/未记录上下级/)).toBeNull();
     expect(screen.getByText('有上级记录缺失')).toBeTruthy();
-    expect(screen.getByText('上级记录缺失（absent-supervisor）')).toBeTruthy();
+    const details = screen.getByRole('region', { name: '角色详情 · 执行者' });
+    expect(within(details).getByText('上级记录缺失').closest('details')).toBeNull();
+    expectCollapsedId(details, 'absent-supervisor');
     expect(links(container)).toEqual([]);
   });
 
@@ -129,24 +145,27 @@ describe('responsibility map', () => {
     fireEvent.click(screen.getByRole('button', { name: '执行者' }));
     expect(screen.getByText('汇总各角色提交的结果。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '复核者' }));
-    expect(screen.getByText('上级记录缺失（unloaded）')).toBeTruthy();
+    const reviewer = screen.getByRole('region', { name: '角色详情 · 复核者' });
+    expect(within(reviewer).getByText('上级记录缺失').closest('details')).toBeNull();
+    expectCollapsedId(reviewer, 'unloaded');
 
-    const organizationTab = screen.getByRole('tab', { name: '组织图' });
+    const organizationTab = screen.getByRole('tab', { name: '分工图' });
     organizationTab.focus();
     fireEvent.keyDown(organizationTab, { key: 'ArrowRight' });
-    const taskTab = screen.getByRole('tab', { name: '工单依赖图', selected: true });
+    const taskTab = screen.getByRole('tab', { name: '工单顺序', selected: true });
     expect(taskTab).toBe(document.activeElement);
     expect(links(container)).toEqual(expect.arrayContaining([['one', 'two'], ['two', 'three'], ['one', 'three']]));
     expect(links(container)).toHaveLength(3);
 
     fireEvent.click(screen.getByRole('button', { name: '复核' }));
     const details = screen.getByRole('region', { name: '工单详情 · 复核' });
-    expect(within(details).getByText('前置工单记录缺失（absent）')).toBeTruthy();
+    expect(within(details).getByText('前置工单记录缺失').closest('details')).toBeNull();
+    expectCollapsedId(details, 'absent');
     expect(within(details).getByRole('button', { name: /准备/ })).toBeTruthy();
     expect(within(details).getByRole('button', { name: /执行/ })).toBeTruthy();
 
     fireEvent.keyDown(taskTab, { key: 'Home' });
-    expect(screen.getByRole('tab', { name: '组织图', selected: true })).toBe(document.activeElement);
+    expect(screen.getByRole('tab', { name: '分工图', selected: true })).toBe(document.activeElement);
     expect(screen.getByRole('button', { name: '复核者' }).getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -160,13 +179,14 @@ describe('responsibility map', () => {
     expect(links(container)).toEqual(expect.arrayContaining([['a', 'b'], ['b', 'a'], ['self', 'self']]));
     expect(links(container)).toHaveLength(3);
 
-    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+    fireEvent.click(screen.getByRole('tab', { name: '工单顺序' }));
     expect(screen.getByText('检测到循环关系')).toBeTruthy();
     expect(links(container)).toEqual(expect.arrayContaining([['a', 'b'], ['b', 'a'], ['a', 'next']]));
     expect(links(container)).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: '后续工单' }));
     const details = screen.getByRole('region', { name: '工单详情 · 后续工单' });
-    expect(within(details).getByText('责任角色记录缺失（absent-role）')).toBeTruthy();
+    expect(within(details).getByText('负责角色记录缺失').closest('details')).toBeNull();
+    expectCollapsedId(details, 'absent-role');
     expect(within(details).getByRole('button', { name: /甲方工单/ })).toBeTruthy();
   });
 
@@ -175,13 +195,13 @@ describe('responsibility map', () => {
     const nodes = [role('shared', '旧项目')];
     const tasks = [order('shared', '旧工单', 'shared')];
     const { rerender } = render(<ResponsibilityMap key="old" nodes={nodes} tasks={tasks} />);
-    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+    fireEvent.click(screen.getByRole('tab', { name: '工单顺序' }));
 
     rerender(<ResponsibilityMap key="new" nodes={[role('shared', longTitle)]} tasks={[]} />);
-    expect(screen.getByRole('tab', { name: '组织图', selected: true })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: `职责详情 · ${longTitle}` })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: '分工图', selected: true })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: `角色详情 · ${longTitle}` })).toBeTruthy();
     expect(screen.queryByText('旧工单')).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: '工单依赖图' }));
+    fireEvent.click(screen.getByRole('tab', { name: '工单顺序' }));
     expect(screen.getByText('尚未生成工单。')).toBeTruthy();
   });
 });

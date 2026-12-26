@@ -27,7 +27,7 @@ function response(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
 }
 
-function installMock(currentAttempt = attempt, currentTasks: unknown[] | null = null) {
+function installMock(currentAttempt: typeof attempt & { session_id?: string } = attempt, currentTasks: unknown[] | null = null) {
   const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/v1/projects') return response([project]);
@@ -61,8 +61,11 @@ describe('task execution controls', () => {
   it('submits a real provider selection to the backend', async () => {
     const fetchMock = installMock();
     renderApp();
-    const button = await screen.findByRole('button', { name: 'Kimi 真实执行' });
+    const button = await screen.findByRole('button', { name: '用 Kimi 重新执行' });
     fireEvent.click(button);
+    expect(screen.getByText(/消耗账号用量，可能产生费用/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/tasks/t1/attempts', expect.objectContaining({ method: 'POST' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/tasks/t1/attempts', expect.objectContaining({ method: 'POST' })));
     const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/tasks/t1/attempts');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
@@ -73,6 +76,9 @@ describe('task execution controls', () => {
     renderApp();
     const button = await screen.findByRole('button', { name: '并行执行就绪任务' });
     fireEvent.click(button);
+    expect(screen.getByText(/当前有 1 张工单显示就绪.*把内容发送给 Kimi/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' })));
     const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/projects/p1/attempts:run-ready');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
@@ -82,6 +88,7 @@ describe('task execution controls', () => {
     const fetchMock = installMock();
     renderApp();
     fireEvent.click(await screen.findByRole('button', { name: '校验并附证据' }));
+    expect((screen.getByRole('button', { name: '请 Kimi 复核' }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({ method: 'POST' })));
     const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/attempts/a1/evidence');
     expect(JSON.parse(String(call?.[1]?.body)).artifact_id).toBe('f1');
@@ -90,8 +97,26 @@ describe('task execution controls', () => {
   it('starts an independent Kimi review only when evidence exists', async () => {
     const fetchMock = installMock({ ...attempt, evidence_ids: ['e1'] });
     renderApp();
-    fireEvent.click(await screen.findByRole('button', { name: '独立 Kimi 验收' }));
+    fireEvent.click(await screen.findByRole('button', { name: '请 Kimi 复核' }));
+    expect(screen.getByText(/文件内容会发送给 Kimi 检查.*仍需人工验收/)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/attempts/a1/reviews/auto', expect.objectContaining({ method: 'POST' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认调用 Kimi' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attempts/a1/reviews/auto', expect.objectContaining({ method: 'POST' })));
+  });
+
+  it('shows the current work order and next step before its technical record', async () => {
+    installMock({ ...attempt, session_id: 'session-396-locally-generated-demo' });
+    renderApp();
+    expect(await screen.findByRole('heading', { name: 'Write brief', level: 2 })).toBeTruthy();
+    expect(await screen.findByText('本次执行已生成文件。请先校验文件，再发起复核。')).toBeTruthy();
+    expect(screen.getByText('第 1 次执行').closest('details')).toBeNull();
+    expect(screen.getByText('t1', { exact: true }).closest('details')?.open).toBe(false);
+    const session = screen.getByText('session-396-locally-generated-demo');
+    const technical = session.closest('details')!;
+    expect(technical.open).toBe(false);
+    fireEvent.click(technical.querySelector('summary')!);
+    expect(technical.open).toBe(true);
+    expect(technical.textContent).toContain('a1');
   });
 
   it('keeps fetched event history when a live event arrives', async () => {

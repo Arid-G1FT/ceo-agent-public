@@ -20,7 +20,7 @@ try {
   }
 
   await page.goto(url('/briefing'));
-  await page.getByRole('link',{name:/DIRECTORY/i}).click();
+  await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'项目目录',exact:true}).click();
   await expect(row(f.a).getByRole('link',{name:/答复原问题/})).toBeVisible();
   await expect(row(f.b).getByRole('link',{name:/答复原问题/})).toBeVisible();
   await expect(page.getByText('First private question',{exact:true})).toHaveCount(0);
@@ -81,7 +81,9 @@ try {
   await expect(race.getByText(/无法确认这是本项目本轮/)).toBeVisible(); assert.deepEqual(await race.evaluate(()=>window.observedDownloads),[]);
   await race.close();
   const generic='/delivery?'+new URLSearchParams({project:f.ordinary,focus:'asset',id:f.ordinary_asset,round:''});
-  await page.goto(url(generic)); await expect(page.getByRole('heading',{name:'ordinary-record.md'})).toBeVisible();
+  await page.goto(url(generic)); await expect(page.getByText('ordinary-record.md',{exact:true})).toBeHidden();
+  await page.getByText('查看核对记录',{exact:true}).click();
+  await expect(page.getByText('ordinary-record.md',{exact:true})).toBeVisible();
   await expect(page.locator('a[download]')).toHaveCount(1); // Existing ordinary route; never click it.
   await auditPaperWhite(page.locator('a[download]'));
   await page.goto(url(old)); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
@@ -89,8 +91,15 @@ try {
   await page.goto(url(listing+'?view=assets'));
   const artifact=row(f.a).getByRole('link',{name:'record.md'});
   const art=await artifact.getAttribute('href');
-  await artifact.click(); await expect(page.getByRole('heading',{name:'record.md'})).toBeVisible();
-  await expect(page.getByText(/不等于用户验收/)).toBeVisible(); await expect(page.getByRole('link',{name:/下载/})).toHaveCount(0);
+  const boardResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/workbench/projects/'+f.a);
+  await artifact.click();
+  const order=(await (await boardResponse).json()).board.orders.find(t=>t.task_id===f.order);
+  assert.ok(order?.title);
+  await expect(page.getByRole('heading',{name:order.title,level:1,exact:true})).toBeVisible();
+  await expect(page.getByText('record.md',{exact:true})).toBeHidden();
+  await page.getByText('查看核对记录',{exact:true}).click();
+  await expect(page.getByText('record.md',{exact:true})).toBeVisible();
+  await expect(page.getByText(/用户验收仍需单独确认/)).toBeVisible(); await expect(page.getByRole('link',{name:/下载/})).toHaveCount(0);
   const wrongAsset=new URL(art,f.url); wrongAsset.searchParams.set('project',f.b);
   await page.goto(wrongAsset.href); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
   await inbox(); await row(f.a).getByText(/可能需要跟进的工单/).click();
@@ -117,7 +126,7 @@ try {
   await remind.click(); await expect(remind).toBeDisabled();
   await inbox(); const choice=await row(f.x).getByRole('link',{name:/Local choice/}).getAttribute('href');
   await row(f.x).getByRole('link',{name:/Local choice/}).click();
-  await auditPaperWhite(page.getByRole('button',{name:/批准并恢复/}));
+  await auditPaperWhite(page.getByRole('button',{name:/批准请求/}));
   await page.getByRole('button',{name:'拒绝',exact:true}).click();
   await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
   await page.goto(url(choice)); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();

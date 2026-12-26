@@ -14,10 +14,12 @@ it('projects verified nodes only; deduplicates and withholds private event paylo
   const snapshot = projectDisplay(file);
   expect(snapshot.state).toBe('fresh');
   expect(snapshot.agents.map(a => a.id)).toEqual(['n1']);
+  expect(snapshot.agents[0]).toMatchObject({ role:'工单执行者', status:'暂未分到工单', tasks:[] });
   expect(snapshot.events).toHaveLength(1);
+  expect(snapshot.events[0]).toMatchObject({type:'工单已接手',title:'工单已接手'});
   expect(snapshot.counts).toEqual({ total: 0, nodes: 1, active: 0, waiting: 0, accepted: 0 });
   expect(snapshot.usage).toBeNull();
-  expect(JSON.stringify(snapshot)).not.toMatch(/must-not-cross-frame|hidden|plan-only|private/);
+  expect(JSON.stringify(snapshot)).not.toMatch(/must-not-cross-frame|hidden|plan-only|private|workflow_worker|HOST_ATTEMPT_CLAIMED/);
 });
 
 it('never returns cached counters, agents or events for stale or denied state', () => {
@@ -56,7 +58,7 @@ it.each([undefined,null,'',0,'invalid','2026-12-22T11:00:01','2026-02-31T11:00:0
   ('does not animate an unknown, malformed, expired or boundary lease (%s)', lease => {
     const result = projectDisplay(claimedFile(lease));
     expect(result.counts?.active).toBe(0);
-    expect(result.tasks[0]).toMatchObject({active:false,status:'领单记录 / 当前执行未核实'});
+    expect(result.tasks[0]).toMatchObject({active:false,status:'有接单记录，进度待确认'});
     expect(result.agents[0].active).toBe(false);
     expect(result.events.map(e=>e.id)).toEqual(['claim']);
     expect(result.events[0].motion).toBeUndefined();
@@ -87,9 +89,9 @@ function boardFile(phase: string, lease: unknown='2026-12-22T12:00:00Z') {
 }
 
 it.each([
-  ['CLAIMED','已领取 / 待开工',true,false],
-  ['RUNNING','执行中 / 工单状态',true,false],
-  ['SUBMITTED','待独立复核',false,false],
+  ['CLAIMED','已接单，等待开工',true,false],
+  ['RUNNING','正在执行',true,false],
+  ['SUBMITTED','已提交，等待复核',false,false],
   ['DONE','已验收',false,true],
 ] as const)('shows trusted board %s distinctly, without inferring model work', (phase,label,active,accepted)=>{
   const result=projectDisplay(boardFile(phase));
@@ -101,14 +103,30 @@ it.each([
 
 it('never infers formal start without a verified board; expired and mismatched claims stay nonactive',()=>{
   const file=claimedFile('2026-12-22T12:00:00Z');
-  expect(projectDisplay(file).tasks[0].status).toBe('已领取 / 租约有效');
+  expect(projectDisplay(file).tasks[0].status).toBe('已接单，开工待确认');
   for(const phase of ['CLAIMED','RUNNING']){
     const expired=projectDisplay(boardFile(phase,'2026-12-22T10:55:00Z'));
-    expect(expired.tasks[0]).toMatchObject({active:false,status:'领单记录 / 当前执行未核实'});
+    expect(expired.tasks[0]).toMatchObject({active:false,status:'有接单记录，进度待确认'});
   }
   const mismatch=boardFile('RUNNING');
   mismatch.tasks[0].order={...mismatch.tasks[0].order!,attempt_id:'other'};
-  expect(projectDisplay(mismatch).tasks[0]).toMatchObject({active:false,status:'领单记录 / 当前执行未核实'});
+  expect(projectDisplay(mismatch).tasks[0]).toMatchObject({active:false,status:'有接单记录，进度待确认'});
+});
+
+it('surfaces confirmed work before waiting orders and keeps unknown record types out of the canvas',()=>{
+  const file=boardFile('RUNNING');
+  file.nodes.push({ node_id:'review',title:'independent_reviewer',runtime_profile:'independent_reviewer' },
+    { node_id:'other',title:'unrecognized_role',runtime_profile:'unrecognized_role' });
+  file.tasks.unshift({ ...file.tasks[0], task_id:'t2', title:'Waiting order', status:'BLOCKED',
+    order:undefined, currentRun:undefined, runs:[], wait_reason:'private-reason' });
+  add(file,2,'UNRECOGNIZED_EVENT',{ private:'private-data' });
+  const snapshot=projectDisplay(file);
+  expect(snapshot.tasks[0]).toMatchObject({id:'t2',status:'遇到阻碍',checkpoint:'工单遇到阻碍，可以在工单中查看原因。'});
+  expect(snapshot.agents[0]).toMatchObject({ status:'正在执行', workPhase:'RUNNING', tasks:[{id:'t1'},{id:'t2'}] });
+  expect(snapshot.agents[1]).toMatchObject({title:'独立复核人',role:'独立复核人',status:'暂未分到工单'});
+  expect(snapshot.agents[2]).toMatchObject({title:'项目成员',role:'项目成员',status:'暂未分到工单'});
+  expect(snapshot.events[0]).toMatchObject({type:'项目动态更新',title:'项目动态更新'});
+  expect(JSON.stringify(snapshot)).not.toMatch(/independent_reviewer|unrecognized_role|UNRECOGNIZED_EVENT|private-reason|private-data/);
 });
 
 function add(file: FileData, cursor: number, event_type: string, payload: Record<string,unknown>) {
@@ -228,7 +246,7 @@ it('keeps confirmed claim and start motions when the same board attempt has alre
   const {file} = quicklySubmittedBoardFile();
   const snapshot = projectDisplay(file);
   expect(snapshot.events.map(e=>e.motion)).toEqual(['handoff','start','claim']);
-  expect(snapshot.tasks[0]).toMatchObject({status:'待独立复核',active:false});
+  expect(snapshot.tasks[0]).toMatchObject({status:'已提交，等待复核',active:false});
   expect(snapshot.tasks[0].workPhase).toBeUndefined();
   expect(snapshot.agents[0].active).toBe(false);
   expect(snapshot.counts?.active).toBe(0);

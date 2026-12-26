@@ -4,8 +4,14 @@ import { eventName } from '../recordLabels';
 
 export type DisplayState = 'fresh' | 'stale' | 'denied' | 'empty' | 'loading';
 type WorkPhase = 'CLAIMED' | 'RUNNING';
-export type DisplayTask = { id: string; title: string; status: string; active: boolean; accepted: boolean; review?: string; node?: string; workPhase?: WorkPhase };
-export type DisplayAgent = { id: string; title: string; profile: string; parent?: string | null; active: boolean; status: string; tasks: DisplayTask[]; workPhase?: WorkPhase };
+export type DisplayTask = {
+  id: string; title: string; status: string; checkpoint: string; active: boolean; accepted: boolean;
+  review?: string; node?: string; workPhase?: WorkPhase;
+};
+export type DisplayAgent = {
+  id: string; title: string; role: string; duty: string; dispatchLead: boolean; parent?: string | null;
+  active: boolean; status: string; tasks: DisplayTask[]; workPhase?: WorkPhase;
+};
 export type DisplayEvent = {
   id: string; type: string; time: string; title: string; at: string; node?: string;
   cursor?: number; motion?: 'dispatch'|'claim'|'start'|'handoff'|'review'|'return'|'deliver'; fromNode?: string;
@@ -38,8 +44,57 @@ function timestamp(raw: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 const integer = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
-const activeLabel = (phase?: WorkPhase) => phase === 'RUNNING' ? '执行中 / 工单状态'
-  : phase === 'CLAIMED' ? '已领取 / 待开工' : '已领取 / 租约有效';
+const workerRole = ['工单执行者', '负责完成分到自己的工单，并提交成果和依据。'] as const;
+const managerRole = ['项目负责人', '负责协调项目进度、分派工作并跟进卡住的事项。'] as const;
+const roles = new Map<string, readonly [string, string]>([
+  ['workflow_worker', workerRole], ['explore_worker', workerRole],
+  ['project_manager', managerRole], ['manager', managerRole],
+  ['coordinator', managerRole], ['root_coordinator', managerRole],
+  ['router', ['总调度', '负责协调项目分工和任务交接。']],
+  ['independent_reviewer', ['独立复核人', '负责独立检查提交的成果和证据，记录复核结果。']],
+]);
+
+const progress = new Map([
+  ['已验收', ['已验收', '验收结果已核实，可以查看交付成果。']],
+  ['暂停执行', ['暂停执行', '这件工单暂停了，可以在工单中查看暂停原因。']],
+  ['租约已到期', ['接单已到期', '上一次接单已到期，可以查看工单是否重新分派。']],
+  ['要求整改', ['需要修改', '工单要求修改，可以查看复核意见。']],
+  ['已退回待领取', ['已退回，等待接单', '上一轮工单已退回，可以查看退回说明和后续分派。']],
+  ['待独立复核', ['已提交，等待复核', '成果已提交，正在等待独立复核。']],
+  ['等待前置', ['等待前面的工单', '需要等前面的工单通过验收，可以查看工单之间的依赖。']],
+  ['待领取', ['等待接单', '工单已分派，等待接手。']],
+  ['等待中', ['等待安排', '工单已登记，可以查看项目的分派进度。']],
+  ['就绪', ['等待安排', '工单已登记，可以查看项目的分派进度。']],
+  ['已阻塞', ['遇到阻碍', '工单遇到阻碍，可以在工单中查看原因。']],
+  ['执行失败', ['本次执行失败', '本次执行已有失败记录，可以在工单中查看原因。']],
+  ['待复核', ['等待复核', '工单还在等待复核，可以查看提交记录。']],
+  ['验收待核实', ['验收待确认', '还没有可确认的验收结果，可以查看交付记录。']],
+  ['已取消', ['已取消', '工单已取消，可以查看工单记录。']],
+  ['模拟执行', ['模拟执行', '这件工单只有模拟记录。']],
+]);
+
+function taskProgress(label: string, wasClaimed: boolean, active: boolean, phase?: WorkPhase) {
+  if (phase === 'RUNNING') return ['正在执行', '已确认开工，可以在工单中查看后续提交。'];
+  if (phase === 'CLAIMED') return ['已接单，等待开工', '已确认接单，正在等待开工记录。'];
+  if (active) return ['已接单，开工待确认', '接单仍然有效，可以在工单中查看是否开工。'];
+  if (wasClaimed) return ['有接单记录，进度待确认', '有过接单记录，目前进度需要核对。'];
+  return progress.get(label) ?? ['进度待确认', '目前进度需要核对，可以查看工单记录。'];
+}
+
+const displayEvents = new Map([
+  ['HOST_PLAN_VALIDATED', '开工方案已确认'], ['HOST_ATTEMPT_CLAIMED', '工单已接手'],
+  ['HOST_HEARTBEAT_OBSERVED', '收到工作状态更新'], ['HOST_RESULT_SUBMITTED', '提交工单成果'],
+  ['HOST_REVIEW_SUBMITTED', '提交独立复核结果'], ['HOST_NATIVE_ACTIVATION_OBSERVED', '收到工作交接记录'],
+  ['WORKBENCH_UPDATED', '工单状态更新'], ['WORKFLOW_IMPLEMENTATION_APPROVED', '实施方案已批准'],
+  ['PLANNING_ACTIVATED', '项目计划已启用'], ['TASK_DONE', '收到工单结束记录'],
+  ['PROJECT_COMPLETED', '收到项目结束记录'], ['ATTEMPT_STARTED', '收到开工记录'],
+  ['ATTEMPT_COMPLETED', '收到执行结束记录'],
+]);
+
+function displayEventName(type: string) {
+  const label = displayEvents.get(type) ?? eventName(type);
+  return typeof label === 'string' && label !== type ? label : '项目动态更新';
+}
 
 // Only the persisted project cursor orders events. Sequence numbers, clocks and
 // the current page length cannot distinguish newly received work from replay.
@@ -51,6 +106,7 @@ function cursorOf(e: EventRecord) {
 function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], agents: DisplayAgent[]) {
   const pid = file.project.project_id;
   const currentTasks = visible.filter(t => t.project_id === pid);
+  const profiles = new Map(file.nodes.filter(n => !n.proposedActor).map(n => [n.node_id, n.runtime_profile]));
   const byTask = new Map(currentTasks.map(t => [t.task_id, t]));
   const byAttempt = new Map(currentTasks.flatMap(t => t.runs.map(r => [r.attempt_id, t] as const)));
   const seats = new Map(agents.map(a => [a.id, a]));
@@ -111,13 +167,13 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
     const target = typeof p.node_id === 'string' && seats.get(p.node_id);
     const task = typeof p.task_id === 'string' && byTask.get(p.task_id);
     if (typeof root !== 'string' || !seats.has(root) || (observed(roots[0]) ?? Infinity) >= at
-        || !task || !target || target.id === root || target.profile !== p.role_profile) return;
+        || !task || !target || target.id === root || !profiles.has(target.id) || profiles.get(target.id) !== p.role_profile) return;
     const run = task.currentRun;
     if (p.phase === 'worker' && target.id === task.node_id && (run?.attempt_id ?? null) === p.attempt_id
         && (task.status === 'READY' || task.status === 'UNVERIFIED')) {
       return { motion:'dispatch', node:target.id, fromNode:root, title:clean(task.title) };
     }
-    if (p.phase === 'reviewer' && target.profile === 'independent_reviewer' && task.node_id
+    if (p.phase === 'reviewer' && profiles.get(target.id) === 'independent_reviewer' && task.node_id
         && seats.has(task.node_id) && target.id !== task.node_id && run?.status === 'SUBMITTED'
         && run.attempt_id === p.attempt_id && !run.review_id && run.artifact_ids?.length && run.evidence_ids?.length
         && (observed(submissionOf(file,run)) ?? Infinity) < at) {
@@ -191,12 +247,13 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[], 
   }
   const events = history.slice(0,100).map(e => {
     const task = eventTask(e);
+    const type = displayEventName(e.event_type);
     const node = task?.node_id && seats.has(task.node_id)
       && (e.payload.node_id == null || e.payload.node_id === task.node_id) ? task.node_id : undefined;
     const cursor = observed(e);
     const item: DisplayEvent = {
-      id: e.event_id, type: clean(eventName(e.event_type)), at: e.created_at, time: date(e.created_at),
-      title: clean(task?.title || eventName(e.event_type)), node, cursor,
+      id: e.event_id, type, at: e.created_at, time: date(e.created_at),
+      title: clean(task?.title || type), node, cursor,
     };
     if (cursor && e.event_type === 'HOST_NATIVE_ACTIVATION_OBSERVED') Object.assign(item, activation(e, cursor));
     else if (cursor && task && node) item.motion = motion(e, task, cursor);
@@ -237,19 +294,26 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
       && expiresAt !== undefined && expiresAt > checkedAt
       && ((!board&&!t.order)||formalPhase!==undefined);
     const review = t.currentRun?.review;
-    return { id: t.task_id, title: clean(t.title), status: active ? activeLabel(formalPhase) : stage.tone === 'taken'
-      ? '领单记录 / 当前执行未核实' : stage.label,
-      active, accepted: accepted(t), node: t.node_id, workPhase:active?formalPhase:undefined,
-      review: accepted(t) ? '已验收' : review ? '有复核记录 / 待核验' : undefined,
+    const verifiedAcceptance = accepted(t);
+    const workPhase = active ? formalPhase : undefined;
+    const [status, checkpoint] = taskProgress(stage.label, stage.tone === 'taken', active, workPhase);
+    return { id: t.task_id, title: clean(t.title) || '未命名工单', status, checkpoint,
+      active, accepted: verifiedAcceptance, node: t.node_id, workPhase,
+      review: verifiedAcceptance ? '已验收' : review ? '有复核记录，结果待确认' : undefined,
     };
   });
   const agents = nodes.map(n => {
-    const bound = tasks.filter(t => t.node === n.node_id);
-    const workPhase:WorkPhase|undefined=bound.some(t=>t.workPhase==='RUNNING')?'RUNNING':bound.some(t=>t.workPhase==='CLAIMED')?'CLAIMED':undefined;
-    return { id: n.node_id, title: clean(agentLabel(n.title) || '职责节点'), profile: clean(n.runtime_profile),
+    // Put confirmed current work first, then the work still awaiting acceptance.
+    const priority = (task: DisplayTask) => task.workPhase === 'RUNNING' ? 0 : task.workPhase === 'CLAIMED' ? 1
+      : task.active ? 2 : task.accepted ? 4 : 3;
+    const bound = tasks.filter(t => t.node === n.node_id).sort((a, b) => priority(a) - priority(b));
+    const [role, duty] = roles.get(n.runtime_profile) ?? ['项目成员', '项目已登记这位成员，可以查看分到的工单。'];
+    const title = clean(agentLabel(n.title));
+    return { id: n.node_id, title: title && title !== n.runtime_profile && !roles.has(title) ? title : role,
+      role, duty, dispatchLead: /^(?:project_manager|manager|coordinator|root_coordinator)$/.test(n.runtime_profile),
       parent: n.parent_node_id, active: bound.some(t => t.active),
-      status: bound.some(t => t.active) ? activeLabel(workPhase) : bound.length ? '当前无执行回执' : '已登记 / 无工单',
-      tasks: bound,workPhase,
+      status: bound[0]?.accepted ? '工单均已验收' : bound[0]?.status ?? '暂未分到工单',
+      tasks: bound, workPhase: bound[0]?.workPhase,
     };
   });
   const { events, latestCursor } = projectEvents(file, visible, tasks, agents);

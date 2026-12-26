@@ -22,14 +22,23 @@
 .ceo-display-dialog::backdrop{background:rgb(20 20 18 / .66)}
 .ceo-display-close{float:right}
 .ceo-display-dialog h1{font:900 28px/1.2 var(--display);letter-spacing:-.03em;margin:18px 0 12px}
-.ceo-display-dialog .record-kind{font-weight:800;color:var(--cyan)}
-.warroom-detail-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:20px;padding-top:16px;border-top:1px solid var(--line-strong)}
+.display-record-section{margin-top:16px;padding-top:12px;border-top:1px solid var(--line-strong)}
+.display-record-section h2,.display-record-section p{margin:0 0 6px}
+.display-record-section p{line-height:1.6}
+.display-record-tasks{list-style:none;padding:0;margin:0}
+.ceo-display-dialog .display-record-tasks button{display:flex;justify-content:space-between;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
+.display-record-tasks button span{font-size:.92em;color:var(--muted)}
+.display-record-next{margin:16px 0 0;padding-top:12px;border-top:1px solid var(--line-strong)}
+.warroom-detail-actions{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:6px}
 .warroom-detail-actions a{display:inline-flex;align-items:center;min-height:36px}
 .warroom-detail-actions>a:first-child{background:var(--cyan);color:var(--on-primary);padding:6px 12px;text-decoration:none}
 .warroom-detail-actions a:hover{text-decoration:underline}
+.display-record-technical{margin-top:18px;padding-top:12px;border-top:1px solid var(--line-strong);color:var(--muted)}
+.display-record-technical summary{cursor:pointer;width:fit-content;font-weight:700}
+.display-record-technical p{margin:6px 0}
 @media(max-width:1190px){.ceo-display-frame{max-height:none}}
 @media(max-width:760px){
   .ceo-display-toolbar{margin:0;gap:4px;width:100%}
   .warroom-shell .ceo-display-toolbar button{min-height:44px;font-size:12px;padding:4px}
-  .ceo-display-accessible summary,.warroom-detail-actions a{min-height:44px;line-height:1.5}
+  .ceo-display-accessible summary,.warroom-detail-actions a,.display-record-technical summary{min-height:44px;line-height:1.5}
 }

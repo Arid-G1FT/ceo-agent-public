@@ -27,7 +27,7 @@ SOFTWARE.
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Agent 战术大屏</title>
+<title>项目作战室</title>
 <style>:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}[hidden]{display:none!important}</style>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src CEO_SCRIPT_POLICY; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 </head>
@@ -229,6 +229,13 @@ body{background:#f1ecdb;overflow:hidden}
 :host .card .tg{border-color:currentColor;border-radius:0;font-size:9px;letter-spacing:.04em;font-weight:700}
 :host .card .nm span,:host .card .c3 .k{font-size:10px}
 :host .card .c4 .st{font-size:9.5px}
+:host .card[data-seat] .c3 .k{font:700 12px/15px var(--cjk);color:var(--ink)}
+:host .card.work[data-seat] .c3 .k{color:var(--blue)}
+:host .card[data-seat] .c4 .q{font-size:10px;color:var(--ink-2)}
+.feed li[role=button]{grid-template-columns:58px minmax(0,145px) minmax(0,1fr)}
+.feed li:not([role=button]){display:block}
+.rtab tr[role=button] td:first-child{width:auto;color:var(--ink)}
+.rtab tr[role=button] td:nth-child(2),.rtab tr[role=button] td:last-child{width:135px;text-align:left}
 .hdr,.hint{display:none}
 .board.compact{height:930px;grid-template-rows:82px 562px 250px;top:0;transform-origin:50% 0;transform:translateX(-50%) scale(var(--s,.5))}
 .rl .hd{font-weight:800;color:var(--cyan);margin:3px 0}
@@ -245,6 +252,7 @@ body{background:#f1ecdb;overflow:hidden}
 .card{height:82px}
 .card .nm b,.card .c3 .k,.card .c4 .q{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 :host .cards .tg{color:var(--bad);border-color:currentColor}
+:host .cards .card[data-seat] .tg{color:var(--ink-2);border-color:var(--line-2)}
 :host .cards .card[data-seat-highlight],:host .cards .card[role=button]:hover{border-color:var(--blue);box-shadow:inset 0 0 0 2px var(--blue);background:#ffefb3}
 :host .cards .card:focus-visible{outline:3px solid var(--blue);outline-offset:1px}
 .cards .card:not([data-seat]){color:var(--ink);display:flex;align-items:center;justify-content:center;gap:8px;font:700 15px var(--cjk)}
@@ -273,29 +281,29 @@ body{background:#f1ecdb;overflow:hidden}
     <div class="clock" id="clock">--:--:--</div>
    </header>
 
-   <section class="cards" id="cards" aria-label="智能体状态卡"></section>
+   <section class="cards" id="cards" aria-label="项目成员卡片"></section>
 
    <section class="mid">
     <main class="stage" id="stage">
-     <canvas id="sc" aria-label="作战室：智能体在工位干活、互相交接任务"></canvas>
+     <canvas id="sc" aria-label="作战室里的项目成员和工位"></canvas>
      <span class="cn a"></span><span class="cn b"></span><span class="cn c"></span><span class="cn d"></span>
      <div class="tip" id="tip" hidden></div>
-     <div class="wm">DEVELOP BY @赛博老爸</div>
+     <div class="wm">设计 @赛博老爸</div>
     </main>
     <aside class="side">
      <article class="pnl fly">
-      <canvas id="flyCv" aria-label="交付飞轮：左侧任务线汇入三个工作流节点，环带滚动任务记录，每交付一件飞轮被推快一点，外射光线是刚交付的成果"></canvas>
-      <div class="fh"><h2>FLYWHEEL<i>交付飞轮</i></h2><p id="flyRpm">—</p></div>
-      <div class="big fhud" id="fhud"><span>DELIVERED · 今日交付</span><b id="outBig">0</b>
-       <div class="kv2"><span>TOKENS · 今日消耗</span><em class="tk" id="kTok">0</em></div>
-       <div class="kv2"><span>COST · 今日成本</span><em class="cost" id="kCost">¥0</em></div>
-       <div class="kv2"><span>PER ITEM · 单件</span><em class="sm" id="kPer">—</em></div>
+      <canvas id="flyCv" aria-label="交付飞轮，展示工单变化"></canvas>
+      <div class="fh"><h2>交付飞轮</h2><p id="flyRpm">—</p></div>
+      <div class="big fhud" id="fhud"><span>已验收工单</span><b id="outBig">—</b>
+       <div class="kv2"><span>模型输入用量</span><em class="tk" id="kTok">—</em></div>
+       <div class="kv2"><span>累计成本</span><em class="cost" id="kCost">—</em></div>
+       <div class="kv2"><span>每件成本</span><em class="sm" id="kPer">—</em></div>
       </div>
-      <div class="fnote">示例单价 · 输入 ¥2/M · 缓存 ¥0.5/M · 输出 ¥8/M</div>
+      <div class="fnote">暂无已核实的用量</div>
       <div class="tip" id="flyTip" hidden></div>
      </article>
      <article class="pnl">
-      <div class="ph"><h2>LIVE FEED<i>任务流</i></h2><span class="r" id="feedMeta">0 live</span></div>
+      <div class="ph"><h2>最近动态</h2><span class="r" id="feedMeta">—</span></div>
       <ol class="feed" id="feed"></ol>
      </article>
     </aside>
@@ -303,12 +311,12 @@ body{background:#f1ecdb;overflow:hidden}
 
    <section class="bot">
     <article class="pnl">
-     <div class="ph"><h2>PROOF · ANALYSIS<i>质检台</i></h2><span class="r" id="revMeta">REVIEWED 0</span></div>
+     <div class="ph"><h2>复核与验收</h2><span class="r" id="revMeta">—</span></div>
      <div class="rv">
       <div class="rv-l">
-       <div class="tk"><span class="id" id="rvId">T-000</span><b id="rvName">—</b><span class="chip" id="rvWf">W00</span><span class="chip" id="rvBy">by —</span></div>
+       <div class="tk"><span class="id" id="rvId">—</span><b id="rvName">—</b><span class="chip" id="rvWf">—</span><span class="chip" id="rvBy">—</span></div>
        <div class="stats" id="rvStats"></div>
-       <div class="qbox"><canvas id="qCv" aria-label="项目质检回执"></canvas></div>
+       <div class="qbox"><canvas id="qCv" aria-label="项目复核与验收数量"></canvas></div>
       </div>
       <div class="rv-r">
        <ul class="chk" id="chk"></ul>
@@ -318,12 +326,12 @@ body{background:#f1ecdb;overflow:hidden}
      <table class="rtab"><tbody id="rtab"></tbody></table>
     </article>
     <article class="pnl">
-     <div class="ph"><h2>RULES</h2><span class="r">EVERY RULE THE DESK FOLLOWS · 调度规则</span></div>
+     <div class="ph"><h2>分工与流转</h2><span class="r">项目权限</span></div>
      <div class="rl" id="rules"></div>
-     <div class="flow"><span class="fl">dispatch.py · 顺序就是一切 · THE ORDER IS THE WHOLE POINT</span><div class="chips" id="chips"></div></div>
+     <div class="flow"><span class="fl">工单流转步骤</span><div class="chips" id="chips"></div></div>
     </article>
     <article class="pnl">
-     <div class="ph"><h2>WORKSPACE<i>执行工单</i></h2><span class="r" id="codeMeta">python</span></div>
+     <div class="ph"><h2>项目工单</h2><span class="r" id="codeMeta">—</span></div>
      <pre class="code" id="code"></pre>
     </article>
    </section>

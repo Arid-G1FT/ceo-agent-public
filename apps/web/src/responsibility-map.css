@@ -49,6 +49,14 @@
   color: var(--cyan);
 }
 
+.responsibility-map__help {
+  margin: 0;
+  padding: 14px var(--map-space) 0;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.6;
+}
+
 .responsibility-map__diagram-meta {
   display: flex;
   flex-wrap: wrap;
@@ -332,6 +340,37 @@
   color: var(--red);
   font-size: .8rem;
   overflow-wrap: anywhere;
+}
+
+.responsibility-map__technical {
+  margin-top: 14px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .81rem;
+  overflow-wrap: anywhere;
+}
+
+.responsibility-map__technical summary {
+  min-height: 44px;
+  padding-block: 12px;
+  cursor: pointer;
+}
+
+.responsibility-map__technical dl {
+  display: grid;
+  grid-template-columns: fit-content(42%) minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.responsibility-map__technical dd {
+  margin: 0;
+}
+
+.responsibility-map__technical dd code {
+  display: block;
 }
 
 @media (max-width: 920px) {

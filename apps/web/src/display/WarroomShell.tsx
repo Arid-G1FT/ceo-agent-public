@@ -35,9 +35,9 @@ export function WarroomBrand({project=''}:{project?:string}){
 }
 const pages=[
   ['display','作战室','作战大屏','M2 3h6v6H2zM12 3h6v6h-6zM2 13h6v4H2zM12 13h6v4h-6z'],
-  ['team','组织','组织与责任','M7 2h6v5H7zM2 13h5v5H2zM13 13h5v5h-5zM10 7v3M4.5 13v-3h11v3'],
+  ['team','团队','组织与责任','M7 2h6v5H7zM2 13h5v5H2zM13 13h5v5h-5zM10 7v3M4.5 13v-3h11v3'],
   ['briefing','工单','项目简报','M3 2h14v16H3zM6 7h8M6 11h8M6 15h4'],
-  ['decisions','决策','待我决策','M10 1 19 10 10 19 1 10zM6 10l3 3 5-6'],
+  ['decisions','待我决定','待我决策','M10 1 19 10 10 19 1 10zM6 10l3 3 5-6'],
   ['delivery','交付','可信交付','M2 6h6l2 2h8v10H2zM3 3h6l2 2h6M7 13l2 2 4-4'],
   ['conversation','对话','对话','M2 3h16v11H9l-5 4v-4H2zM6 7h8M6 10h5'],
   ['projects','项目目录','项目目录','M3 3h5v5H3zM3 12h5v5H3zM11 5.5h6M11 14.5h6'],

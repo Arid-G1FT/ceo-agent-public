@@ -4,7 +4,7 @@ import { workbenchPanel } from '../../../plugins/ceo-agent/server/client.js';
 import { auditPrimaryContrast } from './warroom-contrast.mjs';
 const { QA_ORIGIN:origin, QA_TASK:tid, QA_PID:pid, QA_STAGE:stage }=process.env;
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)||!tid||!pid) throw Error('Isolated fixture only');
-const label={CLAIMED:'已领取 / 待开工',RUNNING:'执行中 / 工单状态',SUBMITTED:'待独立复核',DONE:'已验收'}[stage];
+const label={CLAIMED:'已接单，等待开工',RUNNING:'正在执行',SUBMITTED:'已提交，等待复核',DONE:'已验收'}[stage];
 const briefLabel={CLAIMED:'已领，待开始',RUNNING:'执行中',SUBMITTED:'已交，独审未确认',DONE:'已签收'}[stage];
 if(!label) throw Error('Unknown board phase');
 const browser=await chromium.launch({headless:true});
@@ -59,8 +59,8 @@ try {
   assert.equal(snapshot.usage,null);
   const agent=snapshot.agents.find(a=>a.tasks.some(t=>t.id===tid));
   const row=spider.locator('#code .row[role=button]').filter({hasText:task.title});
-  const dialog=page.getByRole('dialog',{name:'Kernel 真实记录'});
-  const activity=spider.locator('#rvStats > div').filter({hasText:'活动'}).locator('b');
+  const dialog=page.getByRole('dialog',{name:'项目记录'});
+  const activity=spider.locator('#rvStats > div').filter({hasText:'已接手'}).locator('b');
   async function verifyBoard(){
     await expect(row).toHaveCount(1);
     await expect(row).toContainText(label);
@@ -68,7 +68,11 @@ try {
     await expect(activity).toHaveText(task.active?'1':'0');
     await expect(spider.locator('#outBig')).toHaveText(task.accepted?'1':'0');
     await row.press('Enter');
-    await expect(dialog).toContainText(tid);
+    const technical=dialog.locator('.display-record-technical');
+    const orderId=technical.getByText(tid,{exact:true});
+    await expect(orderId).toBeHidden();
+    await technical.locator('summary').click();
+    await expect(orderId).toBeVisible();
     await expect(dialog).toContainText(label);
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
     if(task.active||agent&&!agent.active){
@@ -85,8 +89,8 @@ try {
       const seat=seats.nth(index-pageIndex*pageSize);
       await expect(seat).toHaveAttribute('data-seat',agent.id);
       await expect(seat.locator('.nm b')).toHaveText(agent.title);
-      await expect(seat.locator('.tg')).toHaveText(task.active?stage:'SEAT');
-      if(task.active)await expect(seat).toContainText(label);
+      await expect(seat.locator('.tg')).toHaveText(agent.tasks.length+' 件工单');
+      if(task.active)await expect(seat.locator('.c3 .k')).toHaveText(label);
     }
   }
   await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme','spider');
@@ -97,7 +101,7 @@ try {
     await context.setOffline(true);
     try{
       await page.getByRole('button',{name:'重新核实'}).click();
-      await expect(page.getByRole('alert')).toContainText('状态陈旧');
+      await expect(page.getByRole('alert')).toContainText('暂时无法更新项目记录');
       await expect(spider.locator('#code')).not.toContainText(label);
       await expect(spider.locator('#code .row[role=button]')).toHaveCount(0);
       await expect(spider.locator('#cards [data-seat]')).toHaveCount(0);
@@ -125,7 +129,7 @@ try {
     await expect(page.getByText('chief-of-staff',{exact:true})).toHaveCount(0);
     await auditPrimaryContrast(page);
   }else{
-    await expect(dialog).toContainText('本项目负责人专属对话入口尚未核实');
+    await expect(dialog).toContainText('负责人对话入口待确认。');
   }
   assert.deepEqual(writes,[]);
   assert.deepEqual(external,[]);

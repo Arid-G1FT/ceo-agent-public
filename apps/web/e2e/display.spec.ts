@@ -77,12 +77,13 @@ test('the paper-white SPIDER shows safe project records and usable controls',asy
   await expect(spider.locator('#sc')).toBeVisible();
   await expect(spider.locator('#cards')).toContainText('Verified Worker');
   await expect(spider.locator('#cards [data-seat]')).toHaveCount(1);
-  await expect(spider.locator('#cards [data-seat=n1] .tg')).toHaveText('CLAIMED');
+  await expect(spider.locator('#cards [data-seat=n1] .tg')).toHaveText('1 件工单');
+  await expect(spider.locator('#cards [data-seat=n1] .c3 .k')).toHaveText('已接单，开工待确认');
   await expect(spider.locator('#feed li')).toHaveCount(1);
   const receiptAnimation=spider.locator('#board[data-motion]');
   await expect(receiptAnimation).toHaveCount(0);
   const stats=spider.locator('#rvStats > div');
-  const active=stats.filter({hasText:'活动'}).locator('b');
+  const active=stats.filter({hasText:'已接手'}).locator('b');
   await expect(stats.filter({hasText:'工单'}).locator('b')).toHaveText('1');
   await expect(active).toHaveText('1');
   await expect(spider.locator('#outBig')).toHaveText('0');
@@ -90,7 +91,7 @@ test('the paper-white SPIDER shows safe project records and usable controls',asy
   await expect(spider.locator('#kCost')).toHaveText('—');
   const order=spider.locator('#code .row[role=button]');
   await expect(order.locator('.str')).toHaveText('Build <hello> workflow');
-  await expect(order.locator('.cm')).toHaveText('· 已领取 / 租约有效');
+  await expect(order.locator('.cm')).toHaveText('· 已接单，开工待确认');
   expect(await spider.locator('#code hello').count()).toBe(0);
   for(const panel of ['#cards','#code','#feed']){
     await expect(spider.locator(panel)).not.toContainText(/private-session|not-for-display/);
@@ -123,26 +124,33 @@ test('the paper-white SPIDER shows safe project records and usable controls',asy
   await page.getByRole('dialog').getByRole('button',{name:/Build/}).click();
   await expect(page.getByRole('dialog')).toContainText('t1');
   await page.getByRole('button',{name:'关闭',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'Kernel 真实记录'});
+  const dialog=page.getByRole('dialog',{name:'项目记录'});
   await spider.locator('#feed li[role=button]').press('Enter');
-  await expect(dialog).toContainText('unique-claim');
+  const technical=dialog.locator('.display-record-technical');
+  const orderId=technical.getByText('unique-claim',{exact:true});
+  await expect(orderId).toBeHidden();
+  await technical.locator('summary').click();
+  await expect(orderId).toBeVisible();
   await expect(dialog).not.toContainText(/private-session|not-for-display/);
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
   const records=page.locator('.ceo-display-accessible');
   await records.locator('summary').press('Enter');
   await records.getByRole('button',{name:/Build <hello> workflow/}).press('Space');
-  await expect(dialog).toContainText('t1');
-  await expect(dialog.getByRole('link',{name:'前往原授权入口'})).toHaveAttribute('href','/decisions?project=p1');
+  await expect(technical.getByText('t1',{exact:true})).toBeHidden();
+  await technical.locator('summary').click();
+  await expect(technical.getByText('t1',{exact:true})).toBeVisible();
+  await expect(dialog.getByRole('link',{name:'待我决策'})).toHaveAttribute('href','/decisions?project=p1');
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await resume.click();
   await expect(pause).toHaveAttribute('aria-pressed','false');
   for(const lease of [new Date(Date.now()-1000).toISOString(), undefined, 'not-a-date']){
     m.lease(lease);await page.getByRole('button',{name:'重新核实'}).click();
     await expect(active).toHaveText('0');
-    await expect(order.locator('.cm')).toHaveText('· 领单记录 / 当前执行未核实');
+    await expect(order.locator('.cm')).toHaveText('· 有接单记录，进度待确认');
     await expect(spider.locator('#feed li[role=button]')).toHaveCount(1);
-    await expect(spider.locator('#cards [data-seat=n1] .tg')).toHaveText('SEAT');
+    await expect(spider.locator('#cards [data-seat=n1] .tg')).toHaveText('1 件工单');
+    await expect(spider.locator('#cards [data-seat=n1] .c3 .k')).toHaveText('有接单记录，进度待确认');
   }
   m.lease(validLease);await page.getByRole('button',{name:'重新核实'}).click();
   await expect(active).toHaveText('1');
@@ -182,7 +190,7 @@ test('disconnect, denial and an empty project expose only current verified recor
   const spider=root.locator('#host-spider');
   await expect(spider.locator('#cards')).toContainText('Verified Worker');
   m.fail(503);await page.getByRole('button',{name:'重新核实'}).click();
-  await expect(page.getByRole('alert')).toContainText('状态陈旧');
+  await expect(page.getByRole('alert')).toContainText('暂时无法更新项目记录');
   await expect(spider.locator('#cards')).not.toContainText('Verified Worker');await expect(spider.locator('#outBig')).toHaveText('—');
   m.fail(403);await page.getByRole('button',{name:'重新核实'}).click();
   await expect(page.getByRole('alert')).toContainText('项目不可访问');
@@ -190,22 +198,22 @@ test('disconnect, denial and an empty project expose only current verified recor
   m.fail(0);await page.getByRole('button',{name:'重新核实'}).click();
   await expect(spider.locator('#cards')).toContainText('Verified Worker');
   await page.getByLabel('大屏项目').selectOption('p2');
-  await expect(spider.locator('#cards')).toContainText('暂无已登记职责');
+  await expect(spider.locator('#cards')).toContainText('项目还没有登记成员');
   await expect(spider.locator('#outBig')).toHaveText('0');
   await expect(spider.locator('#cards [data-seat]')).toHaveCount(0);
   await expect(spider.locator('#code .row[role=button]')).toHaveCount(0);
   await expect(spider.locator('#feed li[role=button]')).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});
-  await expect(page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'组织 · 组织与责任',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'团队 · 组织与责任',exact:true})).toBeVisible();
   await expect(page.locator('iframe')).toBeVisible();
-  await expect(page.getByText('无正式工单')).toHaveCount(1);
+  await expect(page.getByText('项目暂时没有工单')).toHaveCount(1);
   await expect(page.locator('#main-content > header')).toHaveCount(1);
   await expect(page.getByRole('navigation',{name:'主导航'})).toHaveCount(1);
   await expect(spider.locator('header:visible')).toHaveCount(0);
   await expect(spider.getByRole('button',{name:/主题|全屏|暂停|×[13]/})).toHaveCount(0);
   await expectPaperWhite(page);
   await expect(page.getByRole('button',{name:/DEMO|^Kernel$/i})).toHaveCount(0);
-  await expect(page.getByRole('status')).toContainText('Kernel 只读快照');
+  await expect(page.getByRole('status')).toContainText('项目记录已更新');
   await expect(spider.getByText(/DEMO|模拟数据|示例数据|模拟运行/i).filter({visible:true})).toHaveCount(0);
   await expect(root.locator('#ceo-demo-watermark')).toHaveCount(0);
   expect(m.writes).toEqual([]);expect(m.outsides).toEqual([]);
@@ -246,13 +254,13 @@ test('Spider seats match Kernel responsibilities across a 25-person roster, smal
   async function assertSeats(seats:typeof small, centers:number[][]) {
     await expect(spider.locator('#cards [data-seat]')).toHaveCount(seats.length);
     await expect(cards.locator('.nm b')).toHaveText(seats.map(seat=>seat.title));
-    await expect(cards.locator('.tg')).toHaveText(seats.map(()=> 'SEAT'));
+    await expect(cards.locator('.tg')).toHaveText(seats.map(()=> '0 件工单'));
     expect(await cards.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-seat'))))
       .toEqual(seats.map(seat=>seat.node_id));
-    expect(await stageHits(centers)).toEqual(seats.map(seat=>({seats:[seat.node_id],tip:seat.title+' · 已登记 / 无工单'})));
+    expect(await stageHits(centers)).toEqual(seats.map(seat=>({seats:[seat.node_id],tip:seat.title+' · 暂未分到工单'})));
     await expect(spider.locator('#cards [data-seat-highlight]')).toHaveCount(0);
     await expect(spider.locator('#cards .ceo-crawler[data-seat]')).toHaveCount(0);
-    await expect(spider.locator('#cards .ceo-crawler')).toHaveText('巡检蛛回执定位');
+    await expect(spider.locator('#cards .ceo-crawler')).toHaveText('巡检蛛查看工作动态');
   }
 
   await assertSeats(large.slice(0,12),twoRows);
@@ -292,7 +300,7 @@ test('Spider seats match Kernel responsibilities across a 25-person roster, smal
   await expect(next).toHaveAccessibleName('25 人 · 第 1 / 3 页，下一页');
   await expect(cards.locator('.nm b')).toHaveText(large.slice(0,12).map(seat=>seat.title));
   await picker.selectOption('p2');
-  await expect(spider.locator('#cards')).toContainText('暂无已登记职责');
+  await expect(spider.locator('#cards')).toContainText('项目还没有登记成员');
   await expect(cards).toHaveCount(0);
   await expect(spider.locator('#cards [data-seat]')).toHaveCount(0);
   await expect(spider.locator('.ceo-seat-page')).toHaveCount(0);
@@ -320,7 +328,7 @@ test('empty or unavailable project roster automatically recovers without retryin
 
   m.listStatus(503);
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('状态陈旧');
+  await expect(page.getByRole('alert')).toContainText('暂时无法更新项目记录');
   await expect(root.locator('#host-spider #cards')).not.toContainText('Verified Worker');
   m.listStatus(200);
   await page.clock.fastForward(16000);
@@ -372,7 +380,7 @@ test('background roster revocation clears previously visible names and details, 
   await expect(page.getByLabel('大屏项目')).toContainText('Empty Project');
   await expect(root.locator('#host-spider #cards')).not.toContainText('Verified Worker');
   await page.getByLabel('大屏项目').selectOption('p2');
-  await expect(root.locator('#host-spider #cards')).toContainText('暂无已登记职责');
+  await expect(root.locator('#host-spider #cards')).toContainText('项目还没有登记成员');
   expect(m.writes).toEqual([]);
 });
 
@@ -384,7 +392,7 @@ test('healthy background roster success while details GET waits keeps the open r
   await expect(root.locator('#host-spider #cards')).toContainText('Verified Worker');
   await root.locator('#host-spider #cards .card[role=button]').click();
   await page.getByRole('dialog').getByRole('button',{name:/Build/}).click();
-  await expect(page.getByRole('dialog')).toContainText('已领取 / 租约有效');
+  await expect(page.getByRole('dialog')).toContainText('已接单，开工待确认');
   const before=m.endpoints.filter(x=>x==='/api/v1/projects/p1/tasks').length;
   const release=m.holdTasks();
   try{
@@ -392,8 +400,8 @@ test('healthy background roster success while details GET waits keeps the open r
     await page.clock.fastForward(16000);
     await expect.poll(()=>m.endpoints.filter(x=>x==='/api/v1/projects/p1/tasks').length).toBeGreaterThan(before);
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByRole('dialog')).toContainText('已领取 / 租约有效');
-    await expect(page.locator('.ceo-display-source')).toContainText('Kernel 只读快照');
+    await expect(page.getByRole('dialog')).toContainText('已接单，开工待确认');
+    await expect(page.locator('.ceo-display-source')).toContainText('项目记录已更新');
   } finally {release();}
   await expect(page.getByRole('dialog')).toContainText('已验收');
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -412,13 +420,13 @@ test('legacy URLs reach the paper-white warroom and project navigation opens rea
   const nav=page.getByRole('navigation',{name:'主导航'});
   await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
   await expectPaperWhite(page);
-  await expect(nav.getByRole('link')).toHaveText(['作战室','组织','工单','决策','交付','对话','项目目录']);
+  await expect(nav.getByRole('link')).toHaveText(['作战室','团队','工单','待我决定','交付','对话','项目目录']);
   await expect(nav.getByRole('link',{name:'作战室 · 作战大屏'})).toHaveAttribute('aria-current','page');
   await page.screenshot({path:'evidence/warroom-spider-desktop.png'});
   await page.goto('/workspace/office?project=p2');
   await expect(page).toHaveURL(/\/workspace\/display\?project=p2$/);
   await expect(page.getByLabel('大屏项目')).toHaveValue('p2');
-  await expect(frame.locator('#host-spider #cards')).toContainText('暂无已登记职责');
+  await expect(frame.locator('#host-spider #cards')).toContainText('项目还没有登记成员');
   await expectPaperWhite(page);
   await page.getByLabel('大屏项目').selectOption('p1');
   await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
@@ -432,23 +440,23 @@ test('legacy URLs reach the paper-white warroom and project navigation opens rea
   await page.screenshot({path:'evidence/warroom-delivery-desktop.png'});
   await nav.getByRole('link',{name:'作战室 · 作战大屏'}).click();
   await expect(frame.locator('#host-spider #cards')).toContainText('Verified Worker');
-  await nav.getByRole('link',{name:'组织 · 组织与责任'}).press('Enter');
+  await nav.getByRole('link',{name:'团队 · 组织与责任'}).press('Enter');
   await expect(page).toHaveURL(/\/workspace\/organization\?project=p1$/);
-  await expect(page.getByRole('heading',{name:'组织与责任',level:1})).toBeVisible();
-  await expect(page.getByRole('region',{name:'组织与工单关系'}).getByRole('button',{name:'Verified Worker',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'团队分工',level:1})).toBeVisible();
+  await expect(page.getByRole('region',{name:'团队分工与工单关系'}).getByRole('button',{name:'Verified Worker',exact:true})).toBeVisible();
   await expectPaperWhite(page);
   await nav.getByRole('link',{name:'对话',exact:true}).click();
   await expect(page).toHaveURL(/\/chat\?project=p1$/);
-  await expect(page.getByText('chief-of-staff',{exact:true})).toBeVisible();
+  await expect(page.getByText('项目助理',{exact:true}).first()).toBeVisible();
   await expectPaperWhite(page);
-  await nav.getByRole('link',{name:'决策 · 待我决策'}).click();
+  await nav.getByRole('link',{name:'待我决定 · 待我决策'}).click();
   await expect(page).toHaveURL(/\/decisions\?project=p1$/);
-  await expect(page.getByRole('heading',{name:'待我决策',level:1})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'待我决定',level:1})).toBeVisible();
   await expectPaperWhite(page);
   await page.setViewportSize({width:390,height:844});
   await page.goto('/decisions?project=p1');
   await expectPaperWhite(page);
-  await expect(page.getByRole('heading',{name:'待我决策',level:1})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'待我决定',level:1})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({path:'evidence/warroom-decisions-mobile.png'});
   // A stale project can't navigate from its historical frame; no automatic writes.

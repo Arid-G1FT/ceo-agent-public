@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, asList, errorMessage } from './api';
+import { api, ApiError, asList, errorMessage } from './api';
 import type { Artifact, Attempt, Decision, EventRecord, Project, ProviderStatus, Task } from './api';
 import WorkspacePage from './WorkspacePage';
 import { DirectoryPage } from './directory/DirectoryPage';
@@ -9,7 +9,9 @@ import { directoryPath, pendingDecision, readFocus, assetProof, available as val
 import { Unavailable, useOnline } from './directory/State';
 import { PersonalAgentPage } from './personal/PersonalAgentPage';
 import { Engineering, RegisterProject, type Draft } from './Engineering';
+import { eventName } from './recordLabels';
 import './styles.css';
+import './TaskReading.css';
 
 import { WarroomBrand, WarroomNavigation, WarroomShell, displayPath } from './display/WarroomShell';
 const Display = lazy(() => import('./display/DisplayPage'));
@@ -28,14 +30,44 @@ function formatDate(value?: string | null) {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
 }
 
-function Status({ value }: { value?: string }) {
+function Status({ value, label }: { value?: string; label?: string }) {
   const status = value || 'UNVERIFIED';
-  return <span className={`status status-${status.toLowerCase()}`}><span aria-hidden="true">●</span>{statusLabels[status] || status}</span>;
+  return <span className={`status status-${status.toLowerCase()}`}><span aria-hidden="true">●</span>{label || statusLabels[status] || '待核对'}</span>;
 }
 
-function StatePanel({ loading, error, empty, children, onRetry }: { loading?: boolean; error?: unknown; empty?: boolean; children: React.ReactNode; onRetry?: () => void }) {
+function RecordDetails({ children, label = '技术详情' }: { children: React.ReactNode; label?: string }) {
+  return <details className="record-details"><summary>{label}</summary><div className="record-detail-body">{children}</div></details>;
+}
+
+function RecordFields({ fields }: { fields: [string, string | null | undefined][] }) {
+  return <dl className="record-fields">{fields.map(([name, value]) => <div key={name}>
+    <dt>{name}</dt><dd><code>{value || '未记录'}</code></dd>
+  </div>)}</dl>;
+}
+
+function PlainError({ error, message = '操作未能完成。' }: { error: unknown; message?: string }) {
+  if (error instanceof ApiError) {
+    if (error.status === 401 || error.status === 403) message = '当前身份没有所需权限。';
+    if (error.status === 409) message = '当前状态已变化，请刷新后核对。';
+  }
+  return <><p>{message}</p><RecordDetails><code>{errorMessage(error)}</code></RecordDetails></>;
+}
+
+function ConfirmKimi({ label, impact, disabled, run, pending }: { label: string; impact: string; disabled?: boolean; run: () => void; pending?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <div className="record-confirm">
+    <button className="button primary" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled} onClick={() => setOpen(!open)}>{pending ? '处理中…' : label}</button>
+    {open && <div className="record-confirm-panel" id={id}>
+      <p role="status">{impact}本次会调用真实 Kimi 服务，消耗账号用量，可能产生费用。</p>
+      <button className="button primary" disabled={disabled} onClick={() => { setOpen(false); run(); }}>确认调用 Kimi</button>
+    </div>}
+  </div>;
+}
+
+function StatePanel({ loading, error, empty, children, onRetry }: { loading?: boolean; error?: unknown; empty?: boolean; children?: React.ReactNode; onRetry?: () => void }) {
   if (loading) return <div className="state-panel" role="status"><span className="loader" aria-hidden="true" />正在读取本地服务…</div>;
-  if (error) return <div className="state-panel state-error" role="alert"><strong>数据未能载入</strong><p>{errorMessage(error)}</p>{onRetry && <button className="button secondary" onClick={onRetry}>重新连接</button>}</div>;
+  if (error) return <div className="state-panel state-error" role="alert"><strong>数据未能载入</strong><PlainError error={error} message="请重新连接本地服务。" />{onRetry && <button className="button secondary" onClick={onRetry}>重新连接</button>}</div>;
   if (empty) return <div className="state-panel"><span className="empty-mark" aria-hidden="true">∅</span><strong>这里还没有记录</strong><p>真实数据到达后会显示在这里。</p></div>;
   return children;
 }
@@ -63,6 +95,16 @@ function useProjectSelection() {
     setParams(next);
   };
   return { projectsQuery, projects, projectId, setProjectId, params, setParams };
+}
+
+function useTasks(projectId: string, enabled = true) {
+  return useQuery({ queryKey: ['tasks', projectId], queryFn: () => api<Task[] | { items: Task[] }>(`/api/v1/projects/${projectId}/tasks`), enabled: Boolean(projectId) && enabled });
+}
+
+function sourceTask(tasks: Task[], projectId: string, attemptId?: string | null) {
+  if (!attemptId) return undefined;
+  const matches = tasks.filter(task => task.project_id === projectId && (task.attempt_ids?.includes(attemptId) || task.attempts?.some(attempt => attempt.attempt_id === attemptId)));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 type EventPage = EventRecord[] | { items: EventRecord[] };
@@ -208,8 +250,8 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
   </>;
 }
 
-function PageHeading({ index, eyebrow, title, description, action }: { index: string; eyebrow: string; title: string; description: string; action?: React.ReactNode }) {
-  return <div className="page-heading"><div><p className="eyebrow"><span>{index}</span>{eyebrow}</p><h1>{title}</h1><p className="page-description">{description}</p></div>{action}</div>;
+function PageHeading({ title, description, action }: { title: string; description: string; action?: React.ReactNode }) {
+  return <div className="page-heading"><div><h1>{title}</h1><p className="page-description">{description}</p></div>{action}</div>;
 }
 
 function ChatPage({ projectId, projects, projectsLoading }: { projectId: string; projects: Project[]; projectsLoading: boolean }) {
@@ -234,26 +276,25 @@ function ChatPage({ projectId, projects, projectsLoading }: { projectId: string;
     setNotice('');
     createProject.mutate();
   };
-  return <div className="page chat-page">
-    <PageHeading index="01" eyebrow="START A CONVERSATION" title="从目标开始。" description="说清楚你想完成什么。计划、执行、证据和决策都会留在同一条可追溯链路里。" />
+  return <div className="page chat-page task-reading">
+    <PageHeading title="创建项目" description="告诉负责人你想拿到什么结果。创建后，可在工单页确认任务和后续安排。" />
     <div className="chat-layout">
       <form className="goal-form" onSubmit={submit}>
-        <div className="form-section-heading"><span>01</span><div><h2>你想达成什么？</h2><p>先描述结果，不必拆解执行步骤。</p></div></div>
+        <div className="form-section-heading"><div><h2>你想达成什么？</h2><p>先描述你要的结果。</p></div></div>
         <label className="field-label" htmlFor="goal">目标 <span>必填</span></label>
         <textarea id="goal" value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="例如：整理本季度项目进展，找出需要我决策的风险，并给出有证据的简报。" rows={5} required aria-describedby="goal-help" />
-        <p className="field-help" id="goal-help">提交后将创建本地项目；复杂目标会进入规划，不会直接获得额外权限。</p>
-        <div className="form-section-heading compact"><span>02</span><div><h2>补充边界</h2><p>可选。每行一条，便于后续核对。</p></div></div>
+        <p className="field-help" id="goal-help">创建项目后，可以再生成计划。外部操作、使用付费服务等仍需单独确认。</p>
+        <div className="form-section-heading compact"><div><h2>补充限制和交付要求</h2><p>可选。每行一条，便于后续核对。</p></div></div>
         <div className="field-grid">
           <div><label className="field-label" htmlFor="project-title">项目名称</label><input id="project-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="默认取目标开头" /></div>
           <div><label className="field-label" htmlFor="constraints">约束条件</label><textarea id="constraints" value={constraints} onChange={(e) => setConstraints(e.target.value)} placeholder={'例如：不访问外部账号\n例如：预算不超过…'} rows={3} /></div>
           <div><label className="field-label" htmlFor="deliverables">期望交付物</label><textarea id="deliverables" value={deliverables} onChange={(e) => setDeliverables(e.target.value)} placeholder={'例如：项目简报\n例如：风险清单'} rows={3} /></div>
         </div>
-        {createProject.error && <div className="inline-alert error" role="alert">{errorMessage(createProject.error)}</div>}
-        <div className="form-footer"><p><span aria-hidden="true">⌖</span> 仅发送至本地服务 · 不代表已批准外部动作</p><button className="button primary" type="submit" disabled={!goal.trim() || createProject.isPending}>{createProject.isPending ? '正在创建…' : '创建项目'}<span aria-hidden="true">↗</span></button></div>
+        {createProject.error && <div className="inline-alert error" role="alert"><PlainError error={createProject.error} message="项目未能创建。" /></div>}
+        <div className="form-footer"><p>目标会保存到本地服务。</p><button className="button primary" type="submit" disabled={!goal.trim() || createProject.isPending}>{createProject.isPending ? '正在创建…' : '创建项目'}<span aria-hidden="true">↗</span></button></div>
       </form>
       <aside className="chat-aside">
-        <div className="aside-intro"><span className="eyebrow">WORK WITH CLARITY</span><h2>每一步，都有依据。</h2><p>控制台区分执行、验证和批准。模型输出不会自动变成已完成交付。</p></div>
-        <ol className="process-list"><li><span>01</span><div><strong>描述目标</strong><p>明确结果与不可越过的边界</p></div></li><li><span>02</span><div><strong>确认计划</strong><p>查看责任、依赖与所需权限</p></div></li><li><span>03</span><div><strong>追溯证据</strong><p>核对 Attempt、Artifact 与 Review</p></div></li></ol>
+        <div className="aside-intro"><h2>创建后在哪里继续</h2><p>在工单页看谁负责、还缺什么。在待我决定页处理需要你批准的请求。在交付页下载文件、查看核对结果。</p></div>
         <div className="recent-projects"><div className="section-label">最近项目 <span>{projects.length.toString().padStart(2, '0')}</span></div>{projectsLoading ? <p>正在读取…</p> : projects.length ? projects.slice(0, 4).map((project) => <button key={project.project_id} className={project.project_id === projectId ? 'project-row selected' : 'project-row'} onClick={() => navigate(`/briefing?project=${project.project_id}`)}><span><strong>{project.title}</strong><small>{formatDate(project.updated_at || project.created_at)}</small></span><Status value={project.status} /></button>) : <p className="muted">创建第一个项目后，可从这里继续。</p>}</div>
       </aside>
     </div>
@@ -268,7 +309,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const selectedTaskId = params.get('task');
-  const tasksQuery = useQuery({ queryKey: ['tasks', projectId], queryFn: () => api<Task[] | { items: Task[] }>(`/api/v1/projects/${projectId}/tasks`), enabled: Boolean(projectId) });
+  const tasksQuery = useTasks(projectId);
   const decisionsQuery = useQuery({ queryKey: ['decisions', projectId], queryFn: () => api<Decision[] | { items: Decision[] }>(`/api/v1/decisions?project_id=${projectId}`), enabled: Boolean(projectId) });
   const providerQuery = useQuery({ queryKey: ['provider'], queryFn: () => api<ProviderStatus>('/api/v1/provider/status'), retry: false });
   const tasks = asList(tasksQuery.data);
@@ -294,38 +335,63 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   });
   const selectTask = (id: string) => { const next = new URLSearchParams(params); next.set('project', projectId); next.set('task', id); setParams(next); };
   if (!projectId) return <EmptyProject />;
-  return <div className="page briefing-page">
-    <PageHeading index="02" eyebrow="MISSION BRIEFING" title={project?.title || '项目简报'} description={project?.goal || '目标、进展与异常，以本地服务记录为准。'} action={<div className="heading-actions"><div className="heading-meta"><Status value={project?.status} /><span>更新于 {formatDate(project?.updated_at)}</span></div>{!tasks.length && !tasksQuery.isLoading && <><button className="button primary" disabled={plan.isPending} onClick={() => plan.mutate(false)}>{plan.isPending ? '正在规划…' : '生成最小计划'}</button><button className="button primary" disabled={plan.isPending} onClick={() => plan.mutate(true)}>{plan.isPending ? '正在规划…' : '生成多角色计划'}</button></>}{tasks.some((task) => task.status === 'READY') && <button className="button primary" disabled={executeReady.isPending} onClick={() => executeReady.mutate()}>{executeReady.isPending ? '并行执行中…' : '并行执行就绪任务'}</button>}</div>} />
+  const readyCount = tasks.filter(task => task.status === 'READY').length;
+  const pendingCount = decisions.filter(decision => decision.status === 'PENDING').length;
+  return <div className="page briefing-page task-reading">
+    <PageHeading title={project?.title || '项目简报'} description={project?.goal || '在这里看各张工单的进度和接下来需要做什么。'} action={
+      <div className="heading-actions">
+        <div className="heading-meta"><Status value={project?.status} /><span>更新于 {formatDate(project?.updated_at)}</span></div>
+        {!tasks.length && tasksQuery.isSuccess && <>
+          <button className="button secondary" disabled={plan.isPending} onClick={() => plan.mutate(false)}>{plan.isPending ? '正在规划…' : '生成最小计划'}</button>
+          <button className="button primary" disabled={plan.isPending} onClick={() => plan.mutate(true)}>{plan.isPending ? '正在规划…' : '生成多角色计划'}</button>
+        </>}
+        {readyCount > 0 && <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />}
+      </div>
+    } />
     <section className="metric-strip" aria-label="项目概览">
-      <div><span className="metric-label">任务总数</span><strong>{tasksQuery.isLoading ? '—' : tasks.length.toString().padStart(2, '0')}</strong><small>TASKS</small></div>
-      <div><span className="metric-label">执行中</span><strong>{tasks.filter((t) => ['IN_PROGRESS', 'RUNNING'].includes(t.status)).length.toString().padStart(2, '0')}</strong><small>IN PROGRESS</small></div>
-      <div className={decisions.filter((d) => d.status === 'PENDING').length ? 'metric-attention' : ''}><span className="metric-label">待我决策</span><strong>{decisions.filter((d) => d.status === 'PENDING').length.toString().padStart(2, '0')}</strong><small>NEEDS YOU</small></div>
-      <div><span className="metric-label">异常 / 阻塞</span><strong>{tasks.filter((t) => ['BLOCKED', 'FAILED'].includes(t.status)).length.toString().padStart(2, '0')}</strong><small>EXCEPTIONS</small></div>
-      <div className="provider-metric"><span className="metric-label">Provider</span><strong>{providerQuery.data?.provider || '未上报'}</strong><small>{providerQuery.data ? `${providerQuery.data.model} · ${providerQuery.data.real_requests || 0}/${providerQuery.data.max_real_requests || 12} 请求 · ${providerQuery.data.total_tokens || 0} Token` : '状态以服务端为准'}</small></div>
+      <div><span className="metric-label">工单总数</span><strong>{tasksQuery.isSuccess ? tasks.length : '—'}</strong></div>
+      <div><span className="metric-label">执行中</span><strong>{tasksQuery.isSuccess ? tasks.filter((t) => ['IN_PROGRESS', 'RUNNING'].includes(t.status)).length : '—'}</strong></div>
+      <div className={pendingCount ? 'metric-attention' : ''}><span className="metric-label">待我决定</span><strong>{decisionsQuery.isSuccess ? pendingCount : '—'}</strong></div>
+      <div><span className="metric-label">等待处理</span><strong>{tasksQuery.isSuccess ? tasks.filter((t) => ['BLOCKED', 'FAILED'].includes(t.status)).length : '—'}</strong></div>
     </section>
-    {(plan.error || executeReady.error) && <div className="inline-alert error" role="alert">{errorMessage(plan.error || executeReady.error)}</div>}
-    {(project?.metadata?.draft_registration || localCodexContact(project?.metadata?.workflow_contact) || localCodexContact(selectedTask?.workflow_contact)) && <section className="panel">
-      <h2>项目联络</h2>
-      <p>项目编号：<code>{projectId}</code>。编号不是开工授权。</p>
-      {localCodexContact(project?.metadata?.workflow_contact) && <a href={localCodexContact(project?.metadata?.workflow_contact)}>打开项目负责人对话</a>}
-      {localCodexContact(selectedTask?.workflow_contact) && <p><a href={localCodexContact(selectedTask?.workflow_contact)}>打开当前模块 Worker 对话</a> · 变更需按原工单确认</p>}
-    </section>}
+    {!tasks.length && tasksQuery.isSuccess && <p className="record-help">还没有工单。请先生成计划，再选择要执行的任务。</p>}
+    {(plan.error || executeReady.error) && <div className="inline-alert error" role="alert"><PlainError error={plan.error || executeReady.error} /></div>}
+    {Boolean(executeReady.data?.errors?.length) && <div className="inline-alert warning" role="status">
+      <p>有 {executeReady.data?.errors.length} 张工单返回错误。请先查看当前进度再重试。</p>
+      <RecordDetails><pre>{JSON.stringify(executeReady.data?.errors, null, 2)}</pre></RecordDetails>
+    </div>}
     <div className="briefing-grid">
       <section className="panel task-panel" aria-labelledby="task-heading">
-        <div className="panel-heading"><div><span className="eyebrow">TASK TELEMETRY</span><h2 id="task-heading">任务计时塔</h2></div><span className="panel-count">{tasks.length.toString().padStart(2, '0')}</span></div>
+        <div className="panel-heading"><h2 id="task-heading">项目工单</h2></div>
         <StatePanel loading={tasksQuery.isLoading} error={tasksQuery.error} empty={!tasks.length} onRetry={() => void tasksQuery.refetch()}>
-          <div className="task-list">{tasks.map((task, index) => <button key={task.task_id} className={`task-row ${selectedTask?.task_id === task.task_id ? 'selected' : ''}`} onClick={() => selectTask(task.task_id)} aria-pressed={selectedTask?.task_id === task.task_id}><span className="task-number">{String(index + 1).padStart(2, '0')}</span><span className="task-main"><strong>{task.title}</strong><small>{task.description || '查看任务与执行记录'}</small></span><span className="task-state"><Status value={task.status} /><small>{formatDate(task.updated_at || task.created_at)}</small></span><span className="row-arrow" aria-hidden="true">›</span></button>)}</div>
+          <div className="task-list">{tasks.map(task => <button key={task.task_id} className={`task-row ${selectedTask?.task_id === task.task_id ? 'selected' : ''}`} onClick={() => selectTask(task.task_id)} aria-pressed={selectedTask?.task_id === task.task_id}><span className="task-main"><strong>{task.title}</strong>{task.description && <small>{task.description}</small>}</span><span className="task-state"><Status value={task.status} /><small>{formatDate(task.updated_at || task.created_at)}</small></span><span className="row-arrow" aria-hidden="true">›</span></button>)}</div>
         </StatePanel>
       </section>
       <section className="panel inspector-panel" aria-labelledby="inspector-heading">
-        <div className="panel-heading"><div><span className="eyebrow">TASK INSPECTOR</span><h2 id="inspector-heading">执行与验收</h2></div>{selectedTask && <Status value={selectedTask.status} />}</div>
-        {selectedTask ? <TaskInspector task={selectedTask} /> : <div className="state-panel"><strong>选择任务查看详情</strong><p>Task、Attempt、Review 与 Evidence 会在这里展开。</p></div>}
+        <div className="panel-heading"><h2 id="inspector-heading">{selectedTask?.title || '工单详情'}</h2>{selectedTask && <Status value={selectedTask.status} />}</div>
+        {selectedTask ? <TaskInspector key={selectedTask.task_id} task={selectedTask} /> : <div className="state-panel"><strong>选择一张工单查看进度</strong></div>}
       </section>
     </div>
+    {(localCodexContact(project?.metadata?.workflow_contact) || localCodexContact(selectedTask?.workflow_contact)) && <section className="record-extra" aria-label="项目联络">
+      <RecordDetails label="联系项目团队">
+        {localCodexContact(project?.metadata?.workflow_contact) && <p><a href={localCodexContact(project?.metadata?.workflow_contact)}>打开项目负责人对话</a></p>}
+        {localCodexContact(selectedTask?.workflow_contact) && <p><a href={localCodexContact(selectedTask?.workflow_contact)}>联系当前工单执行人</a> · 变更需按原工单确认</p>}
+      </RecordDetails>
+    </section>}
     <section className="event-section" aria-labelledby="event-heading">
-      <div className="section-heading"><div><span className="live-dot" aria-hidden="true" /><h2 id="event-heading">真实事件</h2><span className="eyebrow">EVENT TICKER</span></div><span>{connection === 'live' ? 'SSE 已连接' : connection === 'offline' ? '连接中断，正在重试' : '等待连接'} · {events.length} 条</span></div>
-      {events.length ? <ol className="event-list">{[...events].reverse().slice(0, 5).map((event) => <li key={event.event_id}><time>{formatDate(event.created_at)}</time><span className="event-type">{event.event_type}</span><span>{String(event.payload.summary || event.payload.message || event.event_type)}</span><span className="event-id">{event.event_id.slice(0, 8)}</span></li>)}</ol> : <div className="event-empty"><span aria-hidden="true">—</span>当前无新事件。系统空闲时不制造虚假活动。</div>}
+      <div className="section-heading"><div><h2 id="event-heading">项目动态</h2></div><span>{connection === 'live' ? '实时更新已连接' : connection === 'offline' ? '连接中断，正在重试' : '等待连接'} · {events.length} 条</span></div>
+      {events.length > 0 && <RecordDetails label="查看最近更新"><ul className="record-events">{[...events].reverse().slice(0, 5).map(event => {
+        const label = eventName(event.event_type);
+        return <li key={event.event_id}><p>{label === event.event_type ? '项目状态更新' : label} · <time dateTime={event.created_at}>{formatDate(event.created_at)}</time></p>
+          <RecordDetails><RecordFields fields={[[ '更新编号', event.event_id ], [ '记录类型', event.event_type ], [ '记录内容', actionText(event.payload.summary) || actionText(event.payload.message) ]]} /></RecordDetails>
+        </li>;
+      })}</ul></RecordDetails>}
     </section>
+    <div className="record-extra"><RecordDetails label="查看项目编号和服务用量">
+      {providerQuery.data && <p>已用 {providerQuery.data.real_requests ?? '未知'} 次请求（上限 {providerQuery.data.max_real_requests ?? '未知'} 次），已用 {providerQuery.data.total_tokens ?? '未知'} 个 Token（上限 {providerQuery.data.max_total_tokens ?? '未知'}）。</p>}
+      {!providerQuery.data && <p>暂未获取服务用量。</p>}
+      <RecordFields fields={[[ '项目编号', projectId ], [ '执行服务', providerQuery.data?.provider ], [ '模型', providerQuery.data?.model ]]} />
+    </RecordDetails></div>
   </div>;
 }
 
@@ -352,15 +418,15 @@ function TaskInspector({ task }: { task: Task }) {
   };
   const execute = useMutation({
     mutationFn: (provider: 'fake' | 'kimi') => api<Attempt>(`/api/v1/tasks/${task.task_id}/attempts`, { method: 'POST', body: JSON.stringify({ provider }) }),
-    onSuccess: async (result) => { setNotice(result.provider === 'fake' ? '模拟结果已落盘；未调用真实模型。' : '真实 Kimi 执行已结束，产物等待验证。'); await refresh(); },
+    onSuccess: async (result) => { setNotice(result.provider === 'fake' ? '模拟结果已保存。模拟执行不会调用 Kimi。' : '已收到 Kimi 执行记录，请查看当前状态和交付物。'); await refresh(); },
   });
   const evidence = useMutation({
     mutationFn: () => api(`/api/v1/attempts/${attempt?.attempt_id}/evidence`, { method: 'POST', body: JSON.stringify({ artifact_id: latestArtifact, statement: '本地服务已核对 Artifact SHA-256 与来源 Attempt；未经人工抽验。' }) }),
-    onSuccess: async () => { setNotice('证据已绑定到当前 Attempt 和 Artifact。'); await refresh(); },
+    onSuccess: async () => { setNotice('当前文件的校验记录已保存。'); await refresh(); },
   });
   const review = useMutation({
     mutationFn: () => api(`/api/v1/attempts/${attempt?.attempt_id}/reviews/auto`, { method: 'POST', body: '{}' }),
-    onSuccess: () => { setNotice('独立 Kimi 评审已记录；未经人工抽验。'); },
+    onSuccess: () => { setNotice('Kimi 复核记录已保存，未经人工抽验。'); },
     onSettled: refresh,
   });
   const repair = useMutation({
@@ -372,32 +438,83 @@ function TaskInspector({ task }: { task: Task }) {
       project_id: task.project_id, attempt_id: attempt?.attempt_id,
       requested_action: { title: `恢复：${task.title}`, reason: '任务等待明确批准后恢复同一会话。', capability: 'provider.resume', resource_path: `project/${task.project_id}`, contract_version: '1.0', params: { answer: 'continue' } },
     }) }),
-    onSuccess: async () => { setNotice('审批请求已创建；请前往“待我决策”处理。'); await refresh(); },
+    onSuccess: async () => { setNotice('审批请求已创建，请到待我决定页处理。'); await refresh(); },
   });
   const busy = execute.isPending || evidence.isPending || review.isPending || repair.isPending || suspend.isPending;
   const errors = [execute.error, evidence.error, review.error, repair.error, suspend.error].filter(Boolean);
+  const repairNeeded = attempt?.receipt_status === 'INVALID' || attempt?.receipt_status === 'QUARANTINED';
+  const repairCount = attempt?.receipt_repair_round ?? 0;
+  const hasEvidence = Boolean(attempt?.evidence_ids?.length);
+  const hasRuns = Boolean(attempts.length || task.attempt_ids?.length);
+  const projectParam = new URLSearchParams({ project: task.project_id });
+  const canRun = !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
+  const nextStep = () => {
+    if (task.status === 'CANCELLED') return '工单已取消，当前没有需要你执行的操作。';
+    if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
+    if (task.status === 'BLOCKED') return attempt?.status === 'SUSPENDED'
+      ? '执行已暂停，等你处理审批请求后才能继续。'
+      : '工单暂时无法推进。请查看前置工单或联系项目负责人。';
+    if (attempt?.status === 'COMPLETED') {
+      if (repairNeeded) return repairCount >= 2 ? '已用完两次记录修复机会，请核对原始失败原因。' : '本次执行记录未通过校验。可先修复记录，修复不会重跑工单。';
+      if (attempt.review_id) return '本次已有复核记录。请在交付页确认结果与人工验收情况。';
+      if (hasEvidence) return '本次文件已有校验记录。你可以发起单独的 Kimi 复核。';
+      return latestArtifact ? '本次执行已生成文件。请先校验文件，再发起复核。' : '本次执行没有可校验的文件。请先查看执行记录。';
+    }
+    if (attempt?.status === 'FAILED') return '上次执行失败。请核对记录，再决定是否重试。';
+    if (attempt?.status === 'RUNNING') return '本次执行仍在进行，完成后回这里查看结果。';
+    return '你可以先模拟执行，或确认调用 Kimi 来完成工单。';
+  };
   return <div className="task-inspector">
-    <div className="inspector-goal"><span className="eyebrow">CURRENT TASK</span><h3>{task.title}</h3><p>{task.description || '后端未提供补充说明。'}</p></div>
-    {!['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status) && <div className="execution-actions" aria-label="任务执行">
-      <button className="button secondary" disabled={busy} onClick={() => execute.mutate('fake')}>模拟执行</button>
-      <button className="button primary" disabled={busy} onClick={() => execute.mutate('kimi')}>{execute.isPending ? '执行中…' : 'Kimi 真实执行'}</button>
-    </div>}
-    <dl className="detail-list"><div><dt>Task ID</dt><dd title={task.task_id}>{task.task_id}</dd></div><div><dt>前置依赖</dt><dd>{task.dependencies?.length ? `${task.dependencies.length} 项` : '无'}</dd></div><div><dt>Attempt</dt><dd>{attempts.length} 次</dd></div></dl>
-    <div className="subsection-heading"><h3>Attempt 时间线</h3><span>执行 ≠ 验收</span></div>
-    <StatePanel loading={attemptsQuery.isLoading} error={attemptsQuery.error} empty={!attempts.length} onRetry={() => void attemptsQuery.refetch()}>
-      <ol className="attempt-list">{attempts.map((item) => <li key={item.attempt_id}><button onClick={() => setSelectedAttemptId(item.attempt_id)} className={attempt?.attempt_id === item.attempt_id ? 'selected' : ''}><span className="timeline-marker" aria-hidden="true" /><span><strong>第 {item.execution_round_seq} 次执行</strong><small>{item.provider || 'Provider 未上报'} · {item.model || '模型未上报'}</small></span><Status value={item.status} /></button>{attempt?.attempt_id === item.attempt_id && <div className="attempt-detail"><span>Session</span><code>{item.session_id || '未记录'}</code><span>Receipt</span><code>{item.receipt_id || '未记录'} · {item.receipt_status || 'VALID'}</code><div className="trace-links">{item.artifact_ids?.length ? <span>{item.artifact_ids.length} 个交付物</span> : <span>尚未提供交付物</span>}{item.evidence_ids?.length ? <span>{item.evidence_ids.length} 份证据</span> : <span>尚未提供证据</span>}</div></div>}</li>)}</ol>
-    </StatePanel>
-    {attempt?.status === 'COMPLETED' && <div className="verification-actions" aria-label="证据与验收">
-      {attempt.receipt_status === 'INVALID' || attempt.receipt_status === 'QUARANTINED' ? <button className="button secondary" disabled={busy || (attempt.receipt_repair_round || 0) >= 2} onClick={() => repair.mutate()}>只读修复回执（{attempt.receipt_repair_round || 0}/2）</button> : <>
-        <button className="button secondary" disabled={busy || !latestArtifact} onClick={() => evidence.mutate()}>校验并附证据</button>
-        <button className="button primary" disabled={busy || !attempt.evidence_ids?.length || Boolean(attempt.review_id)} onClick={() => review.mutate()}>{review.isPending ? '独立评审中…' : '独立 Kimi 验收'}</button>
-        {!attempt.suspension_id && <button className="text-button" disabled={busy} onClick={() => suspend.mutate()}>挂起并请求审批</button>}
+    {task.description && <p className="record-intro">{task.description}</p>}
+    <section className="record-next" aria-label="接下来做什么">
+      <h3>接下来做什么</h3>
+      <p>{nextStep()}</p>
+      {task.status === 'BLOCKED' && attempt?.status === 'SUSPENDED' && <NavLink to={`/decisions?${projectParam}`}>去待我决定</NavLink>}
+      {task.status === 'DONE' && latestArtifact && <NavLink to={`/delivery?${projectParam}`}>查看交付</NavLink>}
+    </section>
+    {task.status === 'UNVERIFIED' && <div className="inline-alert warning">结果尚未验证。</div>}
+    <section aria-label="本次执行" className="record-run">
+      {attemptsQuery.isPending || attemptsQuery.isError ? <StatePanel loading={attemptsQuery.isPending} error={attemptsQuery.error} onRetry={() => void attemptsQuery.refetch()} /> : attempt && <>
+        <div className="record-run-heading">
+          <h3>第 {attempt.execution_round_seq} 次执行</h3>
+          <Status value={attempt.status} label={attempt.status === 'COMPLETED' ? '执行已结束' : undefined} />
+        </div>
+        <p>已记录 {attempts.length} 条执行记录 · {attempt.artifact_ids?.length ?? 0} 份交付文件 · {attempt.evidence_ids?.length ?? 0} 条文件校验记录</p>
       </>}
+      {Boolean(attempt?.validation_errors?.length) && <div className="inline-alert warning">本次执行记录未通过校验。原因见技术详情。</div>}
+      {attempt?.status === 'COMPLETED' && <div className="verification-actions" aria-label="文件核对与复核">
+        {repairNeeded ? <ConfirmKimi key={attempt.attempt_id} label={`修复执行记录（已用 ${repairCount} 次，共 2 次）`} impact="会将上次输出和校验问题发送给 Kimi 修复记录，原工单不会重跑。" disabled={busy || repairCount >= 2} pending={repair.isPending} run={() => repair.mutate()} /> : <>
+          <button className="button secondary" disabled={busy || !latestArtifact} onClick={() => evidence.mutate()}>校验并附证据</button>
+          <ConfirmKimi key={attempt.attempt_id} label="请 Kimi 复核" impact="文件内容会发送给 Kimi 检查。复核由 AI 完成，仍需人工验收。" disabled={busy || !hasEvidence || Boolean(attempt.review_id)} pending={review.isPending} run={() => review.mutate()} />
+        </>}
+      </div>}
+    </section>
+    {canRun && <div className="execution-actions" aria-label="任务执行">
+      <button className="button secondary" disabled={busy} onClick={() => execute.mutate('fake')}>{hasRuns ? '再次模拟执行' : '模拟执行'}</button>
+      <ConfirmKimi label={hasRuns ? '用 Kimi 重新执行' : 'Kimi 真实执行'} impact="工单内容会发送给 Kimi 执行。" disabled={busy} pending={execute.isPending} run={() => execute.mutate('kimi')} />
     </div>}
-    {attempt?.validation_errors?.length ? <div className="inline-alert warning">回执未通过结构校验：{attempt.validation_errors.join('；')}</div> : null}
-    {task.status === 'UNVERIFIED' && <div className="inline-alert warning">结果尚未验证，不显示为通过。</div>}
-    {errors.map((error, index) => <div className="inline-alert error" role="alert" key={index}>{errorMessage(error)}</div>)}
-    <div className="sr-only" aria-live="polite">{notice}</div>
+    {errors.map((error, index) => <div className="inline-alert error" role="alert" key={index}><PlainError error={error} /></div>)}
+    {notice && <p className="record-help" role="status">{notice}</p>}
+    {attempts.length > 1 && <RecordDetails label="查看以往执行">
+      <ol className="attempt-list">{attempts.map(item => <li key={item.attempt_id}>
+        <button className={item.attempt_id === attempt?.attempt_id ? 'selected' : ''} aria-pressed={item.attempt_id === attempt?.attempt_id} onClick={() => { setSelectedAttemptId(item.attempt_id); setNotice(''); }}>
+          <span className="timeline-marker" aria-hidden="true" /><span><strong>第 {item.execution_round_seq} 次执行</strong><small>{formatDate(item.updated_at || item.created_at)}</small></span><Status value={item.status} label={item.status === 'COMPLETED' ? '执行已结束' : undefined} />
+        </button>
+      </li>)}</ol>
+    </RecordDetails>}
+    {attempt?.status === 'COMPLETED' && !repairNeeded && !attempt.suspension_id && <RecordDetails label="其他操作">
+      <p>发出审批请求后，本次执行会暂停，直到有权批准的人处理。</p>
+      <button className="button secondary" disabled={busy} onClick={() => suspend.mutate()}>暂停并请求审批</button>
+    </RecordDetails>}
+    <RecordDetails>
+      <RecordFields fields={[
+        ['工单编号', task.task_id], ['前置工单编号', task.dependencies?.join(' · ')],
+        ['执行编号', attempt?.attempt_id], ['执行服务', attempt?.provider], ['模型', attempt?.model],
+        ['会话编号', attempt?.session_id], ['执行记录编号', attempt?.receipt_id], ['记录校验状态', attempt?.receipt_status],
+        ['文件编号', attempt?.artifact_ids?.join(' · ')], ['文件校验记录编号', attempt?.evidence_ids?.join(' · ')], ['复核编号', attempt?.review_id],
+        ['记录校验失败原因', attempt?.validation_errors?.join('\n')],
+      ]} />
+    </RecordDetails>
   </div>;
 }
 
@@ -407,36 +524,84 @@ function DecisionsPage({ projectId, focus }: { projectId: string; focus?: Focus 
   const [selectedId, setSelectedId] = useState<string>();
   const [notice, setNotice] = useState('');
   const decisionsQuery = useQuery({ queryKey: ['decisions', projectId], queryFn: () => api<Decision[] | { items: Decision[] }>(`/api/v1/decisions?project_id=${projectId}`), refetchOnMount: focus ? 'always' : true, enabled: Boolean(projectId) });
-  const decisions = asList(decisionsQuery.data);
-  const selected = focus ? decisions.find(d=>d.decision_id===focus.id && d.project_id===projectId) : decisions.find((item) => item.decision_id === selectedId) || decisions.find((item) => item.status === 'PENDING') || decisions[0];
+  const decisions = asList(decisionsQuery.data).filter(decision => decision.project_id === projectId);
+  const pending = decisions.filter(decision => pendingDecision(decision, projectId));
+  const pendingIds = new Set(pending.map(decision => decision.decision_id));
+  const history = decisions.filter(decision => !pendingIds.has(decision.decision_id));
+  const selected = focus ? pending.find(decision => decision.decision_id === focus.id)
+    : decisions.find(decision => decision.decision_id === selectedId) || pending[0] || history[0];
   const action = useMutation({
     mutationFn: ({ id, operation }: { id: string; operation: 'approve' | 'reject' }) => api<Decision>(`/api/v1/decisions/${id}/${operation}`, { method: 'POST', body: JSON.stringify({}) }),
     onSuccess: async (result) => { setNotice(`服务端已确认：${statusLabels[result.status] || result.status}`); await queryClient.invalidateQueries({ queryKey: ['decisions', projectId] }); },
   });
   if (focus && (focus.kind!=='decision' || focus.project!==projectId || !online || !decisionsQuery.isFetchedAfterMount || decisionsQuery.error || !selected || !pendingDecision(selected,projectId))) return <Unavailable />;
-  return <div className="page decisions-page">
-    <PageHeading index="03" eyebrow="HUMAN IN THE LOOP" title="待我决策" description="先看依据，再做决定。批准只作用于本次明确参数，不扩大系统权限。" />
+  const isPending = selected && pendingDecision(selected, projectId);
+  const selectedStatus = selected && decisionStatus(selected);
+  const row = (decision: Decision) => <button key={decision.decision_id} className={`decision-row ${selected?.decision_id === decision.decision_id ? 'selected' : ''}`} onClick={() => setSelectedId(decision.decision_id)} aria-pressed={selected?.decision_id === decision.decision_id}>
+    <span className="decision-symbol" aria-hidden="true">◇</span><span><strong>{decisionTitle(decision)}</strong><small>{formatDate(decision.created_at)}</small></span><Status value={decisionStatus(decision)} />
+  </button>;
+  return <div className="page decisions-page task-reading">
+    <PageHeading title="待我决定" description="这里列出需要你批准或拒绝的请求。先看为什么需要你、批准会发生什么，再决定。" />
     <div className="decision-layout">
-      <section className="panel decision-list-panel" aria-labelledby="decision-list-heading"><div className="panel-heading"><div><span className="eyebrow">DECISION QUEUE</span><h2 id="decision-list-heading">决策队列</h2></div><span className="panel-count">{decisions.filter((d) => d.status === 'PENDING').length.toString().padStart(2, '0')}</span></div>
-        <StatePanel loading={decisionsQuery.isLoading} error={decisionsQuery.error} empty={!decisions.length} onRetry={() => void decisionsQuery.refetch()}><div className="decision-list">{(focus ? decisions.filter(d=>d.decision_id===focus.id) : decisions).map((decision) => <button key={decision.decision_id} className={`decision-row ${selected?.decision_id === decision.decision_id ? 'selected' : ''}`} onClick={() => setSelectedId(decision.decision_id)}><span className="decision-symbol" aria-hidden="true">◇</span><span><strong>{decisionTitle(decision)}</strong><small>{formatDate(decision.created_at)} · {decision.decision_id.slice(0, 8)}</small></span><Status value={decision.status} /></button>)}</div></StatePanel>
+      <section className="panel decision-list-panel" aria-labelledby="decision-list-heading">
+        <div className="panel-heading"><h2 id="decision-list-heading">审批请求</h2></div>
+        <StatePanel loading={decisionsQuery.isLoading} error={decisionsQuery.error} onRetry={() => void decisionsQuery.refetch()}>
+          <div className="decision-list">
+            {focus && selected ? row(selected) : pending.map(row)}
+            {!focus && !pending.length && <p className="record-help">没有待处理决策</p>}
+            {!focus && history.length > 0 && <RecordDetails label={`查看已处理请求（${history.length} 条）`}>{history.map(row)}</RecordDetails>}
+          </div>
+        </StatePanel>
       </section>
       <section className="panel decision-detail" aria-labelledby="decision-detail-heading">
-        {selected ? <><div className="panel-heading"><div><span className="eyebrow">DECISION DETAIL</span><h2 id="decision-detail-heading">{decisionTitle(selected)}</h2></div><Status value={selected.status} /></div>
-          <div className="decision-reason"><span className="eyebrow">为什么需要你</span><p>{selected.reason || String(selected.requested_action.reason || selected.requested_action.description || '服务端未提供补充原因，请核对请求动作与关联 Attempt。')}</p></div>
-          <dl className="detail-list decision-meta"><div><dt>决策类型</dt><dd>{statusLabels[selected.decision_type] || selected.decision_type}</dd></div><div><dt>关联 Attempt</dt><dd title={selected.attempt_id || ''}>{selected.attempt_id || '未关联'}</dd></div><div><dt>请求时间</dt><dd>{formatDate(selected.created_at)}</dd></div><div><dt>失效时间</dt><dd>{formatDate(selected.expires_at)}</dd></div></dl>
-          <div className="parameter-block"><div className="subsection-heading"><h3>请求动作 / 参数摘要</h3><span>批准后绑定本次参数</span></div><pre>{JSON.stringify(selected.requested_action, null, 2)}</pre></div>
-          {selected.evidence_refs?.length ? <div className="evidence-refs"><h3>相关证据</h3>{selected.evidence_refs.map((ref) => <code key={ref}>{ref}</code>)}</div> : <div className="inline-alert neutral">尚未关联证据。可在批准前要求补充，不要仅凭结论放行。</div>}
-          {selected.status === 'PENDING' ? <div className="decision-actions"><p><span aria-hidden="true">ⓘ</span> 操作将提交后端确认；发生冲突时不会重复执行。</p><div><button className="button secondary danger" disabled={action.isPending} onClick={() => action.mutate({ id: selected.decision_id, operation: 'reject' })}>拒绝</button><button className="button primary" disabled={action.isPending} onClick={() => action.mutate({ id: selected.decision_id, operation: 'approve' })}>{action.isPending ? '提交中…' : '批准并恢复'}<span aria-hidden="true">↗</span></button></div></div> : <div className="inline-alert neutral">此决策已处理（{statusLabels[selected.status] || selected.status}），当前为只读状态。</div>}
-          {action.error && <div className="inline-alert error" role="alert">{errorMessage(action.error)}<button className="text-button" onClick={() => void decisionsQuery.refetch()}>刷新当前状态</button></div>}
-        </> : <div className="state-panel"><span className="empty-mark" aria-hidden="true">✓</span><strong>没有待处理决策</strong><p>需要权限、预算或人工判断的事项会出现在这里。</p></div>}
+        {selected ? <><div className="panel-heading"><h2 id="decision-detail-heading">{decisionTitle(selected)}</h2><Status value={selectedStatus} /></div>
+          <div className="decision-reason">
+            <h3>为什么需要你</h3>
+            <p>{actionText(selected.reason) || actionText(selected.requested_action.reason) || actionText(selected.requested_action.description) || '发起人未说明原因。请先核对请求范围。'}</p>
+            <h3>批准会发生什么</h3>
+            <p>{decisionImpact(selected)}</p>
+            {actionText(selected.consequences) && <p>{actionText(selected.consequences)}</p>}
+            {selected.expires_at && <p>处理期限 {formatDate(selected.expires_at)}</p>}
+          </div>
+          {selected.evidence_refs?.length ? <p className="record-help">已附 {selected.evidence_refs.length} 条相关记录，可在技术详情中核对。</p> : <div className="inline-alert neutral">尚未附核对记录。你可以先向发起人了解依据。</div>}
+          {isPending ? <div className="decision-actions">
+            <p>批准只授予本次请求中的权限。拒绝则不会授权本次动作。</p>
+            <div><button className="button secondary danger" disabled={action.isPending} onClick={() => action.mutate({ id: selected.decision_id, operation: 'reject' })}>拒绝</button>
+              <button className="button primary" disabled={action.isPending} onClick={() => action.mutate({ id: selected.decision_id, operation: 'approve' })}>{action.isPending ? '提交中…' : selected.attempt_id ? '批准并恢复' : '批准请求'}</button>
+            </div>
+          </div> : <div className="inline-alert neutral">此决策已处理（{statusLabels[selectedStatus || ''] || '待核对'}），当前为只读状态。</div>}
+          {action.error && <div className="inline-alert error" role="alert"><PlainError error={action.error} /><button className="text-button" onClick={() => void decisionsQuery.refetch()}>刷新当前状态</button></div>}
+          <RecordDetails key={selected.decision_id}>
+            <RecordFields fields={[[ '请求编号', selected.decision_id ], [ '关联执行编号', selected.attempt_id ], [ '请求时间', selected.created_at ], [ '处理期限', selected.expires_at ], [ '相关记录编号', selected.evidence_refs?.join(' · ') ]]} />
+            <h3>请求的权限和参数</h3><pre>{JSON.stringify(selected.requested_action, null, 2)}</pre>
+            {selected.consequences != null && !actionText(selected.consequences) && <><h3>发起人记录的影响</h3><pre>{JSON.stringify(selected.consequences, null, 2)}</pre></>}
+          </RecordDetails>
+        </> : <div className="state-panel"><strong id="decision-detail-heading">请求详情</strong><p>选择一条请求，查看原因和批准范围。</p></div>}
       </section>
     </div>
     <div className="sr-only" aria-live="polite">{notice}</div>
   </div>;
 }
 
+function actionText(value: unknown) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function decisionStatus(decision: Decision) {
+  return decision.status === 'PENDING' && !pendingDecision(decision, decision.project_id) ? 'EXPIRED' : decision.status;
+}
+
 function decisionTitle(decision: Decision) {
-  return String(decision.requested_action.title || decision.requested_action.summary || `${statusLabels[decision.decision_type] || decision.decision_type}请求`);
+  return actionText(decision.requested_action.title) || actionText(decision.requested_action.summary)
+    || (decision.attempt_id ? '恢复暂停的执行' : `${statusLabels[decision.decision_type] || '审批'}请求`);
+}
+
+function decisionImpact(decision: Decision) {
+  if (decision.attempt_id) return '批准后会尝试继续这次执行。若原执行使用 Kimi，恢复时也会调用该服务，消耗账号用量并可能产生费用。';
+  if (decision.decision_type === 'REASSIGN') return '会更换项目中指定职责的负责人。请核对请求里列明的人员和范围。';
+  if (decision.decision_type === 'SCALE_DOWN') return '会撤销请求指定范围的职责和相关授权。请核对受影响的范围。';
+  if (decision.decision_type === 'TERMINATE') return '会取消项目和其中尚未完成的工单。';
+  return '会授予这次请求指定的权限。请在技术详情中核对权限、资源范围和具体参数。';
 }
 
 function DeliveryPage({ projectId, focus, engineering }: { projectId: string; focus?: Focus; engineering?:boolean }) {
@@ -446,7 +611,12 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
   const [notice, setNotice] = useState('');
   const artifactsQuery = useQuery({ queryKey: ['artifacts', projectId], queryFn: () => api<Artifact[] | { items: Artifact[] }>(`/api/v1/projects/${projectId}/artifacts`), refetchOnMount: focus ? 'always' : true, enabled: Boolean(projectId) });
   const artifacts = asList(artifactsQuery.data);
+  const tasksQuery = useTasks(projectId, !engineering && artifacts.length > 0);
+  const tasks = asList(tasksQuery.data);
+  const orderFor = (artifact: Artifact) => sourceTask(tasks, projectId, artifact.attempt_id);
   const selected = focus ? artifacts.find(a=>a.artifact_id===focus.id) : artifacts.find((item) => item.artifact_id === selectedId) || artifacts[0];
+  const selectedOrder = selected && orderFor(selected);
+  const selectedTitle = selectedOrder?.title;
   const exportAudit = useMutation({
     mutationFn: () => api<unknown>(`/api/v1/projects/${projectId}/audit/export`),
     onSuccess: (data) => {
@@ -463,37 +633,89 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
   if (focus && engineering && scope.data && selected) {
     const proof=assetProof(scope.data, selected.artifact_id, selected.attempt_id);
     if (!proof) return <Unavailable />;
-    return <section className="panel" aria-label="本轮交付回执">
-      <h1>{selected.name}</h1><p>项目 {projectId} · 工单 {proof.task}</p>
-      <p>本轮尝试 {proof.attempt} · 提交有回执</p>
-      <p>{proof.reviewed?'当前独立复核有回执':'当前独立复核待核对'}；这不等于用户验收。</p>
-      <NavLink to={'/briefing?'+new URLSearchParams({project:projectId})}>回原项目查看证据与已授权操作</NavLink>
-    </section>;
+    const order = scope.data.board?.orders.find(item => item.task_id === proof.task && item.attempt_id === proof.attempt);
+    return <div className="page delivery-page task-reading"><section className="panel record-delivery-receipt" aria-label="本轮交付回执">
+      <h1>{order?.title || '工单交付'}</h1>
+      <p>已核对本轮的提交记录。{proof.reviewed ? '已找到单独的复核记录。' : '还需要核对单独的复核记录。'}</p>
+      <p>用户验收仍需单独确认。</p>
+      <NavLink className="button primary" to={'/briefing?'+new URLSearchParams({project:projectId})}>回原工单查看交付与可用操作</NavLink>
+      <RecordDetails label="查看核对记录">
+        <RecordFields fields={[[ '项目编号', projectId ], [ '工单编号', proof.task ], [ '来源执行编号', proof.attempt ], [ '复核编号', proof.reviewed ? order?.review_id : undefined ]]} />
+        <ArtifactFields artifact={selected} />
+      </RecordDetails>
+    </section></div>;
   }
-  return <div className="page delivery-page">
-    <PageHeading index="04" eyebrow="VERIFIABLE DELIVERY" title="可信交付" description="不只看文件，也看来源、哈希、证据和验收记录。AI 评审不等于人工抽验。" action={<button className="button secondary" disabled={exportAudit.isPending} onClick={() => exportAudit.mutate()}>{exportAudit.isPending ? '正在导出…' : '导出审计包'}<span aria-hidden="true">↓</span></button>} />
-    <div className="trust-note"><span aria-hidden="true">⌾</span><p><strong>交付可信度来自证据链。</strong>绿色仅用于验证通过；未验证与 AI_REVIEWED 不会被包装成人工验收。</p></div>
+  return <div className="page delivery-page task-reading">
+    <PageHeading title="可信交付" description="按工单找到交付文件，查看哪些已经核对、哪些还需要验收。" />
     <div className="delivery-layout">
-      <section className="panel artifact-panel" aria-labelledby="artifact-heading"><div className="panel-heading"><div><span className="eyebrow">ARTIFACT REGISTRY</span><h2 id="artifact-heading">交付物清单</h2></div><span className="panel-count">{artifacts.length.toString().padStart(2, '0')}</span></div>
-        <StatePanel loading={artifactsQuery.isLoading} error={artifactsQuery.error} empty={!artifacts.length} onRetry={() => void artifactsQuery.refetch()}><div className="artifact-list">{(focus ? artifacts.filter(a=>a.artifact_id===focus.id) : artifacts).map((artifact) => <button key={artifact.artifact_id} className={`artifact-row ${selected?.artifact_id === artifact.artifact_id ? 'selected' : ''}`} onClick={() => setSelectedId(artifact.artifact_id)}><span className="file-icon" aria-hidden="true">{fileExtension(artifact.name)}</span><span><strong>{artifact.name}</strong><small>v{artifact.version} · {formatDate(artifact.created_at)}</small></span><Status value={artifact.review_status || 'UNVERIFIED'} /></button>)}</div></StatePanel>
+      <section className="panel artifact-panel" aria-labelledby="artifact-heading">
+        <div className="panel-heading"><h2 id="artifact-heading">交付文件</h2></div>
+        <StatePanel loading={artifactsQuery.isLoading} error={artifactsQuery.error} empty={!artifacts.length} onRetry={() => void artifactsQuery.refetch()}>
+          <div className="artifact-list">{(focus && selected ? [selected] : artifacts).map((artifact, index) => {
+            const title = orderFor(artifact)?.title;
+            return <button key={artifact.artifact_id} className={`artifact-row ${selected?.artifact_id === artifact.artifact_id ? 'selected' : ''}`} onClick={() => setSelectedId(artifact.artifact_id)} aria-pressed={selected?.artifact_id === artifact.artifact_id}>
+              <span className="file-icon" aria-hidden="true">{fileExtension(artifact.name)}</span>
+              <span><strong>{title || '工单来源待核对'}</strong><small>{!focus && artifacts.length > 1 && `第 ${index + 1} 份 · `}版本 {artifact.version} · {formatDate(artifact.created_at)}</small></span>
+              <ArtifactStatus artifact={artifact} />
+            </button>;
+          })}</div>
+        </StatePanel>
       </section>
       <section className="panel artifact-detail" aria-labelledby="artifact-detail-heading">
-        {selected ? <><div className="panel-heading"><div><span className="eyebrow">EVIDENCE CHAIN</span><h2 id="artifact-detail-heading">{selected.name}</h2></div><Status value={selected.review_status || 'UNVERIFIED'} /></div>
-          <div className="artifact-identity"><span className="file-icon large" aria-hidden="true">{fileExtension(selected.name)}</span><div><strong>{selected.content_type}</strong><p>版本 {selected.version} · 访问范围 {selected.access_scope}</p></div><a className="button primary" href={`/api/v1/artifacts/${selected.artifact_id}/download`} download>下载交付物<span aria-hidden="true">↓</span></a></div>
-          <div className="hash-block"><span className="eyebrow">SHA-256</span><code>{selected.sha256}</code></div>
-          <ol className="chain-list"><li className="complete"><span>01</span><div><strong>来源 Attempt</strong><code>{selected.attempt_id}</code></div></li><li className={selected.evidence_ids?.length ? 'complete' : ''}><span>02</span><div><strong>Evidence</strong><p>{selected.evidence_ids?.length ? selected.evidence_ids.join(' · ') : '尚未提供证据，不能据此认定完成。'}</p></div></li><li className={selected.review_status === 'APPROVED' ? 'complete' : ''}><span>03</span><div><strong>独立 Review</strong><p>{selected.review_status === 'AI_REVIEWED' ? 'AI 已评审 · 未经人工抽验' : selected.review_status ? statusLabels[selected.review_status] || selected.review_status : '尚未验收'}</p></div></li></ol>
-        </> : <div className="state-panel"><span className="empty-mark" aria-hidden="true">▣</span><strong>暂无可验证交付</strong><p>产物产生后，可在这里追溯来源与验收状态。</p></div>}
+        {selected ? <><div className="panel-heading"><h2 id="artifact-detail-heading">{selectedTitle || '工单交付'}</h2><ArtifactStatus artifact={selected} /></div>
+          <div className="artifact-identity">
+            <div><strong>{selectedTitle ? '工单交付文件' : tasksQuery.isFetching ? '正在核对所属工单' : '所属工单尚待核对'}</strong><p>版本 {selected.version} · 访问范围 {artifactAccess[selected.access_scope] || '待核对'}</p></div>
+            <a className="button primary" href={`/api/v1/artifacts/${encodeURIComponent(selected.artifact_id)}/download`} download>下载交付物<span aria-hidden="true">↓</span></a>
+          </div>
+          <section className="record-review" aria-label="核对结果">
+            <h3>核对结果</h3>
+            <p>{selected.evidence_ids?.length ? `这份文件有 ${selected.evidence_ids.length} 条校验记录。` : '这份文件暂未关联校验记录。'}</p>
+            <p>{artifactReviewSummary(selected.review_status)}</p>
+          </section>
+          <RecordDetails key={selected.artifact_id} label="查看核对记录">
+            <ArtifactFields artifact={selected} />
+            <RecordFields fields={[[ '工单编号', selectedOrder?.task_id ], [ '来源执行编号', selected.attempt_id ]]} />
+          </RecordDetails>
+        </> : <div className="state-panel"><strong id="artifact-detail-heading">暂无交付文件</strong><p>工单生成文件后，可以在这里下载和核对。</p></div>}
       </section>
     </div>
-    {exportAudit.error && <div className="inline-alert error" role="alert">{errorMessage(exportAudit.error)}</div>}<div className="sr-only" aria-live="polite">{notice}</div>
+    {projectId && <div className="record-extra"><RecordDetails label="查看项目完整记录">
+      <p>导出本项目的原始记录，供离线核对。</p>
+      <button className="button secondary" disabled={exportAudit.isPending} onClick={() => exportAudit.mutate()}>{exportAudit.isPending ? '正在导出…' : '导出审计包'}</button>
+      {exportAudit.error && <div className="inline-alert error" role="alert"><PlainError error={exportAudit.error} message="项目记录未能导出。" /></div>}
+    </RecordDetails></div>}
+    <div className="sr-only" aria-live="polite">{notice}</div>
   </div>;
+}
+
+const artifactAccess: Record<string, string> = { PUBLIC: '公开', PROJECT: '仅本项目', PRIVATE: '私有' };
+
+function ArtifactStatus({ artifact }: { artifact: Artifact }) {
+  const status = artifact.review_status === 'PENDING' ? 'UNVERIFIED' : artifact.review_status;
+  const labels: Record<string, string> = { AI_REVIEWED: 'AI 已复核', APPROVED: '已有批准记录', REJECTED: '复核未通过' };
+  return <Status value={status} label={status && labels[status]} />;
+}
+
+function artifactReviewSummary(status?: string) {
+  if (status === 'AI_REVIEWED') return 'AI 已复核，未经人工抽验。';
+  if (status === 'APPROVED') return '关联执行已有批准记录。请按本工单要求确认人工验收情况。';
+  if (status === 'REJECTED') return '已记录复核未通过，仍需处理。';
+  return '暂未确认复核结果，交付仍待验证。';
+}
+
+function ArtifactFields({ artifact }: { artifact: Artifact }) {
+  return <>
+    <RecordFields fields={[[ '文件名', artifact.name ], [ '文件编号', artifact.artifact_id ], [ '文件类型', artifact.content_type ], [ '访问范围', artifact.access_scope ]]} />
+    <div className="hash-block"><span>文件校验值（SHA-256）</span><code>{artifact.sha256 || '未记录'}</code></div>
+    <RecordFields fields={[[ '校验记录编号', artifact.evidence_ids?.join(' · ') ], [ '复核状态原始值', artifact.review_status ], [ '复核人类型', artifact.reviewer_type ]]} />
+  </>;
 }
 
 function fileExtension(name: string) { return name.includes('.') ? name.split('.').pop()?.slice(0, 4).toUpperCase() || 'FILE' : 'FILE'; }
 
 function EmptyProject() {
   const navigate = useNavigate();
-  return <div className="empty-project"><span className="brand-mark large" aria-hidden="true"><i /><i /><i /></span><p className="eyebrow">NO ACTIVE PROJECT</p><h1>先从一个目标开始</h1><p>当前没有可展示的本地项目。创建后，任务、决策和交付会在这里形成完整链路。</p><button className="button primary" onClick={() => navigate('/chat')}>描述你的目标<span aria-hidden="true">↗</span></button></div>;
+  return <div className="empty-project"><h1>先从一个目标开始</h1><p>还没有项目。你可以先在对话中告诉项目负责人想完成什么。</p><button className="button primary" onClick={() => navigate('/chat')}>描述你的目标<span aria-hidden="true">↗</span></button></div>;
 }
 
 export default function App() {
@@ -539,15 +761,18 @@ function Console() {
   return <div className="app-shell">
     <Header projects={projects} projectId={projectId} setProjectId={setProjectId} connection={connection} lastSync={lastSync} pendingCount={pendingCount}
       emptyLabel={projectsQuery.error ? '项目读取失败' : projectsQuery.isLoading ? '正在读取' : missing ? '当前实例缺少项目' : '暂无项目'} />
-    {missing && <div className="global-alert" role="alert">
-      <strong>数据未能载入</strong><span>当前 Kernel 未找到项目 {projectId}，请核对实例和数据源。</span>
+    {missing && <div className="global-alert record-alert" role="alert">
+      <strong>数据未能载入</strong><span>本地服务找不到当前项目，请重新连接或切换项目。</span>
       <button className="text-button" disabled={projectsQuery.isFetching} onClick={() => void projectsQuery.refetch()}>重新连接</button>
+      <RecordDetails><RecordFields fields={[[ '项目编号', projectId ]]} /></RecordDetails>
     </div>}
-    {projectsQuery.error && <div className="global-alert" role="alert"><strong>本地服务连接失败</strong><span>{errorMessage(projectsQuery.error)}</span><button className="text-button" onClick={() => void projectsQuery.refetch()}>重试</button></div>}
+    {projectsQuery.error && <div className="global-alert record-alert" role="alert"><strong>本地服务连接失败</strong><PlainError error={projectsQuery.error} message="请重试连接以读取项目。" /><button className="text-button" onClick={() => void projectsQuery.refetch()}>重试</button></div>}
     {connection === 'offline' && <div className="connection-banner" role="status">实时事件连接已中断，正在自动重连；页面不会把缓存数据标记为实时。</div>}
     <main id="main-content" tabIndex={-1}>
       {!missing && !projectsQuery.error && <Routes>
-        <Route path="/chat" element={<>{engineering}{release && <RegisterProject />}<PersonalAgentPage /><NavLink className="button secondary" to="/projects/new">高级项目创建</NavLink></>} />
+        <Route path="/chat" element={<>{engineering}{release && <RegisterProject />}<PersonalAgentPage />
+          <section className="page task-reading record-create-link" aria-label="直接创建项目"><RecordDetails label="其他方式"><p>已有明确目标，可以直接创建项目，在工单页确认计划。</p><NavLink className="button secondary" to="/projects/new">创建项目</NavLink></RecordDetails></section>
+        </>} />
         <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} projectsLoading={projectsQuery.isLoading} />} />
         <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage projectId={projectId} project={project} events={events} connection={connection} />} />
         <Route path={directoryPath} element={<DirectoryPage projects={projects} loading={projectsQuery.isLoading} />} />

@@ -163,11 +163,14 @@ export default function DisplayPage(){
   const orderFocus=t&&draft?{kind:'order',project:id,id:t.id,round:token(draft)}:undefined;
   const taskLink=orderFocus&&draft&&available(draft,orderFocus)?href(id,'order',orderFocus.id,orderFocus.round)
     :'/briefing'+base+(t&&!project?.engineering?'&task='+encodeURIComponent(t.id):'');
-
-  const status=rechecking?'正在核实 Kernel 状态':snapshot.state==='fresh'
-    ? 'Kernel 只读快照 · 核实 '+new Date(snapshot.checked!).toLocaleTimeString('zh-CN',{hour12:false})
-    : snapshot.state==='stale'?'状态陈旧 / 连接失败，最后核实 '+(snapshot.checked?new Date(snapshot.checked).toLocaleTimeString():'—')
-    : snapshot.state==='denied'?'项目不可访问 / 权限未核实':snapshot.state==='empty'?'暂无项目':'正在核实 Kernel 状态';
+  const agentProfile=a&&file.data?.nodes.find(node=>node.node_id===a.id&&!node.proposedActor)?.runtime_profile;
+  const eventType=e&&file.data?.events.find(record=>record.event_id===e.id&&record.project_id===id)?.event_type;
+  const focus=a?.tasks[0];
+  const checked=snapshot.checked&&new Date(snapshot.checked).toLocaleTimeString('zh-CN',{hour12:false});
+  const status=rechecking?'正在更新项目记录…':snapshot.state==='fresh'
+    ? '项目记录已更新 · '+checked
+    : snapshot.state==='stale'?'暂时无法更新项目记录'+(checked?'，上次更新 '+checked:'')
+    : snapshot.state==='denied'?'项目不可访问，请核对权限':snapshot.state==='empty'?'暂无项目':'正在读取项目记录…';
   return <main ref={surface} className={'ceo-display-page'+(windowMode?' window-mode':'')} id="main-content" tabIndex={-1}>
     <a className="skip-link" href="#warroom-visual">跳到主要内容</a>
     <header className="warroom-route-header">
@@ -189,33 +192,65 @@ export default function DisplayPage(){
       {windowMode&&<span className="window-notice" role="note">浏览器未允许全屏，已铺满窗口</span>}
     </header>
     <output className={'ceo-display-source '+snapshot.state} role={snapshot.state==='denied'||snapshot.state==='stale'?'alert':'status'}>{status}</output>
-    <iframe id="warroom-visual" key={JSON.stringify([id,snapshot.state==='denied'])} ref={frame} title="Cyber Daddy v2 Kernel read-only display"
+    <iframe id="warroom-visual" key={JSON.stringify([id,snapshot.state==='denied'])} ref={frame} title="项目作战室画布"
       srcDoc={frameHtml()} sandbox="allow-scripts" onLoad={()=>{sendMotion();send();}} className={'ceo-display-frame'+(snapshot.agents.length<=5?' compact':'')}/>
-    <footer className="ceo-display-footer">赛博老爸 / Cyber Daddy · MIT v2.0.0　数据来自 Kernel　未知指标留空　暂停动画不影响项目执行</footer>
-    {snapshot.state==='fresh'&&<details className="ceo-display-accessible" open={showList} onToggle={ev=>setShowList(ev.currentTarget.open)}><summary>可访问记录列表 · {snapshot.tasks.length} 个工单 / {snapshot.agents.length} 个职责</summary>
-      <div><h2>职责</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'agent',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status}</button>)}</div>
+    <footer className="ceo-display-footer">赛博老爸 / Cyber Daddy · MIT v2.0.0　作战室只用于查看项目记录。暂停动画不影响项目运行。</footer>
+    {snapshot.state==='fresh'&&<details className="ceo-display-accessible" open={showList} onToggle={ev=>setShowList(ev.currentTarget.open)}><summary>查看记录列表 · {snapshot.agents.length} 位成员，{snapshot.tasks.length} 件工单</summary>
+      <div><h2>项目成员</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'agent',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status} · {x.tasks.length} 件工单</button>)}</div>
+      {!snapshot.agents.length&&<p>项目还没有登记成员</p>}
       <div><h2>工单</h2>{snapshot.tasks.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'task',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status}</button>)}</div>
-      {!snapshot.tasks.length&&<p>无正式工单</p>}
-      {snapshot.events.length>0&&<div><h2>事件</h2>{snapshot.events.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'event',id:x.id});setDetailOpen(true);}}>{x.time} · {x.type}</button>)}</div>}
+      {!snapshot.tasks.length&&<p>项目暂时没有工单</p>}
+      {snapshot.events.length>0&&<div><h2>最近动态</h2>{snapshot.events.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'event',id:x.id});setDetailOpen(true);}}>{x.time} · {x.type}</button>)}</div>}
     </details>}
-    <dialog ref={dialog} className="ceo-display-dialog" aria-label="Kernel 真实记录" onClose={()=>setDetailOpen(false)}>
+    <dialog ref={dialog} className="ceo-display-dialog" aria-label="项目记录" onClose={()=>setDetailOpen(false)}>
       <button type="button" className="ceo-display-close" onClick={()=>setDetailOpen(false)}>关闭</button>
-      <div className="record-kind">{a?'团队职责':t?'项目工单':e?'执行事件':'项目档案'}</div>
-      <h1>{a?.title||t?.title||e?.type||'Kernel 真实记录'}</h1>
-      {a&&<><p>{a.profile} · {a.status}</p><h2>绑定工单</h2>{!a.tasks.length&&<p>无正式工单</p>}
-        {a.tasks.map(x=><button key={x.id} onClick={()=>setDetail({kind:'task',id:x.id})}>{x.title} · {x.status}</button>)}</>}
-      {t&&<><p>工单编号：{t.id}</p><p>状态：{t.status}</p><p>验收：{t.accepted?'已验收':t.review||'尚未验证'}</p></>}
-      {e&&<><p>事件编号：{e.id}</p><p>时间：{e.at}</p><p>{e.title}</p></>}
-      {!a&&!t&&!e&&<><h2>职责</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>setDetail({kind:'agent',id:x.id})}>{x.title}</button>)}
+      <h1>{a?.title||t?.title||e?.type||'项目记录'}</h1>
+      {a&&<>
+        <section className="display-record-section"><h2>负责什么</h2>
+          <p>{a.title!==a.role&&<strong>{a.role} · </strong>}{a.duty}</p>
+        </section>
+        <section className="display-record-section"><h2>工单进展</h2>
+          <p>{a.tasks.length?`分到 ${a.tasks.length} 件，已验收 ${a.tasks.filter(x=>x.accepted).length} 件`:'暂未分到工单'}</p>
+          {a.tasks.length>0&&<ul className="display-record-tasks">{a.tasks.map(x=><li key={x.id}>
+            <button onClick={()=>setDetail({kind:'task',id:x.id})}><strong>{x.title}</strong><span>{x.status}</span></button>
+          </li>)}</ul>}
+        </section>
+        {focus&&<section className="display-record-section"><h2>卡在哪一步</h2>
+          <p>{!focus.accepted&&a.tasks.length>1&&<strong>{focus.title} · </strong>}{focus.accepted?'分到的工单都已验收。':focus.checkpoint}</p>
+        </section>}
+      </>}
+      {t&&<>
+        <section className="display-record-section"><h2>工单进展</h2><p>{t.status}</p></section>
+        <section className="display-record-section"><h2>验收情况</h2><p>{t.review||'暂无已核实的验收结果'}</p></section>
+        <section className="display-record-section"><h2>卡在哪一步</h2><p>{t.checkpoint}</p></section>
+      </>}
+      {e&&<section className="display-record-section"><h2>发生了什么</h2>
+        {e.title!==e.type&&<p>{e.title}</p>}
+        <p>{e.time==='—'?'时间待确认':new Date(e.at).toLocaleString('zh-CN',{hour12:false})}</p>
+      </section>}
+      {detailOpen&&!a&&!t&&!e&&<><h2>项目成员</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>setDetail({kind:'agent',id:x.id})}>{x.title} · {x.status}</button>)}
+        {!snapshot.agents.length&&<p>项目还没有登记成员</p>}
         <h2>工单</h2>{snapshot.tasks.map(x=><button key={x.id} onClick={()=>setDetail({kind:'task',id:x.id})}>{x.title} · {x.status}</button>)}
-        <h2>事件</h2>{snapshot.events.map(x=><button key={x.id} onClick={()=>setDetail({kind:'event',id:x.id})}>{x.time} · {x.type}</button>)}</>}
+        {!snapshot.tasks.length&&<p>项目暂时没有工单</p>}
+        <h2>最近动态</h2>{snapshot.events.map(x=><button key={x.id} onClick={()=>setDetail({kind:'event',id:x.id})}>{x.time} · {x.type}</button>)}
+        {!snapshot.events.length&&<p>项目暂时没有动态</p>}</>}
+      <h2 className="display-record-next">接下来可以查看</h2>
       <div className="warroom-detail-actions">
-        <NavLink to={taskLink}>查看完整项目及工单</NavLink>
-        <NavLink to={'/decisions'+base}>前往原授权入口</NavLink>
+        <NavLink to={taskLink}>{t?'打开完整工单':'打开项目和工单'}</NavLink>
+        <NavLink to={'/decisions'+base}>待我决策</NavLink>
         {managerLink?<NavLink to={managerLink}>本项目负责人对话</NavLink>:
-          <span className="muted">本项目负责人专属对话入口尚未核实；<NavLink to={'/briefing'+base}>核对项目联络</NavLink></span>}
-        <NavLink to={'/delivery'+base}>交付与证据</NavLink>
+          <span className="muted">负责人对话入口待确认。 <NavLink to={'/briefing'+base}>查看项目联络</NavLink></span>}
+        <NavLink to={'/delivery'+base}>交付成果与证据</NavLink>
       </div>
+      {detailOpen&&(agentProfile||t||e)&&<details className="display-record-technical" key={`${detail?.kind}:${detail?.id}`}>
+        <summary>技术详情</summary>
+        <p>记录来源 <code>Kernel</code></p>
+        {agentProfile&&<p>角色类型 <code>{agentProfile.slice(0,300)}</code></p>}
+        {t&&<p>工单编号 <code>{t.id}</code></p>}
+        {e&&<><p>事件编号 <code>{e.id}</code></p>
+          {eventType&&<p>事件类型 <code>{eventType.slice(0,300)}</code></p>}
+          <p>记录时间 <code>{e.at}</code></p></>}
+      </details>}
     </dialog>
   </main>
 }
