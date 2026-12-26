@@ -42,6 +42,37 @@ describe('four console entries', () => {
   });
 });
 
+describe('console navigation', () => {
+  it('connects the menu button to its navigation and returns focus on Escape', async () => {
+    renderApp('/projects/new');
+    const menu = await screen.findByRole('button', { name: '打开导航' });
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    expect(nav.id).toBeTruthy();
+    expect(menu.getAttribute('aria-controls')).toBe(nav.id);
+    fireEvent.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    const link = nav.querySelector('a')!;
+    link.focus();
+    fireEvent.keyDown(link, { key: 'Escape' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it('closes the menu when another project is selected', async () => {
+    vi.stubGlobal('fetch', (url: RequestInfo | URL) => String(url) === '/api/v1/projects'
+      ? Promise.resolve(Response.json([{ project_id: 'one', title: '甲项目', status: 'ACTIVE' }, { project_id: 'two', title: '乙项目', status: 'ACTIVE' }]))
+      : defaultFetch(url));
+    renderApp('/briefing?project=one');
+    await screen.findByRole('option', { name: '乙项目' });
+    const menu = screen.getByRole('button', { name: '打开导航' });
+    fireEvent.click(menu);
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.change(screen.getByLabelText('当前项目'), { target: { value: 'two' } });
+    await waitFor(() => expect(menu.getAttribute('aria-expanded')).toBe('false'));
+    expect((screen.getByLabelText('当前项目') as HTMLSelectElement).value).toBe('two');
+  });
+});
+
 describe('first project name', () => {
   it.each([
     ['整理风险清单。然后列出待决事项。', '整理风险清单'],

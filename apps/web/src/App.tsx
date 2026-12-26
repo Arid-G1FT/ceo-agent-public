@@ -270,10 +270,17 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
-  useEffect(() => setMenuOpen(false), [location.pathname]);
+  const navigationId = useId();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => setMenuOpen(false), [location.pathname, projectId]);
   return <>
     <a className="skip-link" href="#main-content">跳到主要内容</a>
-    <header className="topbar">
+    <header className="topbar console-topbar" onKeyDown={(event) => {
+      if (menuOpen && event.key === 'Escape' && !event.defaultPrevented) {
+        setMenuOpen(false);
+        menuButton.current?.focus();
+      }
+    }}>
       <WarroomBrand project={projectId}/>
       <div className="project-select-wrap">
         <span className="eyebrow">当前项目</span>
@@ -282,8 +289,8 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
           {projects.map((project) => <option key={project.project_id} value={project.project_id}>{project.title}</option>)}
         </select>
       </div>
-      <button className="menu-button icon-button" aria-label={menuOpen ? '关闭导航' : '打开导航'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '×' : '☰'}</button>
-      <WarroomNavigation project={projectId} pending={pendingCount} open={menuOpen}/>
+      <button ref={menuButton} aria-controls={navigationId} className="menu-button icon-button" aria-label={menuOpen ? '关闭导航' : '打开导航'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '×' : '☰'}</button>
+      <WarroomNavigation id={navigationId} project={projectId} pending={pendingCount} open={menuOpen}/>
       <div className="header-status">
         <span className={`connection ${connection}`}><span aria-hidden="true" />{connection === 'live' ? '实时连接' : connection === 'offline' ? '连接中断' : connection === 'connecting' ? '正在连接' : '等待项目'}</span>
         <span className="sync-time">{lastSync ? `同步 ${formatDate(lastSync)}` : '本地模式'}</span>

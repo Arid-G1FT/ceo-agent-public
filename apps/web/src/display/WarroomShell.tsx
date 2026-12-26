@@ -42,9 +42,9 @@ const pages=[
   ['conversation','对话','对话','M2 3h16v11H9l-5 4v-4H2zM6 7h8M6 10h5'],
   ['projects','项目目录','项目目录','M3 3h5v5H3zM3 12h5v5H3zM11 5.5h6M11 14.5h6'],
 ] as const;
-export function WarroomNavigation({project='',pending=0,open=true}:{project?:string;pending?:number;open?:boolean}){
+export function WarroomNavigation({id,project='',pending=0,open=true}:{id?:string;project?:string;pending?:number;open?:boolean}){
   const location=useLocation();
-  return <nav className={'warroom-navigation'+(!open?' warroom-nav-collapsed':'')} aria-label="主导航">
+  return <nav id={id} className={'warroom-navigation'+(!open?' warroom-nav-collapsed':'')} aria-label="主导航">
     {pages.map(([id,label,description,icon])=>{
       const path=destinations[id];
       const active=location.pathname===path||(id==='team'&&location.pathname.startsWith('/workspace/')&&![displayPath,destinations.projects].includes(location.pathname as never));
