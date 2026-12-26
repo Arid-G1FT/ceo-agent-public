@@ -115,6 +115,33 @@ describe('task execution controls', () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ provider: 'kimi' });
   });
 
+  it.each(['ids', 'embedded'])('shows the first simulated result without a reload (%s)', async source => {
+    const run = { ...attempt, provider: 'fake' };
+    const fetchMock = installMock(run, [task]);
+    const fallback = fetchMock.getMockImplementation()!;
+    let submitted = false;
+    fetchMock.mockImplementation((url, init) => {
+      if (String(url) === '/api/v1/tasks/t1/attempts' && init?.method === 'POST') {
+        submitted = true;
+        return response(run);
+      }
+      if (String(url) === '/api/v1/projects/p1/tasks' && submitted) {
+        const history = source === 'embedded' ? { attempts: [run] } : { attempt_ids: ['a1'] };
+        return response([{ ...task, ...history, status: 'UNVERIFIED' }]);
+      }
+      return fallback(url, init);
+    });
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '模拟执行' }));
+    expect(await screen.findByText('结果尚未验证。')).toBeTruthy();
+    expect(await screen.findByText('第 1 次执行')).toBeTruthy();
+    expect(screen.getByText('执行已结束')).toBeTruthy();
+    expect(screen.getByText(/本次执行已生成文件/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: '校验并附证据' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attempts/a1/evidence', expect.objectContaining({ method: 'POST' })));
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/v1/tasks/t1/attempts')).toHaveLength(1);
+  });
+
   it('binds local hash evidence to the latest attempt and artifact', async () => {
     const fetchMock = installMock();
     renderApp();

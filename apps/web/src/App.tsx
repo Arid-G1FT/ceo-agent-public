@@ -403,12 +403,16 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
   const queryClient = useQueryClient();
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>();
   const [notice, setNotice] = useState('');
-  const attemptsQuery = useQuery({ queryKey: ['attempts', task.task_id], queryFn: async () => {
-    if (task.attempts) return task.attempts;
-    const ids = task.attempt_ids || [];
-    return Promise.all(ids.map((id) => api<Attempt>(`/api/v1/attempts/${id}`)));
-  } });
-  const attempts = attemptsQuery.data || [];
+  // A task refresh may return new execution IDs after the previous list was
+  // already refetched. Embedded records are current data, not a second cache.
+  const ids = task.attempt_ids ?? [];
+  const attemptsQuery = useQuery({
+    queryKey: ['attempts', task.task_id, ids],
+    queryFn: () => Promise.all(ids.map((id) => api<Attempt>(`/api/v1/attempts/${id}`))),
+    enabled: !task.attempts,
+  });
+  const attempts = task.attempts ?? attemptsQuery.data ?? [];
+  const historyReady = !!task.attempts || attemptsQuery.isSuccess;
   const attempt = attempts.find((item) => item.attempt_id === selectedAttemptId) || attempts.at(-1);
   const latestArtifact = attempt?.artifact_ids?.at(-1);
   const refresh = async () => {
@@ -454,12 +458,12 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
   // An existing host work order remains team-managed even when viewing an older attempt.
   const teamManaged = project?.metadata?.execution_mode === 'host' || attempts.some(item => item.provider === 'host');
   const paused = project?.status === 'PAUSED';
-  const canRun = project && !paused && !teamManaged && attemptsQuery.isSuccess && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
+  const canRun = project && !paused && !teamManaged && historyReady && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
   const nextStep = () => {
     if (task.status === 'CANCELLED') return '工单已取消，当前没有需要你执行的操作。';
     if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
     if (paused) return '项目已暂停。请联系项目负责人确认何时恢复。';
-    if (!project || !attemptsQuery.isSuccess) return '请先核实项目和执行记录，再决定下一步。';
+    if (!project || !historyReady) return '请先核实项目和执行记录，再决定下一步。';
     if (teamManaged) {
       const latest = attempts.at(-1);
       if (latest?.status === 'RUNNING') return '团队已接单。请在原工作对话中查看执行进展。';
@@ -490,7 +494,7 @@ function TaskInspector({ task, project }: { task: Task; project?: Project }) {
     </section>
     {task.status === 'UNVERIFIED' && <div className="inline-alert warning">结果尚未验证。</div>}
     <section aria-label="本次执行" className="record-run">
-      {attemptsQuery.isPending || attemptsQuery.isError ? <StatePanel loading={attemptsQuery.isPending} error={attemptsQuery.error} onRetry={() => void attemptsQuery.refetch()} /> : attempt && <>
+      {!historyReady ? <StatePanel loading={attemptsQuery.isPending} error={attemptsQuery.error} onRetry={() => void attemptsQuery.refetch()} /> : attempt && <>
         <div className="record-run-heading">
           <h3>第 {attempt.execution_round_seq} 次执行</h3>
           <Status value={attempt.status} label={attempt.status === 'COMPLETED' ? '执行已结束' : undefined} />
