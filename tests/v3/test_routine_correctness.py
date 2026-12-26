@@ -154,6 +154,21 @@ def test_manual_trigger_scope_is_the_schedule_even_for_one_routine(offline_routi
         assert len(Store().list(table)) == 2
 
 
+def test_long_manual_id_is_preserved_without_growing_the_index_key(offline_routine_client):
+    _, _, schedule = routine_schedule(offline_routine_client)
+    common = '每日例行报表/' * 240
+    runs = []
+    for suffix in ('morning', 'evening'):
+        token = common + suffix
+        run = r.execute_schedule(schedule['schedule_id'], manual_run_id=token)
+        assert run['manual_run_id'] == token
+        assert len(run['dedupe_key'].encode('utf-8')) <= 128
+        assert r.execute_schedule(schedule['schedule_id'], manual_run_id=token)['run_id'] == run['run_id']
+        runs.append(run['run_id'])
+    assert len(set(runs)) == 2
+    assert len(Store().list('artifacts')) == 2
+
+
 def test_concurrent_manual_retries_have_one_report(offline_routine_client):
     _, _, schedule = routine_schedule(offline_routine_client)
     barrier = threading.Barrier(2)

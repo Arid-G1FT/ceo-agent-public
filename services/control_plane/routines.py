@@ -227,7 +227,12 @@ def _execute_schedule(db, schedule_id, scheduled_at=None, manual_run_id=None, *,
     if not schedule["enabled"] and not manual_run_id:
         raise HTTPException(409, "schedule is disabled")
     timestamp = (parse_time(scheduled_at) if scheduled_at else now()).astimezone(timezone.utc)
-    dedupe = f"manual-run:{schedule_id}:{manual_run_id}" if manual_run_id else f"{schedule_id}:{timestamp.isoformat()}"
+    if manual_run_id:
+        # Bound the indexed key independently of the caller's original ID.
+        marker = hashlib.sha256(str(manual_run_id).encode("utf-8")).hexdigest()
+        dedupe = f"manual-run:{schedule_id}:{marker}"
+    else:
+        dedupe = f"{schedule_id}:{timestamp.isoformat()}"
     existing = db.list("schedule_runs", "dedupe_key", dedupe)
     if not existing and manual_run_id:
         # Old manual keys were global. Reuse the original receipt only for
