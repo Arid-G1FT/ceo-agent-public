@@ -186,9 +186,12 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[]) 
     }
   }
   function motion(e: EventRecord, t: Ticket, cursor: number): DisplayEvent['motion'] {
+    return file.project.status === 'PAUSED' ? undefined : verifiedStage(e,t,cursor);
+  }
+  function verifiedStage(e: EventRecord, t: Ticket, cursor: number): DisplayEvent['motion'] {
     const run = t.currentRun, order = t.order, board = file.draft?.board;
     const trail = board?.receipt_trail;
-    if (file.draft?.revoked || !['ACTIVE','COMPLETED'].includes(file.project.status)
+    if (file.draft?.revoked || !['ACTIVE','COMPLETED','PAUSED'].includes(file.project.status)
         || (file.project.engineering && !board)) return;
     if (board && (!order || board.project_status !== file.project.status || file.draft?.project_id !== pid
       || order.task_id !== t.task_id || (order.attempt_id ?? undefined) !== run?.attempt_id)) return;
@@ -263,7 +266,7 @@ function projectEvents(file: FileData, visible: Ticket[], tasks: DisplayTask[]) 
     for (const e of history) {
       if (e.event_type !== 'HOST_REVIEW_SUBMITTED' || e.payload.accepted !== false) continue;
       const t = eventTask(e), cursor = observed(e);
-      if (t && !t.order && boundNode(e,t) && cursor && motion(e,t,cursor) === 'review') notPassed.add(t.task_id);
+      if (t && !t.order && boundNode(e,t) && cursor && verifiedStage(e,t,cursor) === 'review') notPassed.add(t.task_id);
     }
   }
   const events = history.slice(0,100).map(e => {

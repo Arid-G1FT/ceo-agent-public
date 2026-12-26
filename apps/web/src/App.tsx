@@ -337,6 +337,8 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   });
   const selectTask = (id: string) => { const next = new URLSearchParams(params); next.set('project', projectId); next.set('task', id); setParams(next); };
   if (!projectId) return <EmptyProject />;
+  const teamManaged = project?.metadata?.execution_mode === 'host';
+  const paused = project?.status === 'PAUSED';
   const readyCount = tasks.filter(task => task.status === 'READY').length;
   const pendingCount = decisions.filter(decision => pendingDecision(decision, projectId)).length;
   return <div className="page briefing-page task-reading">
@@ -347,7 +349,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
           <button className="button secondary" disabled={plan.isPending} onClick={() => plan.mutate(false)}>{plan.isPending ? '正在规划…' : '生成最小计划'}</button>
           <button className="button primary" disabled={plan.isPending} onClick={() => plan.mutate(true)}>{plan.isPending ? '正在规划…' : '生成多角色计划'}</button>
         </>}
-        {readyCount > 0 && <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />}
+        {project && !teamManaged && !paused && readyCount > 0 && <ConfirmKimi key={projectId} label="并行执行就绪任务" impact={`当前有 ${readyCount} 张工单显示就绪。服务按收到请求时的状态选择工单，并把内容发送给 Kimi。${kimiTaskScope}`} disabled={executeReady.isPending} pending={executeReady.isPending} run={() => executeReady.mutate()} />}
       </div>
     } />
     <section className="metric-strip" aria-label="项目概览">
@@ -371,7 +373,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
       </section>
       <section className="panel inspector-panel" aria-labelledby="inspector-heading">
         <div className="panel-heading"><h2 id="inspector-heading">{selectedTask?.title || '工单详情'}</h2>{selectedTask && <Status value={selectedTask.status} />}</div>
-        {selectedTask ? <TaskInspector key={selectedTask.task_id} task={selectedTask} /> : <div className="state-panel"><strong>选择一张工单查看进度</strong></div>}
+        {selectedTask ? <TaskInspector key={selectedTask.task_id} task={selectedTask} project={project} /> : <div className="state-panel"><strong>选择一张工单查看进度</strong></div>}
       </section>
     </div>
     {(localCodexContact(project?.metadata?.workflow_contact) || localCodexContact(selectedTask?.workflow_contact)) && <section className="record-extra" aria-label="项目联络">
@@ -397,7 +399,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   </div>;
 }
 
-function TaskInspector({ task }: { task: Task }) {
+function TaskInspector({ task, project }: { task: Task; project?: Project }) {
   const queryClient = useQueryClient();
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>();
   const [notice, setNotice] = useState('');
@@ -449,10 +451,22 @@ function TaskInspector({ task }: { task: Task }) {
   const hasEvidence = Boolean(attempt?.evidence_ids?.length);
   const hasRuns = Boolean(attempts.length || task.attempt_ids?.length);
   const projectParam = new URLSearchParams({ project: task.project_id });
-  const canRun = !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
+  // An existing host work order remains team-managed even when viewing an older attempt.
+  const teamManaged = project?.metadata?.execution_mode === 'host' || attempts.some(item => item.provider === 'host');
+  const paused = project?.status === 'PAUSED';
+  const canRun = project && !paused && !teamManaged && attemptsQuery.isSuccess && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
   const nextStep = () => {
     if (task.status === 'CANCELLED') return '工单已取消，当前没有需要你执行的操作。';
     if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
+    if (paused) return '项目已暂停。请联系项目负责人确认何时恢复。';
+    if (teamManaged) {
+      const latest = attempts.at(-1);
+      if (latest?.status === 'RUNNING') return '团队已接单。请在原工作对话中查看执行进展。';
+      if (latest?.status === 'SUBMITTED' && !latest.review_id) return '成果已提交。请在原工作对话中跟进复核结果。';
+      if (task.status === 'BLOCKED') return '工单暂时无法推进。请在原工作对话中核对原因。';
+      return latest ? '请在原工作对话中核对最新记录。如需修改，由团队重新接单。' : '请回到原工作对话，等待团队接单。';
+    }
+    if (!project || !attemptsQuery.isSuccess) return '请先核实项目和执行记录，再决定下一步。';
     if (task.status === 'BLOCKED') return attempt?.status === 'SUSPENDED'
       ? '执行已暂停，等你处理审批请求后才能继续。'
       : '工单暂时无法推进。请查看前置工单或联系项目负责人。';

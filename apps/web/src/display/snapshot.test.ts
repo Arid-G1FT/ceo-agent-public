@@ -279,6 +279,14 @@ it('distinguishes an unsuccessful independent review from a submission still awa
   expect(projectDisplay(file).tasks[0].status).toBe('复核未通过');
 });
 
+it('keeps a verified review visible when the project is paused without playing animations', () => {
+  const file = unsuccessfulReview();
+  file.project.status = 'PAUSED';
+  const snapshot = projectDisplay(file);
+  expect(snapshot.tasks[0]).toMatchObject({status:'复核未通过',active:false,accepted:false});
+  expect(snapshot.events.every(e => !e.motion)).toBe(true);
+});
+
 it('does not infer a review outcome from incomplete, ambiguous or mismatched evidence', () => {
   for (const change of [
     (f:FileData) => { f.events[0].payload.review_id='old'; },

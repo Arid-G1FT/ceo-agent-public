@@ -27,10 +27,10 @@ function response(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
 }
 
-function installMock(currentAttempt: typeof attempt & { session_id?: string } = attempt, currentTasks: unknown[] | null = null) {
+function installMock(currentAttempt: typeof attempt & { session_id?: string } = attempt, currentTasks: unknown[] | null = null, activeProject: typeof project & {metadata?:object} = project) {
   const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
-    if (url === '/api/v1/projects') return response([project]);
+    if (url === '/api/v1/projects') return response([activeProject]);
     if (url === '/api/v1/projects/p1/tasks') return response(currentTasks ?? [{ ...task, attempt_ids: ['a1'] }]);
     if (url === '/api/v1/attempts/a1') return response(currentAttempt);
     if (url === '/api/v1/provider/status') return response({ provider: 'Kimi Code CLI', mode: 'real' });
@@ -56,6 +56,23 @@ describe('task execution controls', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/p1/plan', expect.objectContaining({ method: 'POST' })));
     const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/v1/projects/p1/plan');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ complex: true });
+  });
+
+  it('guides a team-managed submission back to the original conversation without offering local reruns', async () => {
+    const run = { ...attempt, status:'SUBMITTED', provider:'host', review_id:'r1' };
+    installMock(run, [{ ...task, status:'UNVERIFIED', attempt_ids:['a1'] }]);
+    renderApp();
+    await screen.findByText(/第 1 次执行/);
+    expect(screen.queryAllByText(/再次模拟执行|用 Kimi 重新执行/)).toHaveLength(0);
+    expect(screen.getByText(/原工作对话.*重新接单/)).toBeTruthy();
+  });
+
+  it('does not offer individual or batch Kimi execution before a managed order is claimed', async () => {
+    installMock(attempt, [task], { ...project, metadata:{execution_mode:'host'} });
+    renderApp();
+    await screen.findByText('接下来做什么');
+    expect(screen.queryAllByText(/并行执行就绪任务|Kimi 真实执行|模拟执行/)).toHaveLength(0);
+    expect(screen.getByText(/原工作对话.*接单/)).toBeTruthy();
   });
 
   it('submits a real provider selection to the backend', async () => {
