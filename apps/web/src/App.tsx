@@ -538,16 +538,19 @@ function TaskInspector({ task, project, prerequisite }: { task: Task; project?: 
     if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
     if (paused) return '项目已暂停。请联系项目负责人确认何时恢复。';
     if (!project || !historyReady) return '请先核实项目和执行记录，再决定下一步。';
+    const latest = attempts.at(-1);
+    if (teamManaged && latest?.status === 'RUNNING') return '团队已接单。请在原工作对话中查看执行进展。';
+    if (teamManaged && latest?.status === 'SUBMITTED' && !latest.review_id) return '成果已提交。请在原工作对话中跟进复核结果。';
+    const contact = teamManaged ? '请回到原工作对话联系项目负责人' : '请联系项目负责人';
+    if (prerequisite === 'cancelled') return `前置工单已取消，${contact}调整计划。`;
+    if (prerequisite === 'missing') return `找不到前置工单，${contact}核对。`;
+    if (prerequisite === 'waiting') return teamManaged
+      ? '等前置工单全部完成后，请回到原工作对话跟进接单。'
+      : '等前置工单全部完成后，就可以执行这张工单。';
     if (teamManaged) {
-      const latest = attempts.at(-1);
-      if (latest?.status === 'RUNNING') return '团队已接单。请在原工作对话中查看执行进展。';
-      if (latest?.status === 'SUBMITTED' && !latest.review_id) return '成果已提交。请在原工作对话中跟进复核结果。';
       if (task.status === 'BLOCKED') return '工单暂时无法推进。请在原工作对话中核对原因。';
       return latest ? '请在原工作对话中核对最新记录。如需修改，由团队重新接单。' : '请回到原工作对话，等待团队接单。';
     }
-    if (prerequisite === 'cancelled') return '前置工单已取消，请联系项目负责人调整计划。';
-    if (prerequisite === 'missing') return '找不到前置工单，请刷新项目或联系项目负责人核对。';
-    if (prerequisite === 'waiting') return '等前置工单全部完成后，就可以执行这张工单。';
     if (task.status === 'BLOCKED') return attempt?.status === 'SUSPENDED'
       ? '执行已暂停，等你处理审批请求后才能继续。'
       : '工单暂时无法推进。请查看前置工单或联系项目负责人。';

@@ -115,6 +115,21 @@ describe('task execution controls', () => {
     expect(screen.getByText(/原工作对话.*重新接单/)).toBeTruthy();
   });
 
+  it.each([
+    ['CANCELLED', /前置工单已取消/],
+    ['READY', /等前置工单全部完成后/],
+  ] as const)('routes managed dependencies to the original conversation (%s)', async (status, reason) => {
+    installMock(attempt, [
+      { ...task, task_id: 't2', title: '汇总', dependencies: ['t1'] },
+      { ...task, status },
+    ], { ...project, metadata: { execution_mode: 'host' } });
+    renderApp();
+    const instruction = await screen.findByText(reason);
+    expect(instruction.textContent).toContain('原工作对话');
+    expect(screen.queryByText(/等待团队接单/)).toBeNull();
+    expect(screen.queryAllByText(/并行执行就绪任务|Kimi 真实执行|模拟执行/)).toHaveLength(0);
+  });
+
   it('does not offer individual or batch Kimi execution before a managed order is claimed', async () => {
     installMock(attempt, [task], { ...project, metadata:{execution_mode:'host'} });
     renderApp();
