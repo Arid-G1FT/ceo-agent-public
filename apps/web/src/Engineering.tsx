@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, errorMessage } from './api';
 import type { EventRecord, Project } from './api';
-import { available as validFocus, type Focus } from './directory/model';
+import { available as validFocus, directoryPath, token, validBoard, type Focus } from './directory/model';
 import { Unavailable, useOnline } from './directory/State';
 import { ProjectBrief } from './ProjectBrief';
-import { nativeFailureLabel, OrderBoard, type Board, type Communication } from './OrderBoard';
+import { nativeFailureLabel, OrderBoard, type AnswerReceipt, type Board, type Communication } from './OrderBoard';
 import { TeamIteration, type Iteration } from './TeamIteration';
 import { StaffingPanel, type Staffing, type Profile } from './StaffingPanel';
 
@@ -555,6 +555,7 @@ export function Engineering({ project, brief, focus }: { project: Project; brief
   });
   const [edit, setEdit] = useState<{ text: string; version: number } | null>(null);
   const [revokedProject, setRevokedProject] = useState<string>();
+  const [answered, setAnswered] = useState<AnswerReceipt>();
   const [ended, setEnded] = useState<string | null>();
   const windowValid = useValidWindow(data?.unlocked_until) && isFetchedAfterMount && !error &&
     data?.unlocked_until !== ended && (!data?.communication || data.communication === 'VERIFIED');
@@ -589,11 +590,29 @@ export function Engineering({ project, brief, focus }: { project: Project; brief
   };
   const orderBoard=data.board && <OrderBoard key={url + '/' + (data.communication && windowValid ? data.unlocked_until : '')}
       data={data.board} focus={focus} url={url} unlocked={!!data.unlocked && windowValid} readOnly={revoked}
-      unlockedUntil={data.unlocked_until} communication={data.communication} onEnded={endSession}
+      unlockedUntil={data.unlocked_until} communication={data.communication} onEnded={endSession} onAnswered={setAnswered}
       disconnected={!!data.native && !['CONNECTED', 'BUSY'].includes(data.native.status)}
       headers={windowHeaders} available={!!data.owner_available} refresh={() => query.invalidateQueries({ queryKey: key })} />;
   if (focus) {
-    if (!online || !isFetchedAfterMount || error || revoked || focus.project!==project.project_id || !validFocus(data,focus)) return <Unavailable />;
+    if (!online || !isFetchedAfterMount || error || revoked || focus.project!==project.project_id) return <Unavailable />;
+    // An answer leaves the inbox. Confirm only this visit's write against the refreshed, unlocked board.
+    if (focus.kind === 'message' && answered) {
+      if (focus.id !== answered.id || !windowValid || !data.unlocked || answered.windowUntil !== data.unlocked_until ||
+          !validBoard(data, focus.project) || focus.round !== token(data)) return <Unavailable />;
+      const rows = data.board!.messages.filter(m => m.id === answered.id);
+      const row = rows[0];
+      if (rows.length === 1 && row.target === 'OWNER' && row.sender === answered.sender &&
+          (row.task_id ?? undefined) === answered.taskId && row.answer_at === answered.answeredAt &&
+          (row.status === 'ANSWERED' || row.status === 'CLOSED')) {
+        return <section className="panel engineering" aria-label="答复结果">
+          <h1>{project.title}</h1>
+          <p role="status">{row.status === 'CLOSED' ? '提问人已确认，本次问答已结束。' : '答复已记录，等待提问人确认。'}</p>
+          <Link to={directoryPath}>返回跨项目目录</Link>
+        </section>;
+      }
+      return isFetching ? <p role="status">正在核对答复记录…</p> : <Unavailable />;
+    }
+    if (!validFocus(data,focus)) return <Unavailable />;
     return <section className="panel engineering" aria-label="目录原项"><h1>{project.title}</h1><p>项目 {project.project_id} · {focus.kind==='role' ? data.board!.roles[focus.id] : focus.id}</p>
       {focus.kind==='approval' ? <ScopeReview key={focus.id} approval={data.approval} available={!!data.owner_available} url={url} refresh={()=>query.invalidateQueries({queryKey:key})}/> : orderBoard}</section>;
   }

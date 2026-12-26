@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project } from '../api';
 import { DirectoryPage } from './DirectoryPage';
+import { Engineering } from '../Engineering';
 
 const project: Project = { project_id: 'project-internal', title: '排版计划', goal: '改进标题与段落的排版', status: 'DRAFT' };
 const engineering: Project = { ...project, metadata: { engineering: {} } };
@@ -128,3 +129,48 @@ it('names machine files for readers and preserves true names and review outcomes
   expect(screen.getByText(/未经人工抽验/)).toBeTruthy();
   for (const value of ['g1.json', 'g2.json', 'REJECTED', 'NEW_REVIEW_STATE']) expectCollapsed(value);
 });
+
+it.each(['answer', 'general question', 'closed', 'mismatched reply', 'other record', 'stale read', 'stale window', 'stale round', 'revoked', 'conflict'])(
+  'requires this window’s successful answer and the matching refreshed record (%s)', async variant => {
+    const original = variant === 'general question' ? {...board.board.messages[0], task_id:null} : board.board.messages[0];
+    const answer = '保留校样';
+    const stamp = new Date().toISOString();
+    const expiry = new Date(Date.now() + 60000).toISOString();
+    const receipt = { ...original, status: 'ANSWERED', answer, answer_at: stamp };
+    const posted: string[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (init.method === 'POST') {
+        posted.push(path);
+        expect(JSON.parse(String(init.body))).toMatchObject({action:'answer', message_id:original.id, text:answer});
+        if (variant === 'conflict') return Response.json({detail:'changed'}, {status:409});
+        return Response.json(variant === 'mismatched reply' ? {...receipt, answer:'别的答复'} : receipt);
+      }
+      const sent = posted.length > 0;
+      const row = sent && variant !== 'stale read' ? {...receipt, status:variant === 'closed' ? 'CLOSED' : 'ANSWERED',
+        answer_at:variant === 'other record' ? 'different' : stamp} : original;
+      return Response.json({...board, version:sent && variant === 'stale round' ? 4 : 3,
+        revoked:sent && variant === 'revoked', unlocked:true, communication:'VERIFIED',
+        unlocked_until:sent && variant === 'stale window' ? new Date(Date.now()+120000).toISOString() : expiry,
+        board:{...board.board, messages:[row]}});
+    });
+    const client = new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
+    const focus = {kind:'message', project:project.project_id, id:original.id, round:'[null,3]'};
+    render(<QueryClientProvider client={client}><MemoryRouter>
+      <Engineering project={engineering} focus={focus} />
+    </MemoryRouter></QueryClientProvider>);
+    fireEvent.change(await screen.findByLabelText('答复 ' + original.text), {target:{value:answer}});
+    fireEvent.click(screen.getByRole('button', {name:'提交答复'}));
+    if (variant === 'answer' || variant === 'general question' || variant === 'closed') {
+      const status = variant === 'closed' ? /提问人已确认/ : /答复已记录，等待提问人确认/;
+      expect(await screen.findByText(status)).toBeTruthy();
+      expect(screen.queryByText(/无法确认这是/)).toBeNull();
+    } else {
+      expect(await screen.findByText(/无法确认这是/)).toBeTruthy();
+      expect(screen.queryByText(/答复已记录|提问人已确认/)).toBeNull();
+    }
+    expect(posted).toEqual(['/api/v1/workbench/projects/project-internal/messages']);
+    expect(screen.queryByRole('button', {name:'提交答复'})).toBeNull();
+    expect(screen.getByRole('link', {name:'返回跨项目目录'}).getAttribute('href')).toBe('/workspace/directory');
+    expect(screen.queryByText(/不可在项目目录公开的原问题|保留校样/)).toBeNull();
+  },
+);

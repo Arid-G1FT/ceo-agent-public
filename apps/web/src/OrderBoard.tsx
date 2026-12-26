@@ -12,7 +12,10 @@ type Order = {
 };
 type Message = {
   id: string; sender: string; target: string; status: string;
-  task_id?: string; text?: string; answer?: string; answer_at?: string;
+  task_id?: string | null; text?: string; answer?: string; answer_at?: string;
+};
+export type AnswerReceipt = {
+  id: string; sender: string; taskId?: string; answeredAt: string; windowUntil: string;
 };
 export type Communication = 'VERIFIED' | 'RECOVERY_REQUIRED' | 'UNAVAILABLE';
 export type Board = {
@@ -60,8 +63,9 @@ export function nativeFailureLabel(code?: string | null) {
 }
 
 export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil, available, headers, refresh,
-  communication, onEnded, focus, disconnected = false, readOnly = false }: {
+  communication, onEnded, onAnswered, focus, disconnected = false, readOnly = false }: {
   focus?: Focus;
+  onAnswered?: (receipt: AnswerReceipt) => void;
   disconnected?: boolean; readOnly?: boolean; communication?: Communication; onEnded: () => void;
   data: Board; url: string; unlocked: boolean; unlockedUntil?: string | null;
   available: boolean; headers: Record<string,string>; refresh: () => Promise<void>;
@@ -76,9 +80,16 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
       const key = pending.current.get(id) || crypto.randomUUID();
       pending.current.set(id, key);
       const session = body.action === 'unlock' || body.action === 'lock';
-      await api(url + (session ? '/' + body.action : '/messages'), {method:'POST', headers,
+      const result = await api<Message | undefined>(url + (session ? '/' + body.action : '/messages'), {method:'POST', headers,
         body: JSON.stringify(session ? {} : {...body, key})});
       pending.current.delete(id);
+      if (body.action === 'answer' && focus?.kind === 'message' && focus.id === body.message_id &&
+          unlockedUntil && result?.id === focus.id && result.status === 'ANSWERED' && result.target === 'OWNER' &&
+          (result.task_id ?? undefined) === body.task_id && result.answer === body.text && result.answer_at &&
+          data.messages.some(m => m.id === focus.id && m.sender === result.sender && m.target === 'OWNER')) {
+        onAnswered?.({id: result.id, sender: result.sender, taskId: body.task_id,
+          answeredAt: result.answer_at, windowUntil: unlockedUntil});
+      }
     },
     onMutate: () => setNotice(''),
     onSuccess: (_, body) => {
@@ -173,7 +184,7 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
         </form>}
       {unlocked && notice && <p role="status">{notice}</p>}
       {unlocked && <ol>{[...messages].sort((a, b) => messagePriority(a) - messagePriority(b)).map(m => {
-        const ref = {message_id: m.id, task_id: m.task_id};
+        const ref = {message_id: m.id, task_id: m.task_id ?? undefined};
         return <li key={m.id}>
           <strong>{data.roles[m.sender]} → {data.roles[m.target]} · {messageState[m.status]}</strong>
           <p>{m.text}</p>{m.answer && <p>答复　{m.answer}</p>}

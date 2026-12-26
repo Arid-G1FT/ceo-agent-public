@@ -39,8 +39,12 @@ try {
   const ans=page.getByRole('textbox',{name:/First private question/});
   await ans.fill('Bound answer');
   await page.getByRole('button',{name:'提交答复'}).dblclick({timeout:4000}).catch(()=>{});
-  await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
+  await expect(page.getByText(/答复已记录，等待提问人确认/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'提交答复'})).toHaveCount(0);
+  await expect(page.getByRole('link',{name:'返回跨项目目录'})).toHaveAttribute('href', listing);
+  await expect(page.getByText(/无法确认这是本项目本轮/)).toHaveCount(0);
   await page.reload(); await expect(page.getByText(/无法确认这是本项目本轮/)).toBeVisible();
+  await expect(page.getByText(/答复已记录/)).toHaveCount(0);
   await inbox(); await expect(row(f.a).getByText(/本轮未查到/)).toBeVisible();
   await expect(row(f.b).getByRole('link',{name:/答复原问题/})).toBeVisible();
   await page.getByRole('link',{name:'交付证据',exact:true}).click();
