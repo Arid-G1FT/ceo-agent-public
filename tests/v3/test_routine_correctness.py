@@ -1,6 +1,7 @@
 """V3 scope: real deterministic scheduler policies; no external delivery."""
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
+import json
 import threading
 import os
 from pathlib import Path
@@ -9,7 +10,19 @@ import pytest
 
 from services.control_plane import routines as r
 from services.control_plane.store import Store
+from services.coordinator import api as coordinator_api
 from tests.test_wp06_wp09_domains import client, routine_schedule
+
+
+@pytest.fixture
+def offline_routine_client(monkeypatch, request):
+    monkeypatch.setenv('CEO_AGENT_DB_BACKEND', 'sqlite')
+    monkeypatch.delenv('CEO_AGENT_DB_EXISTING_ONLY', raising=False)
+    monkeypatch.delenv('CEO_AGENT_OWNER_RETURN_RECEIPTS', raising=False)
+    monkeypatch.delenv('CEO_AGENT_AUTH_REQUIRED', raising=False)
+    monkeypatch.setattr(r, 'run_due_schedules', lambda: [])
+    monkeypatch.setattr(coordinator_api, 'run_due_triggers', lambda: [])
+    return request.getfixturevalue('client')
 
 
 @pytest.mark.parametrize('cron,start,expected', [
@@ -51,6 +64,110 @@ def test_schedule_utc_alias_cannot_generate_duplicate_report(client):
     two = r.execute_schedule(schedule['schedule_id'], '2026-11-18T00:17:00Z')
     assert one['run_id'] == two['run_id']
     assert len(Store().list('artifacts')) == 1
+
+
+@pytest.mark.parametrize('legacy_key', [False, True], ids=['current', 'legacy'])
+def test_manual_run_id_is_idempotent_per_schedule(offline_routine_client, legacy_key):
+    first_project, first_routine, first_schedule = routine_schedule(offline_routine_client)
+    second_project, second_routine, second_schedule = routine_schedule(offline_routine_client)
+    assert first_project['project_id'] != second_project['project_id']
+    assert first_schedule['schedule_id'] != second_schedule['schedule_id']
+
+    manual_run_id = 'daily-report'
+    db = Store()
+    first_run = r.execute_schedule(first_schedule['schedule_id'], manual_run_id=manual_run_id)
+    if legacy_key:
+        db.update('schedule_runs', first_run['run_id'], {'dedupe_key': f'manual:{manual_run_id}'})
+    second_run = r.execute_schedule(second_schedule['schedule_id'], manual_run_id=manual_run_id)
+    first_retry = r.execute_schedule(first_schedule['schedule_id'], manual_run_id=manual_run_id)
+    second_retry = r.execute_schedule(second_schedule['schedule_id'], manual_run_id=manual_run_id)
+
+    for project, routine, schedule, run, retry in (
+        (first_project, first_routine, first_schedule, first_run, first_retry),
+        (second_project, second_routine, second_schedule, second_run, second_retry),
+    ):
+        project_id = project['project_id']
+        schedule_id = schedule['schedule_id']
+        assert run['project_id'] == project_id
+        assert run['routine_id'] == routine['routine_id']
+        assert run['schedule_id'] == schedule_id
+        assert run['status'] == 'SUCCEEDED'
+        assert run['manual_run_id'] == manual_run_id
+
+        for field in ('project_id', 'schedule_id', 'run_id', 'artifact_id', 'notification_id', 'outbox_id'):
+            assert retry[field] == run[field]
+
+        saved_run, = db.list('schedule_runs', 'project_id', project_id)
+        artifact, = db.list('artifacts', 'project_id', project_id)
+        notification, = db.list('notifications', 'project_id', project_id)
+        outbox, = db.list('outbox', 'project_id', project_id)
+        assert saved_run['run_id'] == run['run_id']
+        assert artifact['artifact_id'] == run['artifact_id']
+        assert artifact['attempt_id'] == f"routine:{run['run_id']}"
+        report_path = Path(os.environ['CEO_AGENT_ARTIFACTS']) / f"{artifact['artifact_id']}.json"
+        assert json.loads(report_path.read_text(encoding='utf-8'))['project_id'] == project_id
+        assert notification['notification_id'] == run['notification_id']
+        assert notification['source_ref'] == run['run_id']
+        assert outbox['outbox_id'] == run['outbox_id']
+        assert outbox['notification_id'] == notification['notification_id']
+
+        report_events = [event for event in db.events(project_id)['items']
+                         if event['event_type'] == 'REPORT_GENERATED']
+        report_event, = report_events
+        assert report_event['project_id'] == project_id
+        assert report_event['payload']['run_id'] == run['run_id']
+        assert report_event['payload']['artifact_id'] == artifact['artifact_id']
+        assert report_event['payload']['outbox_id'] == outbox['outbox_id']
+
+    for table in ('schedule_runs', 'artifacts', 'notifications', 'outbox'):
+        assert len(db.list(table)) == 2
+    assert len(list(Path(os.environ['CEO_AGENT_ARTIFACTS']).glob('*.json'))) == 2
+
+
+def test_manual_trigger_scope_is_the_schedule_even_for_one_routine(offline_routine_client):
+    api = offline_routine_client
+    _, routine, first = routine_schedule(api)
+    routine_url = f"/api/v1/routines/{routine['routine_id']}"
+    response = api.post(f'{routine_url}/schedules', json={
+        'cron': '15 12 * * *', 'timezone': 'UTC', 'enabled': True,
+        'catch_up_policy': 'run_once', 'quiet_hours': {'enabled': False},
+    })
+    assert response.status_code == 201, response.text
+    second = response.json()
+    assert first['schedule_id'] != second['schedule_id']
+    payload = {'manual_run_id': 'report:today'}
+
+    def trigger(url):
+        response = api.post(url, json=payload)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    one = trigger(f"/api/v1/schedules/{first['schedule_id']}/trigger")
+    two = trigger(f'{routine_url}/run')
+    assert one['schedule_id'] == first['schedule_id']
+    assert two['schedule_id'] == second['schedule_id']
+    assert one['run_id'] != two['run_id']
+    assert trigger(f"/api/v1/schedules/{second['schedule_id']}/trigger") == two
+    assert trigger(f"/api/v1/schedules/{first['schedule_id']}/trigger") == one
+    assert trigger(f'{routine_url}/run') == two
+    for table in ('schedule_runs', 'artifacts', 'notifications', 'outbox'):
+        assert len(Store().list(table)) == 2
+
+
+def test_concurrent_manual_retries_have_one_report(offline_routine_client):
+    _, _, schedule = routine_schedule(offline_routine_client)
+    barrier = threading.Barrier(2)
+
+    def retry(_):
+        barrier.wait(timeout=10)
+        return r.execute_schedule(schedule['schedule_id'], manual_run_id='daily-report')
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(retry, range(2))
+    assert first['run_id'] == second['run_id']
+    for table in ('schedule_runs', 'artifacts', 'notifications', 'outbox'):
+        assert len(Store().list(table)) == 1
+    assert len(list(Path(os.environ['CEO_AGENT_ARTIFACTS']).glob('*.json'))) == 1
 
 
 def test_interrupted_outbox_becomes_unknown_without_resend(client, monkeypatch):
