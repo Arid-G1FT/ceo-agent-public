@@ -22,11 +22,7 @@ function Header() {
   const count = pending(file).length + Number(scopePending(file)) + pendingMessages(file);
   return <header className="ds-header">
     <button className="ds-brand" onClick={() => visit('home')}>
-      <svg viewBox="0 0 30 30" aria-hidden="true" shapeRendering="crispEdges">
-        <path fill="currentColor" d="M2 7h4V3h18v4h4v16h-4v4H6v-4H2z"/>
-        <path fill="#25324b" d="M6 10h18v10H6z"/><path fill="#ffdf94" d="M9 12h4v5H9zm9 0h3v5h-3z"/>
-        <path fill="#f09b40" d="M6 23h18v4H6z"/>
-      </svg><strong>CEO Agent</strong>
+      <strong>{file.project.title}</strong>
     </button>
     <nav aria-label="工作台导航">
       {pages.map(([p, icon, label]) => <button key={p} aria-current={page === p ? 'page' : undefined} onClick={() => visit(p)}>

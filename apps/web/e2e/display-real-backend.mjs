@@ -16,20 +16,19 @@ try {
   page.on('response',r=>{if(r.url().includes('/api/'))console.log(r.status(),new URL(r.url()).pathname);});
   await page.goto(url+'/workspace/display?project='+project);
   const frame=page.frameLocator('iframe');
-  try {await frame.locator('#host-spider #cards .nm b').getByText('Browser acceptance worker',{exact:true}).waitFor({timeout:8000});} catch(e) {
+  try {await expect(frame.locator('#host-spider #cards .nm b')).toHaveText('Browser acceptance worker',{timeout:8000});} catch(e) {
     console.log('UI', (await page.locator('body').innerText()).slice(0,500));
     await page.screenshot({path:'evidence/display-real-backend-error.png'});console.log('iframes',page.frames().map(f=>f.url()));
     console.log('frame body',await page.frames()[1]?.evaluate(()=>document.body?.innerText.slice(0,300)).catch(()=>''));throw e;
   }
-  assert.match(await frame.locator('#host-spider #cards .card[role=button]').innerText(),active?/CLAIMED/:/SEAT/);
+  await expect(frame.locator('#host-spider #cards .card[role=button] .tg')).toHaveText(active?'CLAIMED':'SEAT');
   await frame.locator('#host-spider #cards .card[role=button]').click();
   await expect(page.getByRole('dialog')).toContainText('本项目负责人专属对话入口尚未核实');
   await expect(page.getByRole('dialog').locator('a[href^="/chat"]')).toHaveCount(0);
   await page.getByRole('dialog').getByRole('button',{name:/Browser acceptance worker/}).click();
   assert.match(await page.getByRole('dialog').innerText(),new RegExp(task));
   await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
-  await frame.locator('#host-spider [data-series-pick]').click();
-  await frame.locator('[data-theme-id=ops]').click();
+  await page.getByLabel('工作台主题').selectOption('ops');
   await frame.locator('#host-ops #agents').getByText('Browser acceptance worker',{exact:true}).waitFor();
   assert.equal(await frame.locator('#host-ops #s0').innerText(),'1');
   assert.equal(await frame.locator('#host-ops #s2').innerText(),active?'1':'0');
@@ -39,6 +38,16 @@ try {
   for(const theme of ['spider','ops','ops-dark']){
     await page.getByLabel('工作台主题').selectOption(theme);
     await expect(page.locator('.warroom-shell')).toHaveAttribute('data-warroom-theme',theme);
+    if(theme==='spider'){
+      const speed=page.getByRole('button',{name:'动画倍速'});
+      await speed.click();
+      await page.getByRole('button',{name:'暂停动画'}).click();
+      await expect(speed).toHaveAttribute('aria-pressed','true');
+      await expect(page.getByRole('button',{name:'继续动画'})).toHaveAttribute('aria-pressed','true');
+      contrastCount+=await auditPrimaryContrast(page);
+      await page.getByRole('button',{name:'继续动画'}).click();
+      await speed.click();
+    }
     contrastCount+=await auditPrimaryContrast(page);
     await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:/对话/}).click();
     await expect(page).toHaveURL(new RegExp('/chat\\?project='+project+'$'));

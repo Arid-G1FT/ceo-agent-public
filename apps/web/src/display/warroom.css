@@ -1,14 +1,14 @@
-/* Cyber Daddy v2.0.0 MIT extension — exact Spider/OPS palette & typography.
-   Existing authenticated React controls are rendered in the command deck, not in the isolated animation frame. */
+/* The shell and the record views share one set of colour and interaction tokens. */
 .warroom-shell {
-  --frame:#ec4fae;--frame-hi:#ff7fcb;--frame-deep:#b42f80;--frame-ink:#1b0613;
-  --bg:#07080d;--panel:#0b0c12;--panel-raised:#10121a;--line:#1b1e2a;--line-strong:#262a39;
-  --text:#eef0f7;--muted:#b8bccb;--dim:#8e93a7;--cyan:#45e6f5;--green:#35e08a;--red:#ff4d5e;--yellow:#ffb020;
-  --selected:#131e28;--cyan-dark:#102a30;--on-primary:#07080d;--mono:"JetBrains Mono","Noto Sans SC","PingFang SC",ui-monospace,Menlo,monospace;
-  --display:"Archivo","Noto Sans SC","PingFang SC",system-ui,sans-serif;
-  --cjk:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-  min-height:100dvh;color:var(--text);background:radial-gradient(130% 100% at 50% 0%,var(--frame-hi),var(--frame) 50%,var(--frame-deep));font-family:var(--cjk);color-scheme:dark;
-  padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));
+  --frame:#f1ecdb;--frame-hi:#fbf7eb;--frame-ink:#141412;--signal:#ffc928;--mark:#d93421;
+  --bg:#f1ecdb;--panel:#fbf7eb;--panel-raised:#f4efdf;--line:#cdc6b4;--line-strong:#817c6e;
+  --text:#141412;--muted:#45433c;--dim:#5b584e;--cyan:#1747b0;--green:#133e9f;--red:#ab2615;--yellow:#674800;
+  --selected:#e3e9f9;--cyan-dark:#e3e9f9;--on-primary:white;
+  --mono:Consolas,"Microsoft YaHei",ui-monospace,monospace;
+  --display:Arial,"Microsoft YaHei",system-ui,sans-serif;
+  --cjk:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+  min-height:100dvh;color:var(--text);background:var(--frame);font-family:var(--cjk);color-scheme:light;
+  padding:0 max(14px,env(safe-area-inset-right)) 8px max(14px,env(safe-area-inset-left));
 }
 .warroom-shell[data-warroom-theme=ops]{
   --frame:#eeede8;--frame-hi:#f6f5f1;--frame-deep:#d2d0c9;--frame-ink:#151515;
@@ -18,103 +18,99 @@
 .warroom-shell[data-warroom-theme=ops-dark]{
   --frame:#030605;--frame-hi:#06100c;--frame-deep:#040a08;--frame-ink:#c3f8e2;
   --bg:#030605;--panel:#06100c;--panel-raised:#040a08;--line:#143327;--line-strong:#4c9f7f;
-  --text:#c3f8e2;--muted:#5fd6a6;--dim:#4c9f7f;--cyan:#7dffd0;--cyan-dark:#143327;--green:#3dffa6;--red:#ff8d98;--yellow:#ffd84a;--selected:#0c1f17;--on-primary:#03100b;
+  --text:#c3f8e2;--muted:#5fd6a6;--dim:#4c9f7f;--cyan:#7dffd0;--cyan-dark:#143327;--green:#3dffa6;--red:#ff8d98;--yellow:#ffd84a;--selected:#0c1f17;--on-primary:#03100b;color-scheme:dark;
 }
-.warroom-shell :focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+.warroom-shell :focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
 .warroom-shell .topbar,.warroom-route-header{
-  min-height:54px;height:auto;display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:5px 8px 10px;background:transparent;color:var(--frame-ink);border:0;
+  display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;min-height:60px;height:auto;padding:10px 5px;
+  background:transparent;color:var(--frame-ink);border:0;
 }
-.warroom-brand{display:flex;align-items:center;gap:12px;text-decoration:none;min-width:0;color:var(--frame-ink)}
-.warroom-logo{width:42px;height:42px;border-radius:8px;background:var(--frame-ink);color:var(--frame-hi);display:grid;place-items:center;flex:none}
+.warroom-brand{display:flex;align-items:center;gap:9px;text-decoration:none;color:var(--frame-ink);white-space:nowrap}
+.warroom-logo{width:36px;height:36px;background:var(--mark);color:#fff6e3;display:grid;place-items:center;flex:none}
 .warroom-logo svg{width:30px;height:30px}
-.warroom-brand strong{display:block;font:900 clamp(20px,2vw,32px)/1 var(--display);white-space:nowrap;letter-spacing:-.01em}
-.warroom-brand strong em{font-style:normal;opacity:.5;margin:0 4px}
-.warroom-brand strong small{font:900 15px/1 var(--cjk)}
-.warroom-brand>span:last-child>span{display:block;font:800 9px/1.5 var(--mono);letter-spacing:.12em}
-.warroom-shell .header-status,.warroom-theme{margin-left:auto;display:flex;align-items:center;gap:7px;font:800 11px/1.5 var(--mono);color:var(--frame-ink)}
-.warroom-shell .topbar .eyebrow,.warroom-shell .topbar .sync-time,.warroom-shell .topbar .connection{color:var(--frame-ink)}
-.warroom-shell .topbar select,.warroom-theme select{min-height:36px;background:var(--frame-hi);color:var(--frame-ink);border:2px solid var(--frame-ink);border-radius:4px;padding:6px 8px;max-width:100%}
-.warroom-shell .topbar .project-select-wrap{min-width:0;max-width:100%}
-.warroom-shell .topbar .menu-button{background:var(--frame-ink);color:var(--frame-hi)}
-.warroom-navigation{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;padding:0 8px 9px}
-.warroom-nav-button{min-width:0;display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 6px;min-height:43px;border:2px solid var(--frame-ink);border-radius:4px;color:var(--frame-ink);font:800 12px/1.1 var(--mono);text-decoration:none;transition:background .18s,color .18s,transform .18s;white-space:nowrap}
-.warroom-nav-button:hover,.warroom-nav-button.active{background:var(--frame-ink);color:var(--frame-hi)}
-.warroom-nav-button:focus-visible,.warroom-brand:focus-visible{outline-color:var(--frame-ink)}
-.warroom-nav-button:active{transform:scale(.97)}.warroom-nav-button small{display:block;font:600 8px/1.2 var(--mono);margin-top:4px;letter-spacing:.09em;opacity:.85}
-.warroom-nav-button>b{border-radius:4px;padding:3px 5px;background:var(--frame-ink);color:var(--frame-hi);font-size:10px}
-.warroom-nav-button.active>b{background:var(--frame-hi);color:var(--frame-ink)}
-.warroom-shell .app-shell{background:transparent;min-height:calc(100dvh - 20px)}
-.warroom-shell #main-content:not(.ceo-display-page){background:var(--bg);border:1px solid var(--line);border-radius:5px;min-height:70dvh;overflow:hidden}
-.warroom-shell .page{padding:clamp(16px,3vw,42px);max-width:1600px}
+.warroom-brand strong{font:900 clamp(21px,1.8vw,32px)/1 var(--display);letter-spacing:-.045em}
+.warroom-shell .project-select-wrap{display:flex;align-items:center;gap:6px;min-width:0;padding:0;border:0}
+.warroom-shell .project-select-wrap:before{content:'/';font:700 23px var(--display)}
+.warroom-shell .project-select-wrap .eyebrow{display:none}
+.warroom-shell .project-select-wrap select{font:800 16px var(--cjk);background:transparent;color:var(--frame-ink);max-width:min(17vw,280px);min-height:36px;padding:0 4px;border:0;cursor:pointer}
+.warroom-shell .header-status,.warroom-theme{display:flex;align-items:center;gap:8px;font:700 12px var(--mono);color:var(--frame-ink)}
+.warroom-shell .header-status,.ceo-display-toolbar{margin-left:auto}
+.warroom-shell .topbar .connection,.warroom-shell .topbar .sync-time{color:var(--frame-ink)}
+.warroom-shell .warroom-theme select,.warroom-shell .topbar .menu-button{background:var(--frame);color:var(--frame-ink);border:1px solid var(--frame-ink);min-height:36px;border-radius:0;font:700 13px var(--cjk);padding:0 6px}
+.warroom-navigation{display:flex;gap:3px;align-items:center}
+.warroom-nav-button{display:flex;align-items:center;justify-content:center;gap:4px;padding:0 9px;min-height:36px;color:var(--frame-ink);font:800 14px var(--cjk);text-decoration:none;white-space:nowrap}
+.warroom-nav-button:nth-child(6){margin-left:6px;border-left:1px solid var(--line-strong)}
+.warroom-nav-button:hover{background:var(--signal);color:#141412}
+.warroom-nav-button.active{background:var(--cyan);color:var(--on-primary)}
+.warroom-nav-button>b{padding:2px 5px;background:var(--signal);color:#141412;font-size:11px}
+.warroom-shell .app-shell{background:transparent;min-height:calc(100dvh - 8px)}
+.warroom-shell #main-content:not(.ceo-display-page){background:var(--bg);border-top:2px solid var(--text);min-height:70dvh}
+.warroom-shell .page{padding:clamp(16px,2vw,34px);max-width:1600px}
 .warroom-shell .page-heading{border-bottom:1px solid var(--line-strong);padding-bottom:16px;margin-bottom:20px}
-.warroom-shell .page-heading h1,.warroom-shell .engineering h1{font-family:var(--display);font-weight:900;letter-spacing:.015em}
-.warroom-shell .panel,.warroom-shell .engineering{border:1px solid var(--line-strong);border-radius:5px;background:var(--panel);transition:border-color .25s,box-shadow .25s}
-.warroom-shell .panel:focus-within{border-color:var(--cyan);box-shadow:0 0 18px color-mix(in srgb,var(--cyan) 12%,transparent)}
-.warroom-shell .panel-heading{min-height:56px;border-bottom-color:var(--line-strong)}
+.warroom-shell .page-heading h1,.warroom-shell .engineering h1{font:900 clamp(26px,3vw,46px)/1.2 var(--display);letter-spacing:-.035em}
+.warroom-shell .panel,.warroom-shell .engineering{border:1px solid var(--line);background:var(--panel)}
+.warroom-shell .panel:focus-within{border-color:var(--cyan)}
+.warroom-shell .panel-heading{min-height:56px;border-bottom-color:var(--line)}
 .warroom-shell .panel-heading h2,.warroom-shell .engineering h2{font-family:var(--display);font-weight:800}
-.warroom-shell .button,.warroom-shell button:not([class]),.warroom-shell .ceo-display-toolbar button,.warroom-shell .ceo-display-dialog button{
-  border-radius:4px;border:1px solid var(--line-strong);padding:8px 11px;font:800 12px/1.4 var(--mono);
-  transition:background .2s,border-color .2s,transform .2s;min-height:36px;
+.warroom-shell :is(.panel-heading h2,.engineering>h2,.record-kind):before{content:'';display:inline-block;background:var(--mark);width:.72em;height:.72em;margin-right:8px}
+.warroom-shell :is(.panel,.button,button,select,input,textarea,.status-badge,.inline-alert,.task-row){border-radius:0}
+.warroom-shell :is(.button,button:not([class]),.ceo-display-toolbar button,.ceo-display-dialog button,.engineering button){
+  background:var(--panel);color:var(--text);border:1px solid var(--text);padding:6px 11px;font:800 13px/1.45 var(--cjk);min-height:36px;
 }
-.warroom-shell .button.primary,.warroom-shell .personal-compose button[type=submit]{background:var(--cyan);color:var(--on-primary);border-color:var(--cyan)}
-.warroom-shell .button:active:not(:disabled),.warroom-shell button:active:not(:disabled){transform:scale(.985)}
-.warroom-shell .button:disabled,.warroom-shell button:disabled{transform:none}
-.warroom-shell #main-content:not(.ceo-display-page) input,.warroom-shell #main-content:not(.ceo-display-page) select,.warroom-shell #main-content:not(.ceo-display-page) textarea{color:var(--text);background:var(--panel-raised);border-color:var(--line-strong)}
-.warroom-shell .app-footer{background:var(--bg);border:1px solid var(--line);margin-top:8px;border-radius:5px;color:var(--muted)}
-.warroom-shell .ceo-display-page{background:transparent;color:var(--frame-ink);font-family:var(--mono);min-height:calc(100dvh - 20px)}
-.warroom-shell .ceo-display-toolbar{background:var(--bg);border:1px solid var(--line-strong);border-radius:5px;color:var(--text);padding:8px;gap:8px}
-.warroom-shell .ceo-display-toolbar a,.warroom-shell .ceo-display-dialog a,.warroom-shell .ceo-display-accessible summary{color:var(--cyan)}
-.warroom-shell .ceo-display-toolbar button,.warroom-shell .ceo-display-toolbar select,.warroom-shell .ceo-display-dialog button,.warroom-shell .ceo-display-accessible button{background:var(--panel-raised);border-color:var(--line-strong);color:var(--text)}
-.warroom-shell .ceo-display-toolbar button[aria-pressed=true]{background:var(--cyan);color:var(--on-primary)}
-.warroom-shell .ceo-display-frame{background:transparent;height:calc(100dvh - 170px);min-height:590px}
-.warroom-shell .ceo-display-source{color:var(--yellow)}.warroom-shell .ceo-display-source.fresh{color:var(--green)}.warroom-shell .ceo-display-source.denied,.warroom-shell .ceo-display-source.stale{color:var(--red)}
-.warroom-shell .ceo-display-accessible,.warroom-shell .ceo-display-footer{background:var(--bg);color:var(--muted);border:1px solid var(--line-strong);border-radius:5px}
-.warroom-shell .ceo-display-dialog{border:2px solid var(--frame);border-radius:5px;background:var(--panel);color:var(--text);box-shadow:0 0 45px color-mix(in srgb,var(--frame) 25%,transparent)}
-.warroom-detail-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px;padding-top:16px;border-top:1px solid var(--line-strong)}
-
-.warroom-shell .desks{--base:#07080d;--surface:#0b0c12;--raised:#10121a;--line:#262a39;--ink:#eef0f7;--low:#b8bccb;--accent:#45e6f5;--on-accent:#07080d;--selected:#131e28;--link:#45e6f5;--radius:5px;--digit:"JetBrains Mono","Noto Sans SC",ui-monospace,monospace;font-family:var(--cjk);border:1px solid var(--line);border-radius:5px}
-.warroom-shell[data-warroom-theme=ops] .desks{--base:#eeede8;--surface:#f6f5f1;--raised:#e4e2dc;--line:#d2d0c9;--ink:#151515;--low:#4a4a46;--accent:#151515;--on-accent:#f6f5f1;--selected:#e4e2dc;--link:#151515;color-scheme:light}
-.warroom-shell[data-warroom-theme=ops-dark] .desks{--base:#030605;--surface:#06100c;--raised:#040a08;--line:#143327;--ink:#c3f8e2;--low:#5fd6a6;--accent:#7dffd0;--on-accent:#03100b;--selected:#0c1f17;--link:#7dffd0}
-
-@media(max-width:1000px){.warroom-navigation{grid-template-columns:repeat(4,minmax(0,1fr))}.warroom-shell .ceo-display-frame{height:65dvh}}
-@media(max-width:640px){
-  .warroom-shell{padding:6px}.warroom-shell .topbar,.warroom-route-header{gap:10px;padding:4px 3px 8px}
-  .warroom-shell .topbar{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand menu" "project project" "theme status"}
-  .warroom-shell .topbar .warroom-brand{grid-area:brand}
-  .warroom-shell .topbar .menu-button{grid-area:menu;justify-self:end}
-  .warroom-shell .topbar .project-select-wrap{grid-area:project;display:flex;max-width:100%;width:100%;padding:0;border:0}
-  .warroom-shell .topbar .project-select-wrap select{width:100%;max-width:100%;min-height:44px}
-  .warroom-shell .topbar .project-select-wrap .eyebrow{display:block;white-space:nowrap;color:var(--frame-ink)}
-  .warroom-shell .topbar .warroom-theme{grid-area:theme}
-  .warroom-shell .topbar .header-status{grid-area:status;justify-self:end;white-space:nowrap}
-  .warroom-brand strong small{font-size:10px}.warroom-logo{width:34px;height:34px}.warroom-logo svg{width:24px;height:24px}
-  .warroom-theme{margin-left:0}.warroom-navigation{gap:4px;padding:0 2px 6px}
-  .warroom-nav-button{gap:4px;padding:7px 2px;min-height:44px;font-size:11px}.warroom-nav-button small{font-size:7px}
-  .warroom-navigation.warroom-nav-collapsed{display:none}.warroom-nav-button>span:first-child{display:none}.warroom-shell .header-status{margin-left:0}
-  .warroom-shell .ceo-display-frame{height:54dvh;min-height:400px}
-  .warroom-shell #main-content:not(.ceo-display-page){min-height:60dvh}
-  .warroom-shell .ceo-display-toolbar button,.warroom-shell .ceo-display-toolbar select{min-height:44px}
+.warroom-shell :is(button,.button,.warroom-nav-button,select){transition:transform .12s,border-color .15s,box-shadow .15s}
+.warroom-shell :is(.button.primary,.personal-compose button[type=submit],.button[aria-current=page],.personal-context button[aria-pressed=true]){background:var(--cyan);color:var(--on-primary);border-color:var(--cyan)}
+.warroom-shell :is(.button,button:not([class]),.ceo-display-dialog button,.engineering button,select):not(:disabled):hover{border-color:var(--cyan);box-shadow:inset 0 -3px var(--cyan);cursor:pointer}
+.warroom-shell :is(button,.button,.warroom-nav-button):active:not(:disabled){transform:translateY(1px)}
+.warroom-shell :is(.button,button,select):disabled{opacity:.58;cursor:not-allowed;transform:none;box-shadow:none}
+.warroom-shell #main-content:not(.ceo-display-page) :is(input,select,textarea){color:var(--text);background:var(--panel-raised);border-color:var(--line-strong)}
+.warroom-shell .app-footer{background:var(--bg);border-top:1px solid var(--line);margin-top:8px;color:var(--muted)}
+.warroom-shell .desks{--line:var(--line-strong);--selected:var(--cyan-dark);--base:var(--bg);--surface:var(--panel);--raised:var(--panel-raised);--ink:var(--text);--low:var(--muted);--accent:var(--cyan);--on-accent:var(--on-primary);--link:var(--cyan);--radius:0;--digit:var(--mono);font-family:var(--cjk);border:1px solid var(--line);color-scheme:inherit}
+@media(max-width:1420px){
+  .warroom-shell .topbar,.warroom-route-header{gap:5px 10px}
+  .warroom-nav-button{font-size:13px;padding:0 6px}
+  .warroom-shell .project-select-wrap select{max-width:14vw}
 }
-@media(prefers-reduced-motion:reduce){.warroom-shell *{transition:none!important;scroll-behavior:auto!important}}
-
-.warroom-shell .ceo-display-accessible{margin-top:6px}.warroom-shell .ceo-display-accessible button:hover{border-color:var(--cyan)}
+@media(max-width:1190px){
+  .warroom-navigation{order:5;width:100%;display:grid;grid-template-columns:repeat(8,minmax(0,1fr))}
+  .warroom-shell .project-select-wrap select{max-width:30vw}
+}
+@media(max-width:760px){
+  .warroom-shell{padding:0 6px 6px}
+  .warroom-shell .topbar,.warroom-route-header{gap:6px;padding:6px 0}
+  .warroom-shell .project-select-wrap{flex:1 1 90px}
+  .warroom-shell .project-select-wrap select{width:100%;max-width:none;font-size:13px}
+  .warroom-shell .header-status{margin-left:0}
+  .warroom-shell .topbar .menu-button{display:block}
+  .warroom-navigation{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .warroom-navigation.warroom-nav-collapsed{display:none}
+  .warroom-nav-button:nth-child(6){border:0;margin:0}
+  .warroom-shell :is(button,.button,select,.warroom-nav-button,.warroom-theme select,.project-select-wrap select){min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){.warroom-shell *{transition:none!important;scroll-behavior:auto!important;animation:none!important}}
 /* Tactical panel composition carried into actual project records, not simulated metrics. */
 .warroom-shell .engineering{width:min(100% - 24px,1460px);margin:12px auto;padding:clamp(14px,2vw,28px)}
 .warroom-shell .engineering>h2{margin:24px 0 10px;border-bottom:1px solid var(--line-strong);padding-bottom:8px;color:var(--cyan);letter-spacing:.04em}
-.warroom-shell .engineering>.panel,.warroom-shell .engineering>section,.warroom-shell .engineering>#engineering-approval{padding:16px;margin:14px 0;border:1px solid var(--line-strong);border-radius:5px;background:var(--panel-raised)}
+.warroom-shell .engineering>.panel,.warroom-shell .engineering>section,.warroom-shell .engineering>#engineering-approval{padding:16px;margin:14px 0;border:1px solid var(--line-strong);border-radius:0;background:var(--panel-raised)}
 .warroom-shell .engineering>ol{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:10px}
-.warroom-shell .engineering>ol>li{margin:0;padding:13px 15px;background:var(--panel-raised);border:1px solid var(--line-strong);border-left:3px solid var(--cyan);border-radius:5px;min-width:0;transition:border-color .25s,box-shadow .25s}
+.warroom-shell .engineering>ol>li{margin:0;padding:13px 15px;background:var(--panel-raised);border:1px solid var(--line-strong);border-left:3px solid var(--cyan);border-radius:0;min-width:0;transition:border-color .25s,box-shadow .25s}
 .warroom-shell .engineering>ol>li:focus-within{border-color:var(--cyan);box-shadow:0 0 18px color-mix(in srgb,var(--cyan) 14%,transparent)}
-.warroom-shell .engineering details{border:1px solid var(--line-strong);border-radius:4px;padding:8px 12px;margin:10px 0;background:var(--panel)}
+.warroom-shell .engineering details{border:1px solid var(--line-strong);border-radius:0;padding:8px 12px;margin:10px 0;background:var(--panel)}
 .warroom-shell .engineering details[open]>summary{margin-bottom:8px}
 .warroom-shell .engineering button{margin:5px 4px 5px 0}
 .warroom-shell .metric-strip{gap:8px;border:0;background:transparent}
-.warroom-shell .metric-strip>div{background:var(--panel);border:1px solid var(--line-strong);border-radius:5px}
+.warroom-shell .metric-strip>div{background:var(--panel);border:1px solid var(--line-strong);border-radius:0}
 .warroom-shell .metric-strip strong{font-family:var(--mono);font-weight:800;color:var(--cyan)}
-.warroom-shell [aria-label="跨项目工作目录"]>article{margin:10px 0;padding:16px}
+.warroom-shell [aria-label="跨项目目录"]>article{margin:10px 0;padding:16px}
 .warroom-shell [aria-label="目录栏目"]{display:flex;gap:8px;flex-wrap:wrap}
 .warroom-shell .task-row{transition:background .2s,border-color .25s}
-.warroom-shell .task-row.selected{box-shadow:inset 3px 0 var(--cyan)}
+.warroom-shell .task-row.selected{background:var(--selected);color:var(--text);box-shadow:inset 3px 0 var(--cyan)}
+.warroom-shell .desks .ds-segments{background:var(--panel)}
+.warroom-shell .desks .ds-segments button[aria-pressed=true]{background:var(--cyan);color:var(--on-primary);border-radius:0}
+.warroom-shell .desks .ticket-list .ds-row[aria-pressed=true]{background:var(--selected);box-shadow:inset 3px 0 var(--cyan);padding-inline-start:10px}
+.warroom-shell .desks .open-room span,.warroom-shell .desks .name-plate,.warroom-shell .desks .no-workers,.warroom-shell .desks .all-seats{background:#141412;color:#fbf7eb}
+.warroom-shell .desks .ds-brand strong{max-width:min(28vw,320px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--display)}
+.warroom-shell .desks .ds-stale,.warroom-shell .desks .scope-notice{background:var(--panel);color:var(--red);border-inline-start:4px solid var(--red)}
+.warroom-shell .desks .ds-dialog{border-radius:0;border:2px solid var(--text);box-shadow:6px 6px var(--signal)}
 @media(max-width:640px){.warroom-shell .engineering{width:calc(100% - 12px);padding:10px}.warroom-shell .engineering>.panel,.warroom-shell .engineering>section,.warroom-shell .engineering>#engineering-approval{padding:10px}}
 /* Semantic states keep legible contrast in every approved theme. */
 .warroom-shell .button.primary:hover:not(:disabled),.warroom-shell .personal-compose button[type=submit]:hover:not(:disabled){background:color-mix(in srgb,var(--cyan) 85%,var(--text));border-color:var(--cyan);color:var(--on-primary)}
@@ -124,13 +120,3 @@
 .warroom-shell .global-alert,.warroom-shell .inline-alert.error{background:color-mix(in srgb,var(--red) 10%,var(--panel));color:var(--red);border-color:color-mix(in srgb,var(--red) 55%,var(--panel))}
 .warroom-shell .topbar select option,.warroom-shell .warroom-theme select option{background:var(--frame-hi);color:var(--frame-ink)}
 .warroom-shell .skip-link{background:var(--frame-ink);color:var(--frame-hi)}
-/* Switch linked foreground/background tokens atomically: interpolating one side
-   across paper/ink scenes briefly makes even the correct target theme illegible.
-   Preserve tactile movement, glow and border motion; upstream canvas unchanged. */
-.warroom-shell .button.primary,
-.warroom-shell .personal-compose button[type=submit],
-.warroom-shell .ceo-display-toolbar button[aria-pressed=true],
-.warroom-shell .warroom-nav-button,
-.warroom-shell .desks .ds-main {
-  transition:transform .18s,box-shadow .2s,border-color .2s;
-}

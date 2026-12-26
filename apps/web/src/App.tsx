@@ -199,6 +199,7 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
           {projects.map((project) => <option key={project.project_id} value={project.project_id}>{project.title}</option>)}
         </select>
       </div>
+      <WarroomNavigation project={projectId} pending={pendingCount} open={menuOpen}/>
       <div className="header-status">
         <span className={`connection ${connection}`}><span aria-hidden="true" />{connection === 'live' ? '实时连接' : connection === 'offline' ? '连接中断' : connection === 'connecting' ? '正在连接' : '等待项目'}</span>
         <span className="sync-time">{lastSync ? `同步 ${formatDate(lastSync)}` : '本地模式'}</span>
@@ -206,7 +207,6 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
       <ThemeSelect/>
       <button className="menu-button icon-button" aria-label={menuOpen ? '关闭导航' : '打开导航'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '×' : '☰'}</button>
     </header>
-    <WarroomNavigation project={projectId} pending={pendingCount} open={menuOpen}/>
   </>;
 }
 
@@ -508,7 +508,7 @@ export default function App() {
 
 function OfficeRoute(){
   const [params]=useSearchParams();
-  return <><div className="warroom-route-header"><WarroomBrand project={params.get('project')||''}/><ThemeSelect/></div><WarroomNavigation project={params.get('project')||''}/><Suspense fallback={<main role="status">正在打开办公室…</main>}><Office /></Suspense></>;
+  return <><div className="warroom-route-header"><WarroomBrand project={params.get('project')||''}/><WarroomNavigation project={params.get('project')||''}/><ThemeSelect/></div><Suspense fallback={<main role="status">正在打开办公室…</main>}><Office /></Suspense></>;
 }
 
 // A directory URL identifies a requested object, never its authority or project type.

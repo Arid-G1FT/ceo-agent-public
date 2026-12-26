@@ -30,7 +30,7 @@ SOFTWARE.
 <title>Agent 战术大屏</title>
 <style>:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}[hidden]{display:none!important}</style>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src CEO_SCRIPT_POLICY; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<style>#ceo-demo-watermark{position:fixed;right:12px;bottom:10px;z-index:2147483647;padding:5px 9px;background:#241500;color:#ffdb8a;border:1px solid #ffdb8a;font:700 12px monospace;pointer-events:none}</style></head>
+</head>
 <body>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
@@ -275,15 +275,14 @@ body{background:var(--page);overflow:hidden}
 <!-- ===== 主题 02 · SPIDER 蛛网战术 ===== -->
 <template id="tpl-spider">
 <style>
-/* Layout: 1920×1080 固定画布按视口等比缩放。粉色外框 → 标题轨 → 7×2 智能体卡 → 中部：作战室（左）+ 产出曲线 / 任务流（右）→ 底部：质检台 / 调度规则 / 执行代码。
-   巡检蛛 CRAWLER 在整块屏上爬，腿抓住正在发生事情的地方。单一深色视觉，刻意不做浅色版。 */
+/* Header and navigation belong to the parent. Keep the original 1920px stage. */
 :host{
   color-scheme:dark;
-  --frame:#ec4fae; --frame-hi:#ff7fcb; --frame-deep:#b42f80; --frame-ink:#1b0613;
-  --bg:#07080d; --panel:#0b0c12; --panel-2:#10121a; --line:#1b1e2a; --line-2:#262a39;
-  --ink:#eef0f7; --ink-2:#b8bccb; --mute:#73788e; --dim:#454a5e;
-  --cyan:#45e6f5; --joint:#ff3f8e; --good:#35e08a; --bad:#ff4d5e; --warn:#ffb020; --sticky:#ffd84a;
-  --stage:#0a0c13; --wall:#0e1019; --wall-2:#0b0d15; --floor:#0b0d14; --desk:#2a2e3b; --desk-front:#181b25; --metal:#343949; --screen:#05070c;
+  --frame:#F1ECDB; --frame-hi:#F1ECDB; --frame-deep:#C9C1AB; --frame-ink:#141412;
+  --bg:#111213; --panel:#151619; --panel-2:#202125; --line:#333539; --line-2:#4B4C50;
+  --ink:#F8F3E6; --ink-2:#DDDACE; --mute:#B9B7B0; --dim:#8C8C87;
+  --cyan:#FFC928; --joint:#6899FF; --good:#F8F3E6; --bad:#FF5946; --warn:#FFCA24; --sticky:#FFC928;
+  --stage:#111215; --wall:#1B1C1F; --wall-2:#16171B; --floor:#121316; --desk:#403F3C; --desk-front:#262628; --metal:#56544F; --screen:#0A0A0C;
   --display:"Archivo","Noto Sans SC","PingFang SC",system-ui,sans-serif;
   --mono:"JetBrains Mono","Noto Sans SC","PingFang SC",ui-monospace,Menlo,monospace;
   --cjk:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
@@ -291,9 +290,9 @@ body{background:var(--page);overflow:hidden}
 :host{display:block;height:100%}
 [hidden]{display:none!important}
 :host{background:var(--frame);color:var(--ink);font-family:var(--mono);overflow:hidden;-webkit-font-smoothing:antialiased}
-.wrap{height:100%;box-sizing:border-box;padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));background:radial-gradient(130% 100% at 50% 0%,var(--frame-hi),var(--frame) 50%,var(--frame-deep))}
+.wrap{height:100%;background:var(--frame)}
 .fit{position:relative;width:100%;height:100%;overflow:hidden}
-.board{position:absolute;left:50%;top:50%;width:1920px;height:1080px;box-sizing:border-box;padding:8px;transform:translate(-50%,-50%) scale(var(--s,.5));display:grid;grid-template-rows:50px 172px 562px 250px;row-gap:10px}
+.board{position:absolute;left:50%;top:50%;width:1920px;height:1020px;box-sizing:border-box;padding:8px 8px 0;transform:translate(-50%,-50%) scale(var(--s,.5));display:grid;grid-template-rows:172px 562px 250px;row-gap:10px}
 .hint{position:absolute;left:0;right:0;bottom:6px;text-align:center;font:500 12px/1.4 var(--cjk);color:var(--frame-ink);display:none}
 @media (orientation:portrait) and (max-width:820px){.hint{display:block}}
 
@@ -320,7 +319,7 @@ body{background:var(--page);overflow:hidden}
 .clock{background:var(--frame-ink);color:var(--frame-hi);font:800 22px/1 var(--mono);padding:10px 14px;border-radius:5px;letter-spacing:.04em;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 /* ---------- 智能体卡 ---------- */
-.cards{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:8px;min-height:0}
+.cards{display:grid;grid-template-columns:repeat(var(--ceo-seat-columns,7),minmax(0,1fr));grid-template-rows:repeat(var(--ceo-seat-rows,2),minmax(0,1fr));gap:8px;min-height:0}
 .card{--c:#fff;min-width:0;min-height:0;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:7px 10px 6px;display:grid;grid-template-rows:26px 15px 3px 13px;row-gap:3px;transition:box-shadow .25s,border-color .25s}
 .card.hit{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 0 22px rgba(69,230,245,.35)}
 .c1{display:flex;align-items:center;gap:8px;min-width:0}
@@ -444,6 +443,49 @@ body{background:var(--page);overflow:hidden}
 
 /* 系列水印：作战室左下角，和舞台里的小字同一套等宽字 */
 .wm{position:absolute;left:30px;bottom:9px;font:500 8.5px/1 var(--mono);letter-spacing:.2em;color:var(--dim);pointer-events:none;white-space:nowrap}
+:host{--paper:#F1ECDB;--vermilion:#D93421;--blue:#1747B0;--sun:#FFC928;--charcoal:#141412}
+:host .card.hit{box-shadow:inset 0 0 0 2px var(--sun)}
+:host .card,:host .pnl{border-radius:0}
+:host .ph h2,:host .fh h2{font-family:Arial,"Microsoft Yahei";letter-spacing:.06em;font-size:13px}
+:host .ph h2 i,:host .fh h2 i{color:var(--ink-2);font-weight:700}
+:host .ph h2:before,:host .fh h2:before{content:'';display:inline-block;vertical-align:-1px;width:10px;height:10px;background:var(--sun);margin-right:8px}
+:host .pnl:nth-child(2) .ph h2:before{border-radius:50%;background:#6B9BFF}
+:host .pnl:nth-child(3) .ph h2:before{background:#F3533C}
+:host .cards{--panel:#FBF7EB;--ink:#141412;--ink-2:#36362F;--mute:#58564E;--dim:#706E66;--line:#171713;--line-2:#DBD4C0;--cyan:#143F9E;--joint:#BB2C1A;--bad:#C92D18;--good:#163981}
+:host .card{border:1.6px solid var(--ink)}
+:host .card .nm b{color:var(--ink);font-family:Arial,sans-serif;font-size:17px;letter-spacing:-.02em}
+:host .card .av{background:#141412}
+:host .card.work .st{color:var(--blue);font-weight:bold}
+:host .card .bar i{background:var(--blue)!important}
+:host .card:nth-child(3n+1) .bar i{background:var(--vermilion)!important}
+:host .card:nth-child(3n+2) .bar i{background:var(--sun)!important}
+:host .cards .card.hit{background:#FFEDB0;border-color:#161614}
+:host .card .tg{border-color:currentColor;border-radius:0;font-size:9px;letter-spacing:.04em;font-weight:700}
+:host .card .nm span,:host .card .c3 .k{font-size:10px}
+:host .card .c4 .st{font-size:9.5px}
+.hdr,.hint{display:none}
+.board.compact{height:930px;grid-template-rows:82px 562px 250px;top:0;transform-origin:50% 0;transform:translateX(-50%) scale(var(--s,.5))}
+.rl .hd{font-weight:800;color:var(--cyan);margin:3px 0}
+.rl .row{line-height:14px;font-size:11px}
+.code{overflow:auto;font-size:11.5px;line-height:16px}
+.code .row{overflow:hidden;text-overflow:ellipsis}
+.chips span{border:1px solid var(--line-2);border-radius:0;color:var(--ink)}
+.chips span.on{background:var(--cyan);color:var(--bg);border-color:var(--cyan)}
+[role=button]{cursor:pointer}
+[role=button]:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+.code .row:hover,.feed li:hover,.rtab tr:hover{background:var(--line)}
+#spider{height:100%}
+.cards{align-content:center;align-items:center}
+.card{height:82px}
+.card .nm b,.card .c3 .k,.card .c4 .q{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+:host .cards .tg{color:var(--bad);border-color:currentColor}
+:host .cards .card[data-seat-highlight],:host .cards .card[role=button]:hover{border-color:var(--blue);box-shadow:inset 0 0 0 2px var(--blue);background:#ffefb3}
+:host .cards .card:focus-visible{outline:3px solid var(--blue);outline-offset:1px}
+.cards .card:not([data-seat]){color:var(--ink);display:flex;align-items:center;justify-content:center;gap:8px;font:700 15px var(--cjk)}
+:host .cards .ceo-seat-next{background:var(--blue);color:white;cursor:pointer;letter-spacing:0}
+:host .cards .ceo-seat-next:hover{background:var(--sun);color:var(--ink)}
+:host .cards .ceo-seat-page{background:var(--sun);color:var(--ink)}
+:host .cards .ceo-crawler{background:var(--charcoal);color:var(--paper)}
 </style>
 <div class="wrap">
  <div class="fit" id="fit">
@@ -501,7 +543,7 @@ body{background:var(--page);overflow:hidden}
       <div class="rv-l">
        <div class="tk"><span class="id" id="rvId">T-000</span><b id="rvName">—</b><span class="chip" id="rvWf">W00</span><span class="chip" id="rvBy">by —</span></div>
        <div class="stats" id="rvStats"></div>
-       <div class="qbox"><canvas id="qCv" aria-label="最近 30 次质检得分"></canvas></div>
+       <div class="qbox"><canvas id="qCv" aria-label="项目质检回执"></canvas></div>
       </div>
       <div class="rv-r">
        <ul class="chk" id="chk"></ul>
@@ -511,12 +553,12 @@ body{background:var(--page);overflow:hidden}
      <table class="rtab"><tbody id="rtab"></tbody></table>
     </article>
     <article class="pnl">
-     <div class="ph"><h2>rules.py</h2><span class="r">EVERY RULE THE DESK FOLLOWS · 调度规则</span></div>
+     <div class="ph"><h2>RULES</h2><span class="r">EVERY RULE THE DESK FOLLOWS · 调度规则</span></div>
      <div class="rl" id="rules"></div>
      <div class="flow"><span class="fl">dispatch.py · 顺序就是一切 · THE ORDER IS THE WHOLE POINT</span><div class="chips" id="chips"></div></div>
     </article>
     <article class="pnl">
-     <div class="ph"><h2>WORKSPACE<i>执行代码</i></h2><span class="r" id="codeMeta">python</span></div>
+     <div class="ph"><h2>WORKSPACE<i>执行工单</i></h2><span class="r" id="codeMeta">python</span></div>
      <pre class="code" id="code"></pre>
     </article>
    </section>
@@ -528,7 +570,7 @@ body{background:var(--page);overflow:hidden}
 </div>
 </template>
 
-<script src="CEO_SCRIPT_URL" data-mode="CEO_RUNTIME_MODE"></script>
+<script src="CEO_SCRIPT_URL" data-mode="kernel"></script>
 
 </body>
 </html>

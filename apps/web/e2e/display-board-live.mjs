@@ -57,32 +57,37 @@ try {
   assert.equal(snapshot.usage,null);
   const agent=snapshot.agents.find(a=>a.tasks.some(t=>t.id===tid));
   async function verifyTheme(host){
+    const spider=host==='#host-spider';
     const row=frame.locator(host+' #code .row[role=button]').filter({hasText:task.title});
     await expect(row).toHaveCount(1);
     await expect(row).toContainText(label);
+    if(spider)await expect(row.locator('.cm')).toHaveText('· '+label);
     await row.click();
     const dialog=page.getByRole('dialog');
     await expect(dialog).toContainText(tid);
     await expect(dialog).toContainText(label);
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-    if(task.active){
+    if(task.active||agent&&!agent.active){
       // Synthetic team can contain two identically titled roles. Identify the
-      // precise projected node by its position in the recorded roster, then
-      // assert the exact heading rather than ambiguously selecting by title.
-      const selector=host==='#host-spider'?' #cards .card[role=button]':' #agents li[role=button]';
+      // precise projected node by its unique record and roster position.
+      assert.ok(agent);
+      const selector=spider?' #cards [data-seat][role=button]':' #agents li[role=button]';
       const seats=frame.locator(host+selector);
       const index=snapshot.agents.findIndex(x=>x.id===agent.id);
-      assert.ok(index>=0&&index<12);
-      await expect(seats).toHaveCount(host==='#host-spider'?Math.min(12,snapshot.agents.length):snapshot.agents.length);
-      const seat=seats.nth(index);
-      await expect(seat.locator(host==='#host-spider'?'.nm b':'.b strong')).toHaveText(agent.title);
-      await expect(seat).toContainText(label);
-      await expect(seat).toContainText(stage);
+      assert.ok(index>=0);
+      const pageSize=12;
+      const pageIndex=spider?Math.floor(index/pageSize):0;
+      for(let i=0;i<pageIndex;i++)await frame.locator(host+' .ceo-seat-next').click();
+      await expect(seats).toHaveCount(spider?Math.min(pageSize,snapshot.agents.length-pageIndex*pageSize):snapshot.agents.length);
+      const seat=seats.nth(index-pageIndex*pageSize);
+      if(spider)await expect(seat).toHaveAttribute('data-seat',agent.id);
+      await expect(seat.locator(spider?'.nm b':'.b strong')).toHaveText(agent.title);
+      await expect(seat.locator(spider?'.tg':'.r')).toHaveText(task.active?stage:'SEAT');
+      if(task.active)await expect(seat).toContainText(label);
     }
   }
   await verifyTheme('#host-spider');
-  await frame.locator('#host-spider [data-series-pick]').click();
-  await frame.locator('[data-theme-id=ops]').click();
+  await page.getByLabel('工作台主题').selectOption('ops');
   await verifyTheme('#host-ops');
   await expect(frame.locator('#host-ops #s2')).toHaveText(task.active?'1':'0');
   await expect(frame.locator('#host-ops #s4')).toHaveText(task.accepted?'1':'0');

@@ -13,10 +13,9 @@ type Detail = { kind: 'task' | 'agent' | 'event'; id: string };
 const readOnly = { networkMode:'always', retry:false, gcTime:0, refetchOnWindowFocus:false, refetchOnReconnect:false } as const;
 // The real Kernel forbids inline JavaScript. Reuse its existing same-origin CSP;
 // the opaque child permits exactly the built static display script, no fetches.
-const frameHtml = (live:boolean) => {
+const frameHtml = () => {
   const url=new URL(scriptUrl,window.location.origin).href;
-  return vendor.replace('CEO_SCRIPT_URL',url).replace('CEO_SCRIPT_POLICY',url)
-    .replace('CEO_RUNTIME_MODE',live?'kernel':'demo');
+  return vendor.replace('CEO_SCRIPT_URL',url).replace('CEO_SCRIPT_POLICY',url);
 };
 
 export default function DisplayPage(){
@@ -25,7 +24,14 @@ export default function DisplayPage(){
   const {theme,choose}=useWarroomTheme();
   const themeRef=useRef(theme);themeRef.current=theme;
   const queryClient=useQueryClient();
-  const [demo,setDemo]=useState(false);
+  const [paused,setPaused]=useState(()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches??false);
+  const [speed,setSpeed]=useState(1);
+  const [full,setFull]=useState(false);
+  const [windowMode,setWindowMode]=useState(false);
+  const speedRef=useRef(speed);speedRef.current=speed;
+  const pauseRef=useRef(paused);pauseRef.current=paused;
+  const surface=useRef<HTMLElement>(null);
+  const [showList,setShowList]=useState(()=>window.matchMedia?.('(max-width: 760px)').matches??false);
   const [rechecking,setRechecking]=useState(false);
   const [detail,setDetail]=useState<Detail|null>(null);
   const [detailOpen,setDetailOpen]=useState(false);
@@ -37,7 +43,7 @@ export default function DisplayPage(){
   const list=useQuery({...readOnly,queryKey:['display','projects'],queryFn:({signal})=>readProjects(signal),
     // A file query owns normal polling. If no file can run, recover a transient
     // list failure/empty roster at low frequency; do not automatically retry denial.
-    refetchInterval:q=>demo||inaccessible(q.state.error)?false:
+    refetchInterval:q=>inaccessible(q.state.error)?false:
       q.state.error||!q.state.data?.some(p=>!requestedId||p.project_id===requestedId)?15000:false,
   });
   const rosterDenied=inaccessible(list.error);
@@ -55,7 +61,7 @@ export default function DisplayPage(){
       if(!current)throw new Error('Project no longer listed');
       return readFile(current,signal);
     },
-    enabled:!demo&&!!project&&!list.error, refetchInterval:q=>inaccessible(q.state.error)?false:15000});
+    enabled:!!project&&!list.error, refetchInterval:q=>inaccessible(q.state.error)?false:15000});
   const failure=list.error||file.error;
   // Keep a healthy last-checked snapshot while a normal poll is in flight.
   // A failed authorization/data read, however, invalidates precisely that prior
@@ -71,10 +77,32 @@ export default function DisplayPage(){
     : file.data?.project.project_id===id ? projectDisplay(file.data)
     : emptyDisplay();
   latest.current=snapshot;
-  function sendTheme(){if(demo)return;frame.current?.contentWindow?.postMessage({type:'ceo-warroom-set-theme',theme:themeRef.current},'*');}
+  function sendMotion(){
+    frame.current?.contentWindow?.postMessage({type:'ceo-display-speed',speed:speedRef.current},'*');
+    frame.current?.contentWindow?.postMessage({type:'ceo-display-motion',paused:pauseRef.current},'*');
+  }
+  useEffect(()=>{sendMotion();},[paused,speed,theme]);
+  useEffect(()=>{
+    function sync(){setFull(!!document.fullscreenElement);}
+    function escape(event:KeyboardEvent){if(event.key==='Escape'&&!dialog.current?.open)setWindowMode(false);}
+    document.addEventListener('fullscreenchange',sync);
+    document.addEventListener('keydown',escape);
+    return ()=>{
+      document.removeEventListener('fullscreenchange',sync);
+      document.removeEventListener('keydown',escape);
+    };
+  },[]);
+  async function fullscreen(){
+    if(windowMode){setWindowMode(false);return;}
+    try {
+      if(document.fullscreenElement)await document.exitFullscreen();
+      else await surface.current?.requestFullscreen();
+    } catch {if(!document.fullscreenElement)setWindowMode(true);}
+  }
+  function sendTheme(){frame.current?.contentWindow?.postMessage({type:'ceo-warroom-set-theme',theme:themeRef.current},'*');}
   useEffect(()=>{sendTheme();},[theme]);
   function send(){
-    if(!demo) frame.current?.contentWindow?.postMessage({type:'ceo-display-snapshot',snapshot:latest.current},'*');
+    frame.current?.contentWindow?.postMessage({type:'ceo-display-snapshot',snapshot:latest.current},'*');
   }
   useEffect(()=>{
     send();
@@ -84,13 +112,15 @@ export default function DisplayPage(){
       :snapshot.events.some(e=>e.id===detail.id))){
       setDetail(null);setDetailOpen(false);
     }
-  },[snapshot.state,snapshot.checked,id,demo]);
-  useEffect(()=>{setDetail(null);setDetailOpen(false);},[id,demo]);
+  },[snapshot.state,snapshot.checked,id]);
+  useEffect(()=>{setDetail(null);setDetailOpen(false);},[id]);
   useEffect(()=>{
     function receive(e:MessageEvent){
       if(e.source!==frame.current?.contentWindow||e.origin!=='null') return;
-      if(e.data?.type==='ceo-display-ready'){sendTheme();send();return;}
-      if(demo)return;
+      if(e.data?.type==='ceo-display-ready'){sendTheme();sendMotion();send();return;}
+      if(e.data?.type==='ceo-display-motion-state'&&typeof e.data.paused==='boolean'){
+        setPaused(e.data.paused);return;
+      }
       if(e.data?.type==='ceo-warroom-theme'&&isTheme(e.data.theme)){choose(e.data.theme);return;}
       // Fixed visual navigation only: no URLs, IDs, methods, payloads, or authority from the sandbox.
       if(e.data?.type==='ceo-warroom-route'){
@@ -110,7 +140,7 @@ export default function DisplayPage(){
       }
     }
     window.addEventListener('message',receive); return ()=>window.removeEventListener('message',receive);
-  },[demo,id,navigate]);
+  },[id,navigate]);
   useEffect(()=>{
     if(detailOpen&&!dialog.current?.open)dialog.current?.showModal();
     else if(!detailOpen&&dialog.current?.open)dialog.current.close();
@@ -120,7 +150,7 @@ export default function DisplayPage(){
     setRechecking(true);
     try {
       const current=await list.refetch();
-      if(current.isSuccess&&current.data.some(p=>p.project_id===id)&&!demo)await file.refetch();
+      if(current.isSuccess&&current.data.some(p=>p.project_id===id))await file.refetch();
     } finally {setRechecking(false);}
   }
   const a=detail?.kind==='agent'?snapshot.agents.find(x=>x.id===detail.id):undefined;
@@ -135,40 +165,44 @@ export default function DisplayPage(){
   const taskLink=orderFocus&&draft&&available(draft,orderFocus)?href(id,'order',orderFocus.id,orderFocus.round)
     :'/briefing'+base+(t&&!project?.engineering?'&task='+encodeURIComponent(t.id):'');
 
-  const status=demo?'DEMO · 模拟数据，不是 Kernel 状态':snapshot.state==='fresh'
+  const status=rechecking?'正在核实 Kernel 状态':snapshot.state==='fresh'
     ? 'Kernel 只读快照 · 核实 '+new Date(snapshot.checked!).toLocaleTimeString('zh-CN',{hour12:false})
     : snapshot.state==='stale'?'状态陈旧 / 连接失败，最后核实 '+(snapshot.checked?new Date(snapshot.checked).toLocaleTimeString():'—')
     : snapshot.state==='denied'?'项目不可访问 / 权限未核实':snapshot.state==='empty'?'暂无项目':'正在核实 Kernel 状态';
-  return <main className="ceo-display-page" id="main-content" tabIndex={-1}>
+  return <main ref={surface} className={'ceo-display-page'+(windowMode?' window-mode':'')} id="main-content" tabIndex={-1}>
     <a className="skip-link" href="#warroom-visual">跳到主要内容</a>
-    <div className="warroom-route-header"><WarroomBrand project={id}/><ThemeSelect/></div>
-    <WarroomNavigation project={id}/>
-    <header className="ceo-display-toolbar">
-      <NavLink to={'/briefing'+base}>← 返回工作台 · 项目简报</NavLink>
-      <label>项目 <select aria-label="大屏项目" value={id} onChange={e=>pick(e.target.value)} disabled={demo||inaccessible(list.error)}>
-        {!project&&<option value={id}>{id?'当前项目不可用':'暂无项目'}</option>}
-        {projects.map(p=><option value={p.project_id} key={p.project_id}>{p.title}</option>)}
-      </select></label>
-      <div role="group" aria-label="大屏数据模式">
-        <button type="button" aria-pressed={!demo} onClick={()=>setDemo(false)}>Kernel</button>
-        <button type="button" aria-pressed={demo} onClick={()=>setDemo(true)}>原版 DEMO</button>
+    <header className="warroom-route-header">
+      <WarroomBrand project={id}/>
+      <div className="project-select-wrap">
+        <select aria-label="大屏项目" value={id} onChange={e=>pick(e.target.value)} disabled={!projects.length||inaccessible(list.error)}>
+          {!project&&<option value={id}>{id?'当前项目不可用':'暂无项目'}</option>}
+          {projects.map(p=><option value={p.project_id} key={p.project_id}>{p.title}</option>)}
+        </select>
       </div>
-      <button type="button" onClick={()=>void refresh()} disabled={demo||list.isFetching||file.isFetching}>重新核实</button>
-      <button type="button" onClick={()=>{setDetail(null);setDetailOpen(true);}} disabled={demo||snapshot.state!=='fresh'}>全部记录</button>
-      <output className={'ceo-display-source '+snapshot.state} role={snapshot.state==='denied'||snapshot.state==='stale'?'alert':'status'}>{status}</output>
+      <WarroomNavigation project={id}/>
+      <div className="ceo-display-toolbar">
+        <ThemeSelect/>
+        <button type="button" onClick={()=>void refresh()} disabled={list.isFetching||file.isFetching||rechecking}>{rechecking?'核实中…':'重新核实'}</button>
+        <button type="button" onClick={()=>{setDetail(null);setDetailOpen(true);}} disabled={snapshot.state!=='fresh'}>全部记录</button>
+        {theme==='spider'&&<button type="button" aria-label="动画倍速" aria-pressed={speed===3} onClick={()=>setSpeed(speed===1?3:1)}>×{speed}</button>}
+        {theme==='spider'&&<button type="button" aria-pressed={paused} onClick={()=>setPaused(!paused)}>{paused?'继续动画':'暂停动画'}</button>}
+        <button type="button" aria-pressed={full||windowMode} onClick={()=>void fullscreen()}>{full||windowMode?'退出全屏':'全屏'}</button>
+      </div>
+      {windowMode&&<span className="window-notice" role="note">浏览器未允许全屏，已铺满窗口</span>}
     </header>
-    <iframe id="warroom-visual" key={(demo?'demo':'kernel')+id+(snapshot.state==='denied'?'/denied':'')} ref={frame} title={demo?'Cyber Daddy v2 original simulation':'Cyber Daddy v2 Kernel read-only display'}
-      srcDoc={frameHtml(!demo)} sandbox="allow-scripts" allowFullScreen onLoad={()=>{sendTheme();send();}} className="ceo-display-frame"/>
-    <footer className="ceo-display-footer">Visual design: Cyber Daddy / 赛博老爸 · MIT v2.0.0 · CEO Agent 数据适配 ·
-      {demo?' 模拟演示':' 所有实际数据取自 Kernel；未知指标不估算；动画暂停不暂停项目'}
-    </footer>
-    {snapshot.state==='fresh'&&!demo&&<details className="ceo-display-accessible"><summary>可访问记录列表 · {snapshot.tasks.length} 个工单 / {snapshot.agents.length} 个职责</summary>
+    <output className={'ceo-display-source '+snapshot.state} role={snapshot.state==='denied'||snapshot.state==='stale'?'alert':'status'}>{status}</output>
+    <iframe id="warroom-visual" key={JSON.stringify([id,snapshot.state==='denied'])} ref={frame} title="Cyber Daddy v2 Kernel read-only display"
+      srcDoc={frameHtml()} sandbox="allow-scripts" onLoad={()=>{sendTheme();sendMotion();send();}} className={'ceo-display-frame'+(theme==='spider'&&snapshot.agents.length<=5?' compact':'')}/>
+    <footer className="ceo-display-footer">赛博老爸 / Cyber Daddy · MIT v2.0.0　数据来自 Kernel　未知指标留空　暂停动画不影响项目执行</footer>
+    {snapshot.state==='fresh'&&<details className="ceo-display-accessible" open={showList} onToggle={ev=>setShowList(ev.currentTarget.open)}><summary>可访问记录列表 · {snapshot.tasks.length} 个工单 / {snapshot.agents.length} 个职责</summary>
       <div><h2>职责</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'agent',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status}</button>)}</div>
       <div><h2>工单</h2>{snapshot.tasks.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'task',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status}</button>)}</div>
       {!snapshot.tasks.length&&<p>无正式工单</p>}
+      {snapshot.events.length>0&&<div><h2>事件</h2>{snapshot.events.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'event',id:x.id});setDetailOpen(true);}}>{x.time} · {x.type}</button>)}</div>}
     </details>}
     <dialog ref={dialog} className="ceo-display-dialog" aria-label="Kernel 真实记录" onClose={()=>setDetailOpen(false)}>
       <button type="button" className="ceo-display-close" onClick={()=>setDetailOpen(false)}>关闭</button>
+      <div className="record-kind">{a?'团队职责':t?'项目工单':e?'执行事件':'项目档案'}</div>
       <h1>{a?.title||t?.title||e?.type||'Kernel 真实记录'}</h1>
       {a&&<><p>{a.profile} · {a.status}</p><h2>绑定工单</h2>{!a.tasks.length&&<p>无正式工单</p>}
         {a.tasks.map(x=><button key={x.id} onClick={()=>setDetail({kind:'task',id:x.id})}>{x.title} · {x.status}</button>)}</>}
