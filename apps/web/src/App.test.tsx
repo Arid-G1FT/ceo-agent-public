@@ -71,6 +71,21 @@ describe('first project name', () => {
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ title, goal });
   });
 
+  it('keeps distinct long project names when the browser lacks a segmenter', () => {
+    const original = Object.getOwnPropertyDescriptor(Intl, 'Segmenter');
+    try {
+      Object.defineProperty(Intl, 'Segmenter', { configurable: true, value: undefined });
+      renderApp('/projects/new');
+      for (const name of ['甲', '乙']) {
+        fireEvent.change(screen.getByLabelText(/目标/), { target: { value: name.repeat(45) } });
+        expect(screen.getByLabelText('项目名称').closest('form')!.textContent).toContain(name.repeat(39) + '…');
+      }
+    } finally {
+      if (original) Object.defineProperty(Intl, 'Segmenter', original);
+      else Reflect.deleteProperty(Intl, 'Segmenter');
+    }
+  });
+
   it('shortens a long default without splitting emoji and submits the preview', async () => {
     const goal = '甲'.repeat(39) + '😀' + '乙'.repeat(10);
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

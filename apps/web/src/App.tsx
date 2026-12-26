@@ -24,11 +24,17 @@ function defaultProjectTitle(goal: string) {
   const sentence = (boundary < 0 ? text : text.slice(0, boundary)).trim() || text;
   if (sentence.length <= 40) return sentence;
   // Keep emoji sequences intact on browsers with grapheme support.
-  if (typeof Intl.Segmenter !== 'function') return Array.from(sentence).length <= 40 ? sentence : '新项目';
   const characters: string[] = [];
-  for (const { segment } of new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(sentence)) {
-    characters.push(segment);
-    if (characters.length > 40) break;
+  if (typeof Intl.Segmenter === 'function') {
+    for (const { segment } of new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(sentence)) {
+      characters.push(segment);
+      if (characters.length > 40) break;
+    }
+  } else {
+    for (const character of sentence) {
+      characters.push(character);
+      if (characters.length > 40) break;
+    }
   }
   if (characters.length <= 40) return sentence;
   let prefix = characters.slice(0, 39).join('');
@@ -374,11 +380,18 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   if (!projectId) return <EmptyProject />;
   const teamManaged = project?.metadata?.execution_mode === 'host';
   const paused = project?.status === 'PAUSED';
-  const done = new Set(tasks.filter(task => task.status === 'DONE').map(task => task.task_id));
-  const dependenciesDone = (task: Task) => (task.dependencies ?? []).every(id => done.has(id));
-  const taskStatus = (task: Task) => task.status === 'READY' && !dependenciesDone(task)
-    ? <Status value="BLOCKED" label="等待前置工单" /> : <Status value={task.status} />;
-  const readyIds = tasks.filter(task => task.status === 'READY' && dependenciesDone(task)).map(task => task.task_id);
+  const states = new Map(tasks.map(task => [task.task_id, task.status]));
+  const prerequisite = (task: Task) => {
+    const required = (task.dependencies ?? []).map(id => states.get(id));
+    if (required.includes('CANCELLED')) return 'cancelled';
+    if (required.includes(undefined)) return 'missing';
+    return required.every(status => status === 'DONE') ? 'ready' : 'waiting';
+  };
+  const waiting = (task: Task) => task.status === 'READY' && prerequisite(task) !== 'ready';
+  const taskStatus = (task: Task) => waiting(task)
+    ? <Status value="BLOCKED" label={prerequisite(task) === 'waiting' ? '等待前置工单' : '需核对前置工单'} />
+    : <Status value={task.status} />;
+  const readyIds = tasks.filter(task => task.status === 'READY' && prerequisite(task) === 'ready').map(task => task.task_id);
   const pendingCount = decisions.filter(decision => pendingDecision(decision, projectId)).length;
   return <div className="page briefing-page task-reading">
     <PageHeading title={project?.title || '项目简报'} description={project?.goal || '在这里看各张工单的进度和接下来需要做什么。'} action={
@@ -401,7 +414,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
       <div><span className="metric-label">工单总数</span><strong>{tasksQuery.isSuccess ? tasks.length : '—'}</strong></div>
       <div><span className="metric-label">执行中</span><strong>{tasksQuery.isSuccess ? tasks.filter((t) => ['IN_PROGRESS', 'RUNNING'].includes(t.status)).length : '—'}</strong></div>
       <div className={pendingCount ? 'metric-attention' : ''}><span className="metric-label">待我决定</span><strong>{decisionsQuery.isSuccess ? pendingCount : '—'}</strong></div>
-      <div><span className="metric-label">等待处理</span><strong>{tasksQuery.isSuccess ? tasks.filter(t => ['BLOCKED', 'FAILED'].includes(t.status) || (t.status === 'READY' && !dependenciesDone(t))).length : '—'}</strong></div>
+      <div><span className="metric-label">等待处理</span><strong>{tasksQuery.isSuccess ? tasks.filter(t => ['BLOCKED', 'FAILED'].includes(t.status) || waiting(t)).length : '—'}</strong></div>
     </section>
     {!tasks.length && tasksQuery.isSuccess && <p className="record-help">还没有工单。请先生成计划，再选择要执行的任务。</p>}
     {(plan.error || executeReady.error) && <div className="inline-alert error" role="alert"><PlainError error={plan.error || executeReady.error} /></div>}
@@ -418,7 +431,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
       </section>
       <section className="panel inspector-panel" aria-labelledby="inspector-heading">
         <div className="panel-heading"><h2 id="inspector-heading">{selectedTask?.title || '工单详情'}</h2>{selectedTask && taskStatus(selectedTask)}</div>
-        {selectedTask ? <TaskInspector key={selectedTask.task_id} task={selectedTask} project={project} dependenciesDone={dependenciesDone(selectedTask)} /> : <div className="state-panel"><strong>选择一张工单查看进度</strong></div>}
+        {selectedTask ? <TaskInspector key={selectedTask.task_id} task={selectedTask} project={project} prerequisite={prerequisite(selectedTask)} /> : <div className="state-panel"><strong>选择一张工单查看进度</strong></div>}
       </section>
     </div>
     {(localCodexContact(project?.metadata?.workflow_contact) || localCodexContact(selectedTask?.workflow_contact)) && <section className="record-extra" aria-label="项目联络">
@@ -444,7 +457,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   </div>;
 }
 
-function TaskInspector({ task, project, dependenciesDone }: { task: Task; project?: Project; dependenciesDone: boolean }) {
+function TaskInspector({ task, project, prerequisite }: { task: Task; project?: Project; prerequisite: 'ready' | 'waiting' | 'cancelled' | 'missing' }) {
   const queryClient = useQueryClient();
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>();
   const [notice, setNotice] = useState('');
@@ -519,7 +532,7 @@ function TaskInspector({ task, project, dependenciesDone }: { task: Task; projec
   // An existing host work order remains team-managed even when viewing an older attempt.
   const teamManaged = project?.metadata?.execution_mode === 'host' || attempts.some(item => item.provider === 'host');
   const paused = project?.status === 'PAUSED';
-  const canRun = project && !paused && !teamManaged && dependenciesDone && historyReady && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
+  const canRun = project && !paused && !teamManaged && prerequisite === 'ready' && historyReady && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
   const nextStep = () => {
     if (task.status === 'CANCELLED') return '工单已取消，当前没有需要你执行的操作。';
     if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
@@ -532,7 +545,9 @@ function TaskInspector({ task, project, dependenciesDone }: { task: Task; projec
       if (task.status === 'BLOCKED') return '工单暂时无法推进。请在原工作对话中核对原因。';
       return latest ? '请在原工作对话中核对最新记录。如需修改，由团队重新接单。' : '请回到原工作对话，等待团队接单。';
     }
-    if (!dependenciesDone) return '等前置工单全部完成后，就可以执行这张工单。';
+    if (prerequisite === 'cancelled') return '前置工单已取消，请联系项目负责人调整计划。';
+    if (prerequisite === 'missing') return '找不到前置工单，请刷新项目或联系项目负责人核对。';
+    if (prerequisite === 'waiting') return '等前置工单全部完成后，就可以执行这张工单。';
     if (task.status === 'BLOCKED') return attempt?.status === 'SUSPENDED'
       ? '执行已暂停，等你处理审批请求后才能继续。'
       : '工单暂时无法推进。请查看前置工单或联系项目负责人。';

@@ -198,6 +198,23 @@ describe('task execution controls', () => {
     expect(request).not.toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' }));
   });
 
+  it.each([
+    ['cancelled', /前置工单已取消/],
+    ['missing', /找不到前置工单/],
+  ] as const)('explains a %s dependency without suggesting that waiting will unblock it', async (state, reason) => {
+    const request = installMock(attempt, [
+      { ...task, task_id: 't3', title: '汇总', dependencies: ['t1'] },
+      ...(state === 'cancelled' ? [{ ...task, task_id: 't1', title: '原资料', status: 'CANCELLED' }] : []),
+    ]);
+    renderApp();
+    await screen.findByRole('heading', { name: '汇总', level: 2 });
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(screen.queryByText(/等前置工单全部完成后/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '并行执行就绪任务' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '模拟执行' })).toBeNull();
+    expect(request).not.toHaveBeenCalledWith('/api/v1/projects/p1/attempts:run-ready', expect.objectContaining({ method: 'POST' }));
+  });
+
   it('allows a READY work order once its dependency is DONE', async () => {
     installMock(attempt, [
       { ...task, task_id: 't3', title: '汇总', dependencies: ['t1'] },
