@@ -86,6 +86,69 @@ describe('organization workspace partial results', () => {
 });
 
 describe('responsibility map', () => {
+  it.each(['分工图', '工单顺序'])('fits one lead and fourteen parallel checks in %s without losing links or focus', view => {
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1419);
+    try {
+      const workers = Array.from({ length: 14 }, (_, i) => role('role-' + i, '检查 ' + i, 'lead'));
+      const checks = workers.map((worker, i) => order('work-' + i, '核对 ' + i, worker.node_id));
+      const { container } = render(<ResponsibilityMap nodes={[role('lead', '负责人'), ...workers]}
+        tasks={[...checks, order('report', '汇总', 'lead', checks.map(check => check.task_id))]} />);
+      fireEvent.click(screen.getByRole('tab', { name: view }));
+      const team = view === '分工图';
+      const list = screen.getByRole('list', { name: team ? '团队角色列表' : '工单列表' });
+      const items = within(list).getAllByRole('listitem');
+      expect(items).toHaveLength(15);
+      expect(screen.getByText(team ? '14 位成员向同一位负责人汇报' : '先完成 14 张工单，再开始最后一张')).toBeTruthy();
+      expect(links(container)).toHaveLength(14);
+      for (let i = 0; i < 14; i++) {
+        expect(links(container)).toContainEqual(team ? ['lead', 'role-' + i] : ['work-' + i, 'report']);
+      }
+      const boxes = items.map(({ style }) => ({
+        left: parseInt(style.left), top: parseInt(style.top),
+        width: parseInt(style.width), height: parseInt(style.height),
+      }));
+      expect(Math.max(...boxes.map(box => box.top + box.height))).toBeLessThanOrEqual(544);
+      expect(Math.max(...boxes.map(box => box.left + box.width))).toBeLessThanOrEqual(1419);
+      for (const [i, box] of boxes.entries()) {
+        expect(box.width).toBeGreaterThanOrEqual(160);
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        for (const other of boxes.slice(i + 1)) {
+          expect(box.left + box.width <= other.left || other.left + other.width <= box.left ||
+            box.top + box.height <= other.top || other.top + other.height <= box.top).toBe(true);
+        }
+      }
+      const last = within(list).getByRole('button', { name: team ? '检查 13' : '核对 13' });
+      fireEvent.click(last);
+      expect(last.getAttribute('aria-pressed')).toBe('true');
+      const detail = screen.getByRole('region', { name: team ? '角色详情 · 检查 13' : '工单详情 · 核对 13' });
+      fireEvent.click(within(detail).getByRole('button', { name: team ? /负责人/ : /汇总/ }));
+      expect(within(list).getByRole('button', { name: team ? '负责人' : '汇总' })).toBe(document.activeElement);
+    } finally {
+      width.mockRestore();
+    }
+  });
+
+  it('reflows after resizing without ResizeObserver and keeps the selected card', () => {
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1419);
+    vi.stubGlobal('ResizeObserver', undefined);
+    try {
+      const workers = Array.from({ length: 9 }, (_, i) => role('role-' + i, '检查 ' + i, 'lead'));
+      const { container } = render(<ResponsibilityMap nodes={[role('lead', '负责人'), ...workers]} tasks={[]} />);
+      const list = screen.getByRole('list', { name: '团队角色列表' });
+      const selected = within(list).getByRole('button', { name: '检查 8' });
+      fireEvent.click(selected);
+      width.mockReturnValue(246);
+      fireEvent(window, new Event('resize'));
+      const items = within(list).getAllByRole('listitem');
+      expect(items.every(({ style }) => parseFloat(style.left) + parseFloat(style.width) <= 246)).toBe(true);
+      expect(links(container)).toHaveLength(9);
+      expect(selected.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
+      width.mockRestore();
+    }
+  });
+
   it('keeps seven peer roles independent and opens the actual assigned order', () => {
     const nodes = Array.from({ length: 7 }, (_, i) => role(`role-${i}`, `职责 ${i + 1}`));
     const tasks = nodes.map((node, i) => order(`order-${i}`, `工单 ${i + 1}`, node.node_id));
