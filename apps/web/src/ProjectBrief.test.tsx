@@ -43,7 +43,7 @@ it('reports completed orders without claiming owner acceptance on the board',()=
   client.clear();
 });
 
-it.each(['bound','previous round','other project','other attempt','other review','not checked','returned','stale','missing originals','missing attempt','unknown reason'])(
+it.each(['bound','previous round','other project','other attempt','other review','not checked','returned','stale','missing originals','missing attempt','unknown reason','stale approval','unverified approval','revoked','other claim','other file','other dispatch'])(
   'only reports independent review with a matching current receipt (%s)',mode=>{
     const ok={status:'RECORDED',reason:'BOUND_ORDER',ref:'t1'};
     const unknown={status:'UNVERIFIED',reason:'NO_USER_ACCEPTANCE_SOURCE',ref:null};
@@ -52,10 +52,14 @@ it.each(['bound','previous round','other project','other attempt','other review'
     const board={...make().board!,project_status:'COMPLETED',
       orders:[{...order,attempt_id:mode==='missing attempt'?undefined:'a1',phase:mode==='returned'?'RETURNED':'DONE',review_id:'r1'}],
       receipt_trail:{schema:1,project_id:mode==='other project'?'p0':'p',iteration_id:mode==='previous round'?'old':null,
-        intent:ok,approval:ok,owner_acceptance:unknown,
+        intent:ok,approval:mode==='stale approval'?{status:'CONFLICT',reason:'SCOPE_OR_ROUND_MISMATCH'}:
+          mode==='unverified approval'?unknown:ok,owner_acceptance:unknown,
         orders:[{task_id:'t1',attempt_id:mode==='missing attempt'?null:mode==='other attempt'?'a0':'a1',first_gap:null,
-          steps:{dispatch:ok,claim:ok,start:ok,submission:mode==='missing originals'?unknown:ok,independent_review:receipt}}]}};
-    const {container}=page(make({board}),[],mode!=='stale');
+          steps:{dispatch:mode==='other dispatch'?{...ok,ref:'old-task'}:ok,
+            claim:{...ok,ref:mode==='other claim'?'old-attempt':'a1'},start:ok,
+            submission:mode==='missing originals'?unknown:{...ok,ref:mode==='other file'?'old-file':'f1'},
+            independent_review:receipt}}]}};
+    const {container}=page(make({board,revoked:mode==='revoked'}),[],mode!=='stale');
     const decision=container.querySelector('ul li')!.textContent!;
     expect(container.textContent).not.toMatch(/已签收|签收证据|已验收|用户已接收/);
     if(mode==='bound'){

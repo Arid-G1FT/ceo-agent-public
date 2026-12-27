@@ -336,14 +336,15 @@ it('names the engineering receipt and links to the project brief once without hi
   const recorded=(ref:string)=>({status:'RECORDED',ref});
   const done={task_id:'done',attempt_id:'a1',receiver:'r',review_id:'review',phase:'DONE',deliveries:['doc']};
   const active={task_id:'next',receiver:'r',phase:'DISPATCHED',deliveries:[]};
-  const run={task_id:'done',attempt_id:'a1',artifact_ids:['doc'],status:'COMPLETED',provider:'host'};
+  const run={task_id:'done',attempt_id:'a1',artifact_ids:['doc'],status:'SUBMITTED',provider:'host',
+    review_id:'review',review:{attempt_id:'a1',review_id:'review',reviewer_type:'HOST_INDEPENDENT',conclusion:'PASSED'}};
   const file={
     project:{project_id:'p1',title:'校对项目',engineering:true,status:'ACTIVE'},checked:'2026-12-22T11:00:00Z',
     draft:{project_id:'p1',version:2,revoked:false,stage:'ACTIVE',board:{
       project_status:'ACTIVE',roles:{r:'执行者 1'},messages:[],requests:[],orders:[done,active],
       receipt_trail:{schema:1,project_id:'p1',iteration_id:null,approval:recorded('scope'),
         orders:[{task_id:'done',attempt_id:'a1',steps:{dispatch:recorded('done'),claim:recorded('a1'),
-          submission:recorded('doc'),independent_review:recorded('review')}}]},
+          submission:recorded('doc'),independent_review:{...recorded('review'),reason:'INDEPENDENT_PASS'}}}]},
     }},
     nodes:[],earlierNodes:[],events:[],decisions:[],
     artifacts:[{artifact_id:'doc',attempt_id:'a1',project_id:'p1'}],

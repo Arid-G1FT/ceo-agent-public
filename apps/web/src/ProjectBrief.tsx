@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Draft } from './Engineering';
 import type { EventRecord } from './api';
 import { RoundReceiptTrail } from './RoundReceiptTrail';
+import { currentReview } from './directory/model';
 import { eventName } from './recordLabels';
 
 const phase: Record<string, string> = {
@@ -51,15 +52,6 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
     const proof = row?.steps[stage];
     return proof?.status==='RECORDED' && (stage!=='independent_review' || proof.ref===o.review_id);
   };
-  // A link from an older board can open a record without proving this round passed.
-  const reviewed=(o:typeof orders[number])=>{
-    if (!fresh || !scoped || !o.attempt_id || !validId(o.review_id)) return false;
-    const matches=scoped.orders.filter(r=>r.task_id===o.task_id);
-    if (matches.length!==1 || matches[0].attempt_id!==o.attempt_id) return false;
-    const {submission, independent_review:review}=matches[0].steps;
-    return submission?.status==='RECORDED' && review?.status==='RECORDED'
-      && review.reason==='INDEPENDENT_PASS' && review.ref===o.review_id;
-  };
   const delivered=orders.filter(o=>o.deliveries.length || ['DONE','SUBMITTED'].includes(o.phase));
   const open=messages.filter(m=>m.status!=='CLOSED');
   const projectHold=open.some(m=>!m.task_id);
@@ -82,7 +74,7 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
     <h3>交付了什么</h3>
     {delivered.some(o=>o.phase==='DONE') && <p>工单完成后，用户验收需单独确认。</p>}
     {!delivered.length ? <p>尚无本轮可核对的交付。</p> : <ul>{delivered.map(o=><li key={o.task_id}>{o.title} ·
-      {o.phase==='DONE' ? (reviewed(o) ? '独立复核通过' : '工单已完成，复核结果待核实') : phase[o.phase] ?? '状态未验证'}
+      {o.phase==='DONE' ? (fresh && currentReview(data,o) ? '独立复核通过' : '工单已完成，复核结果待核实') : phase[o.phase] ?? '状态未验证'}
       {actionable && proved(o,'submission') && o.deliveries.filter(validId).map(id=><span key={id}> · <a href={'/api/v1/artifacts/'+encodeURIComponent(id)+'/download'} download>下载产物 {id}</a></span>)}
       {actionable && o.phase==='DONE' && proved(o,'independent_review') && validId(o.review_id) && <> · <a href={'/api/v1/reviews/'+encodeURIComponent(o.review_id!)}>复核记录 {o.review_id}</a></>}
     </li>)}</ul>}

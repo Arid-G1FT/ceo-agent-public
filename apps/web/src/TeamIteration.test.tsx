@@ -27,6 +27,14 @@ const iteration: Iteration = {
 const mission = { task_id: 'mission', title: '拟定界面拆分', phase: 'DONE', receiver: 'host-ui',
   kind: 'mission', waiting_for: [], directions: ['12345678-final'] };
 
+it('counts completed orders without assuming an independent pass', () => {
+  render(<TeamIteration iteration={iteration} orders={[mission]} />);
+  const team=screen.getByRole('region',{name:'本轮团队'});
+  expect(team.textContent).toContain('已完成 1 / 1 张工单');
+  expect(team.textContent).toContain('工单已完成');
+  expect(team.textContent).not.toMatch(/独立复核通过|用户已签收/);
+});
+
 it('retains the actual split author when future execution seats change', () => {
   const current = { ...iteration.branches[0], manager: 'new-ui', design_author: 'host-ui', split_author: 'prior-lead' };
   const original = { ...mission, receiver: 'prior-lead', manager: 'prior-lead' };

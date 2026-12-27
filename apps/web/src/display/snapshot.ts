@@ -1,3 +1,4 @@
+import { currentReview } from '../directory/model';
 import { accepted, agentLabel, claimOf, submissionOf, ticketStage, type FileData, type Ticket } from '../office/records';
 import type { EventRecord } from '../api';
 import { eventName } from '../recordLabels';
@@ -327,9 +328,16 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
       && expiresAt !== undefined && expiresAt > checkedAt
       && ((!board&&!t.order)||formalPhase!==undefined);
     const review = t.currentRun?.review;
-    const verifiedAcceptance = accepted(t);
+    const historicalPass = accepted(t);
+    const files = t.currentRun?.artifact_ids;
+    const verifiedAcceptance = historicalPass && (!(file.project.engineering || board || t.order) ||
+      (!!file.draft && boardMatches && row.review_id===review?.review_id && row.review_id===t.order?.review_id
+        && row.review_id===t.currentRun?.review_id && review?.attempt_id===row.attempt_id
+        && files?.length===row.deliveries.length && files.every((id,i)=>id===row.deliveries[i])
+        && currentReview(file.draft,row)));
     const workPhase = active ? formalPhase : undefined;
-    const label = stage.label === '待复核' && review ? '复核结果待确认' : stage.label;
+    const label = (historicalPass && !verifiedAcceptance) || (stage.label === '待复核' && review)
+      ? '复核结果待确认' : stage.label;
     const [status, checkpoint] = taskProgress(label, stage.tone === 'taken', active, workPhase);
     return { id: t.task_id, title: clean(t.title) || '未命名工单', status, checkpoint,
       active, accepted: verifiedAcceptance, node: t.node_id, workPhase,
