@@ -65,6 +65,9 @@ export type Decision = {
 
 export type Artifact = {
   artifact_id: string;
+  project_id?: string;
+  logical_artifact_id?: string;
+  supersedes?: string;
   attempt_id: string;
   name: string;
   version: string;

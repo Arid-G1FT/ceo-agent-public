@@ -261,3 +261,129 @@ it('drops batch results and diagnostics when switching projects', async () => {
   expect(screen.queryByText(/p1-private/)).toBeNull();
   expect(screen.queryByText(/张工单返回错误/)).toBeNull();
 });
+
+describe('explicit delivery revisions', () => {
+  const original = { project_id:'p1', artifact_id:'original', attempt_id:'run1', name:'proof.txt', version:'1',
+    content_type:'text/plain', access_scope:'PROJECT', sha256:'a'.repeat(64), review_status:'AI_REVIEWED' };
+  const updated = { ...original, artifact_id:'updated', attempt_id:'run2', logical_artifact_id:'original',
+    supersedes:'original', version:'2', sha256:'b'.repeat(64) };
+  const recorded = (ref: string) => ({status:'RECORDED', ref});
+  function readBoard(pending = false) {
+    const orders = [original, updated].map((file, i) => ({
+      task_id:'job'+i, receiver:'editor', attempt_id:file.attempt_id, deliveries:[file.artifact_id],
+      phase:i && pending ? 'SUBMITTED' : 'DONE', review_id:i && pending ? undefined : 'review'+i,
+    }));
+    return {
+      project_id:'p1', version:2, revoked:false,
+      board:{project_status:'ACTIVE', roles:{editor:'校对'}, orders, messages:[], requests:[],
+        receipt_trail:{schema:1, project_id:'p1', iteration_id:null, approval:recorded('scope'),
+          orders:orders.map(o=>({...o,steps:{dispatch:recorded(o.task_id),claim:recorded(o.attempt_id),
+            submission:recorded(o.deliveries[0]),independent_review:o.review_id && recorded(o.review_id)}}))}},
+    };
+  }
+  function visit(files: unknown[], board: unknown, path = '/delivery?project=p1') {
+    vi.stubGlobal('fetch', async (url: string) => Response.json(
+      url === '/api/v1/projects' ? [{...project, metadata:{engineering:{}}}] :
+      url === '/api/v1/projects/p1/artifacts' ? files : url === '/api/v1/workbench/projects/p1' ? board :
+      url === '/api/v1/projects/p1/tasks' ? [original, updated].map((f, i) => ({
+        task_id:'job'+i, title:['封面初校','封面复校'][i], project_id:'p1', attempt_ids:[f.attempt_id]})) : []));
+    renderApp(path);
+  }
+  const download = () => document.querySelector('.artifact-detail a[download]')?.getAttribute('href');
+
+  it.each([true, false])('selects the proven revision with its own receipt, pending=%s', async pending => {
+    const latest = {...updated, review_status:pending ? 'PENDING' : 'AI_REVIEWED'};
+    visit([original, latest], readBoard(pending));
+    await waitFor(() => expect(download()).toBe('/api/v1/artifacts/updated/download'));
+    expect(await screen.findByRole('heading', {level:2, name:'封面复校'})).toBeTruthy();
+    const label = pending ? /修订待复核/ : /本轮修订/;
+    expect(screen.getByRole('button', {name:label}).getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('.artifact-detail .hash-block code')?.textContent).toBe(latest.sha256);
+    expect(document.querySelector('.artifact-detail')?.textContent).toContain(pending ? '暂未确认复核结果' : '未经人工抽验');
+    fireEvent.click(screen.getByRole('button', {name:/历史版本.*版本 1/}));
+    expect(download()).toBe('/api/v1/artifacts/original/download');
+    expect(screen.getByRole('link', {name:'下载历史版本'})).toBeTruthy();
+    expect(document.querySelector('.artifact-detail .hash-block code')?.textContent).toBe(original.sha256);
+    fireEvent.click(screen.getByRole('button', {name:'查看版本 2'}));
+    expect(download()).toBe('/api/v1/artifacts/updated/download');
+  });
+
+  it.each(['same name', 'wrong project', 'missing predecessor', 'unrelated family', 'fork', 'stale attempt',
+    'old round', 'rejected', 'revoked', 'missing review', 'incomplete archive', 'unverified original'])(
+    'does not promote a guess or a conflicting revision (%s)', async reason => {
+      const board = readBoard();
+      const next: Partial<typeof updated> = {...updated};
+      const extra = [];
+      if (reason === 'same name') { delete next.logical_artifact_id; delete next.supersedes; }
+      if (reason === 'wrong project') next.project_id = 'p2';
+      if (reason === 'missing predecessor') next.supersedes = 'absent';
+      if (reason === 'unrelated family') next.logical_artifact_id = 'different';
+      if (reason === 'fork') extra.push({...updated,artifact_id:'fork',attempt_id:'run3',version:'3'});
+      if (reason === 'stale attempt') next.attempt_id = 'expired';
+      if (reason === 'old round') Object.assign(board.board.receipt_trail, {iteration_id:'previous'});
+      if (reason === 'rejected') next.review_status = 'REJECTED';
+      if (reason === 'revoked') board.revoked = true;
+      if (reason === 'missing review') board.board.receipt_trail.orders[1].steps.independent_review = recorded('other');
+      if (reason === 'incomplete archive') board.board.orders[1].deliveries.push('missing-from-archive');
+      if (reason === 'unverified original') board.board.receipt_trail.orders[1].steps.submission.status='CONFLICT';
+      visit([original,next,...extra], board);
+      await screen.findByRole('heading', {level:2, name:'封面初校'});
+      await waitFor(() => expect(document.querySelector('.artifact-detail')?.textContent).toContain(
+        reason === 'same name' ? '工单交付文件' : '版本关系待核对'));
+      expect(screen.queryByRole('button', {name:/本轮修订|修订待复核|历史版本/})).toBeNull();
+      expect(download()).toBe('/api/v1/artifacts/original/download');
+    },
+  );
+
+  it('does not hide an unrelated first file or group it by name', async () => {
+    const other = {...original, artifact_id:'other', attempt_id:'elsewhere'};
+    visit([other, updated, original], readBoard());
+    await screen.findByRole('button', {name:/本轮修订/});
+    expect(download()).toBe('/api/v1/artifacts/other/download');
+    expect(screen.getAllByRole('button', {name:/历史版本/})).toHaveLength(1);
+  });
+
+  it('follows an explicit three-version chain even when the file list is not ordered', async () => {
+    const middle = {...updated, artifact_id:'middle', attempt_id:'mid', sha256:'c'.repeat(64)};
+    const latest = {...updated, supersedes:'middle', version:'3'};
+    visit([middle, latest, original], readBoard());
+    expect(await screen.findByRole('button', {name:/本轮修订.*版本 3/})).toBeTruthy();
+    expect(screen.getAllByRole('button', {name:/历史版本/})).toHaveLength(2);
+    expect(download()).toBe('/api/v1/artifacts/updated/download');
+    expect(screen.getByText(/修订自版本 2/)).toBeTruthy();
+  });
+
+  it('does not call a revision current when a later record points to it without a matching family', async () => {
+    const unknown = {...updated, artifact_id:'orphan', attempt_id:'third', version:'3',
+      sha256:'d'.repeat(64), logical_artifact_id:'unrelated', supersedes:'updated'};
+    visit([original, updated, unknown], readBoard());
+    await screen.findByRole('heading', {level:2, name:'封面初校'});
+    expect(screen.getByText(/版本关系待核对/)).toBeTruthy();
+    expect(screen.queryByRole('button', {name:/本轮修订|修订待复核/})).toBeNull();
+  });
+
+  it('keeps the manually selected original after a refreshed review', async () => {
+    const client = new QueryClient({ defaultOptions:{queries:{retry:false}} });
+    let pending = true;
+    vi.stubGlobal('fetch', async (url: string) => Response.json(
+      url === '/api/v1/projects' ? [{...project,metadata:{engineering:{}}}] :
+      url === '/api/v1/projects/p1/artifacts' ? [original, pending ? {...updated,review_status:'PENDING'} : updated] :
+      url === '/api/v1/workbench/projects/p1' ? readBoard(pending) : []));
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/delivery?project=p1']}><App /></MemoryRouter></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:/历史版本/}));
+    pending = false;
+    await client.invalidateQueries();
+    expect(await screen.findByRole('button', {name:/本轮修订/})).toBeTruthy();
+    expect(download()).toBe('/api/v1/artifacts/original/download');
+    expect(screen.getByRole('link', {name:'下载历史版本'})).toBeTruthy();
+  });
+
+  it('keeps a specific evidence link bound to the requested receipt without enabling a general download', async () => {
+    visit([original,updated], readBoard(), '/delivery?'+new URLSearchParams({
+      project:'p1',focus:'asset',id:'original',round:'[null,2]'}));
+    await screen.findByRole('region',{name:'本轮交付回执'});
+    expect(screen.getByText(original.sha256)).toBeTruthy();
+    expect(screen.queryByText(updated.sha256)).toBeNull();
+    expect(download()).toBeUndefined();
+  });
+});
