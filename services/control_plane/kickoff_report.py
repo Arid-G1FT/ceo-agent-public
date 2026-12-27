@@ -21,7 +21,7 @@ def snapshot(project, plan):
         "constraints": project.get("constraints", []),
         "deliverables": project.get("expected_deliverables", []),
         "nodes": [n.model_dump(mode="json") for n in plan.nodes],
-        "tasks": [t.model_dump(mode="json", include={"key", "title", "description", "node", "dependencies"}) for t in plan.tasks],
+        "tasks": [t.model_dump(mode="json", include={"key", "title", "description", "node", "dependencies", "reviewer"}) for t in plan.tasks],
     }
     if plan.root_capability_id is not None:
         # Identify even two different workspaces of the same name without
@@ -95,10 +95,13 @@ def render(report, revision):
 
     def task_card(key):
         t = tasks[key]
+        reviewer = t.get("reviewer")
+        assignment = (f'<p>独立复核：{e(nodes[reviewer]["title"])} · {e(reviewer)}</p>'
+                      if reviewer is not None else "")
         predecessors = "、".join(f'{p} · {tasks[p]["title"]}' for p in t["dependencies"])
         order = f"等以下工作完成后开始 · {predecessors}" if predecessors else "确认开工后即可安排"
         return (f'<article><strong>{e(key)} · {e(t["title"])}</strong>'
-                f'<p>负责人：{e(nodes[t["node"]]["title"])}</p><small>{e(order)}</small>'
+                f'<p>负责人：{e(nodes[t["node"]]["title"])}</p>{assignment}<small>{e(order)}</small>'
                 f'{scope_label(t)}<details><summary>任务简述</summary><p>{e(t["description"])}</p></details></article>')
 
     graph = "".join(

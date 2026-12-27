@@ -143,6 +143,115 @@ def test_native_dispatch_only_bound_root_exact_role_once(client,tmp_path):
     assert Store().get("tasks",task["task_id"])["status"]=="DONE"
 
 
+def reviewer_pair(client):
+    pid=client.post("/api/v1/projects",json={"title":"Workshop","goal":"Write two public notes"}).json()["project_id"]
+    lead={"key":"lead","profile":"router","title":"Lead","mission":"Coordinate","reason":"Plan",
+          "permissions":["text","review"]}
+    worker={**lead,"key":"first","parent":"lead","profile":"workflow_worker","permissions":["text"]}
+    review={**lead,"key":"A","parent":"lead","title":"Review <desk>","profile":"independent_reviewer"}
+    body={"nodes":[lead,worker,{**worker,"key":"second"},review,{**review,"key":"B&1"}],
+          "tasks":[{"key":"one","node":"first","title":"Intro","description":"Introduce","reviewer":"B&1"},
+                   {"key":"two","node":"second","title":"Closing","description":"Summarize","reviewer":"A"}],
+          "root_capability_id":declare(client,"root")}
+    return pid,body
+
+
+def test_task_reviewer_follows_each_note_and_same_seat_recovery(client,tmp_path):
+    pid,body=reviewer_pair(client)
+    url=f"/api/v2/host/projects/{pid}"
+    saved=client.post(url+"/plan",json=body)
+    assert saved.status_code==201,saved.text
+    plan=saved.json()
+    a,b=[n["node_id"] for n in plan["nodes"][-2:]]
+    assert [t["reviewer_node_id"] for t in plan["tasks"]]==[b,a]
+    report=client.get(url+"/kickoff-report").text
+    intro,closing=report.split(" · Intro</strong>")[1].split(" · Closing</strong>")
+    assert "独立复核：Review &lt;desk&gt; · B&amp;1" in intro
+    assert "独立复核：Review &lt;desk&gt; · A" in closing
+    tasks={t["task_id"]:t for t in plan["tasks"]}
+    workers=[dispatch(client,pid,tmp_path,key=f"work{i}").json() for i in range(2)]
+    proofs={}
+    for w in workers:
+        observed(client,pid,w)
+        cap=declare(client,w["child_id"],("text",))
+        task=tasks[w["task_id"]]
+        order=claim(client,task,cap,w["child_id"],w["dispatch_id"]).json()
+        data={**result(order),"idempotency_key":task["title"]}
+        data["artifacts"][0]["content"]=task["title"]
+        receipt=client.post("/api/v2/host/results",json=data)
+        assert receipt.status_code==201,receipt.text
+        proofs[w["task_id"]]=receipt.json()["evidence_ids"]
+    seats=[dispatch(client,pid,tmp_path,key=f"check{i}").json() for i in range(2)]
+    for seat in seats:
+        observed(client,pid,seat)
+        declare(client,seat["child_id"],("text",))
+        task=tasks[seat["task_id"]]
+        assert seat["node_id"]==task["reviewer_node_id"]
+        assert [a["content"] for a in seat["review"]["artifacts"]]==[task["title"]]
+        assert [e["evidence_id"] for e in seat["review"]["evidence"]]==proofs[seat["task_id"]]
+    assert {s["node_id"] for s in seats}=={a,b}
+    prior=seats[0]
+    fresh=client.post(url+"/dispatch-next",json={"identity":ident("root"),"request_key":"replace",
+        "native_workspace":str(tmp_path.resolve()),"recover_reviewer_dispatch_id":prior["dispatch_id"],
+        "recover_reviewer_child_id":prior["child_id"],"recover_reviewer_attempt_id":prior["attempt_id"]}).json()
+    assert fresh["child_id"]!=prior["child_id"]
+    assert all(fresh[k]==prior[k] for k in ("task_id","node_id","contract_id","review"))
+    declare(client,fresh["child_id"],("text",))
+    observed(client,pid,fresh)
+    seats[0]=fresh
+    for i,seat in enumerate(seats):
+        route=f"/api/v2/host/attempts/{seat['attempt_id']}/review"
+        review={"identity":ident(seats[1-i]["child_id"]),"idempotency_key":seat["dispatch_id"],"trace_id":"verify",
+                "conclusion":"PASSED","evidence_refs":proofs[seat["task_id"]]}
+        assert client.post(route,json=review).status_code==403
+        review["identity"]=ident(seat["child_id"])
+        assert client.post(route,json=review).status_code==201
+        assert Store().get("tasks",seat["task_id"])["status"]=="DONE"
+
+
+@pytest.mark.parametrize("fault",["unknown","worker","unbound","sibling_group","skip_nearer","unreadable","write"])
+def test_task_reviewer_rejects_wrong_seat_without_partial_plan(client,fault):
+    pid,body=reviewer_pair(client)
+    url=f"/api/v2/host/projects/{pid}"
+    nodes=body["nodes"]
+    if fault=="unknown":body["tasks"][1]["reviewer"]="not-on-team"
+    elif fault=="worker":body["tasks"][1]["reviewer"]="second"
+    elif fault=="unbound":del body["root_capability_id"]
+    elif fault in ("sibling_group","skip_nearer"):
+        nodes.append({**nodes[0],"key":"group","parent":"lead"})
+        if fault=="sibling_group":nodes[3]["parent"]="group"
+        else:
+            nodes[2]["parent"]="group"
+            nodes.append({**nodes[3],"key":"near","parent":"group"})
+    elif fault=="write":
+        nodes[0]["permissions"]=["text","review","write"]
+        nodes[3]["permissions"]=["text","review","write"]
+    else:nodes[3]["permissions"]=["review"]
+    rejected=client.post(url+"/plan",json=body)
+    assert rejected.status_code==(403 if fault in ("write","unreadable") else 422)
+    assert "reviewer" in rejected.json()["detail"] and "not-on-team" not in rejected.text
+    db=Store()
+    assert db.get("projects",pid)["status"]=="DRAFT" and not db.list("tasks")
+    assert not db.list("responsibility_nodes") and not db.list("responsibility_contracts")
+    assert client.get(url+"/kickoff-report").status_code==404
+
+
+def test_task_reviewer_is_bound_to_approved_plan(client,tmp_path):
+    from services.control_plane import host, kickoff_report
+    from services.control_plane.host import fingerprint
+    pid,body=reviewer_pair(client)
+    with pytest.raises(ValueError):
+        host.PlanProposal.model_validate(body)  # protected planning keeps the old schema
+    first=client.post(f"/api/v2/host/projects/{pid}/plan",json=body).json()
+    db=Store()
+    body["tasks"][0]["reviewer"]="A"
+    changed=kickoff_report.snapshot(db.get("projects",pid),host.HostPlanRequest.model_validate(body))
+    assert fingerprint(changed)!=first["kickoff_report"]["revision"]
+    task=first["tasks"][0]
+    db.update("tasks",task["task_id"],{"reviewer_node_id":first["tasks"][1]["reviewer_node_id"]})
+    assert dispatch(client,pid,tmp_path).status_code==403
+
+
 def test_unbound_and_drift_do_not_start(client,tmp_path):
     cap=declare(client,"root");pid,task=plan(client,tmp_path)
     assert dispatch(client,pid,tmp_path).status_code==403

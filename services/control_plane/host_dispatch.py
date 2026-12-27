@@ -88,12 +88,16 @@ def _worker_spec(task, node, root_id):
     return spec
 
 
-def _reviewer(node, by_node):
+def _reviewer(node, by_node, reviewer_id=None):
     ancestor = node["parent_node_id"]
     while ancestor is not None:
         reviewers = [n for n in by_node.values() if n["parent_node_id"] == ancestor and n["status"] == "ACTIVE"
                      and n["runtime_profile"] == "independent_reviewer" and n["node_id"] != node["node_id"]]
         if reviewers:
+            if reviewer_id is not None:
+                selected = next((n for n in reviewers if n["node_id"] == reviewer_id), None)
+                need(selected is not None, "selected reviewer outside nearest eligible team", 422)
+                return selected
             need(len(reviewers) == 1, "ambiguous independent reviewer; no automatic creation")
             return reviewers[0]
         ancestor = by_node[ancestor]["parent_node_id"]
@@ -141,7 +145,7 @@ def bind_plan(db, pid, cap_id, workspace):
         need(spec is not None, "ordinary DSH tasks need an eligible non-root worker and a local charter", 422)
         tools = _activation_tools("worker", rights[node["node_id"]], spec, cap, workspace)
         need(not (spec.read or spec.write) or "files" in tools, "worker file paths require files in effective tools", 403)
-        reviewer = _reviewer(node, by_node)
+        reviewer = _reviewer(node, by_node, task.get("reviewer_node_id"))
         need(reviewer is not None, "add one independent_reviewer under the worker's parent or an ancestor", 422)
         _activation_tools("reviewer", rights[reviewer["node_id"]], spec, cap, workspace)
     row = {"setting_id":_plan_key(pid), "root_capability_id":cap_id, "root_node_id":roots[0]["node_id"], "scope_ref":stamp,"workspace":workspace}
@@ -210,7 +214,7 @@ def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None,recove
                 recover is not None and (attempt["attempt_id"]!=recover["attempt_id"] or db.list("reviews","attempt_id",attempt["attempt_id"])) or
                 ("reviewer",task["task_id"],attempt["attempt_id"]) in existing):
             continue
-        reviewer = _reviewer(node, by_node)
+        reviewer = _reviewer(node, by_node, task.get("reviewer_node_id"))
         if reviewer is not None:
             return task,reviewer,rights[reviewer["node_id"]],"reviewer",attempt,spec
     return None
