@@ -182,8 +182,10 @@ export default function DisplayPage(){
   const e=detail?.kind==='event'?snapshot.events.find(x=>x.id===detail.id):undefined;
   const base=id?'?project='+encodeURIComponent(id):'';
   const delivery=t?.accepted&&file.data?.project.project_id===id?singleDelivery(file.data,t.id):undefined;
+  const briefLink='/briefing'+base;
+  const deliveryLabel=project?.engineering||file.data?.draft?'查看这份复核记录':'查看这份交付';
   const deliveryLink=<NavLink to={delivery||'/delivery'+base}>
-    {delivery?'查看这份交付':t?.accepted?'查看项目全部交付':'交付成果与证据'}
+    {delivery?deliveryLabel:t?.accepted?'查看项目全部交付':'交付成果与证据'}
   </NavLink>;
   // Use the original directory's current-round focus verifier when an exact active
   // engineering order can be opened. Closed/archived tasks stay evidence only.
@@ -191,7 +193,7 @@ export default function DisplayPage(){
   const managerLink=managerDestination(draft,id);
   const orderFocus=t&&draft?{kind:'order',project:id,id:t.id,round:token(draft)}:undefined;
   const taskLink=orderFocus&&draft&&available(draft,orderFocus)?href(id,'order',orderFocus.id,orderFocus.round)
-    :'/briefing'+base+(t&&!project?.engineering?'&task='+encodeURIComponent(t.id):'');
+    :briefLink+(t&&!project?.engineering?'&task='+encodeURIComponent(t.id):'');
   const agentProfile=a&&file.data?.nodes.find(node=>node.node_id===a.id&&!node.proposedActor)?.runtime_profile;
   const eventType=e&&file.data?.events.find(record=>record.event_id===e.id&&record.project_id===id)?.event_type;
   const focus=a?.tasks[0];
@@ -270,10 +272,10 @@ export default function DisplayPage(){
       <h2 className="display-record-next">接下来可以查看</h2>
       <div className="warroom-detail-actions">
         {t?.accepted&&deliveryLink}
-        <NavLink to={taskLink}>{t?'打开完整工单':'打开项目和工单'}</NavLink>
+        <NavLink to={taskLink}>{taskLink!==briefLink?'打开完整工单':'查看项目简报'}</NavLink>
         <NavLink to={'/decisions'+base}>待我决定</NavLink>
         {managerLink?<NavLink to={managerLink}>本项目负责人对话</NavLink>:
-          <span className="muted">负责人对话入口待确认。 <NavLink to={'/briefing'+base}>查看项目联络</NavLink></span>}
+          <span className="muted">负责人对话入口待确认。{taskLink!==briefLink&&<> <NavLink to={briefLink}>查看项目简报</NavLink></>}</span>}
         {!t?.accepted&&deliveryLink}
       </div>
       {detailOpen&&(agentProfile||t||e)&&<details className="display-record-technical" key={`${detail?.kind}:${detail?.id}`}>

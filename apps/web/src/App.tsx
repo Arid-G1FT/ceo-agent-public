@@ -812,7 +812,7 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
       <h1>{order?.title || '工单交付'}</h1>
       <p>已核对本轮的提交记录。{proof.reviewed ? '已找到单独的复核记录。' : '还需要核对单独的复核记录。'}</p>
       <p>用户验收仍需单独确认。</p>
-      <NavLink className="button primary" to={'/briefing?'+new URLSearchParams({project:projectId})}>回原工单查看交付与可用操作</NavLink>
+      <NavLink className="button primary" to={'/briefing?'+new URLSearchParams({project:projectId})}>查看项目简报</NavLink>
       <RecordDetails label="查看核对记录">
         <RecordFields fields={[[ '项目编号', projectId ], [ '工单编号', proof.task ], [ '来源执行编号', proof.attempt ], [ '复核编号', proof.reviewed ? order?.review_id : undefined ]]} />
         <ArtifactFields artifact={selected} />
