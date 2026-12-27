@@ -159,13 +159,13 @@ test('the paper-white SPIDER shows safe project records and usable controls',asy
   await expect(receiptAnimation).toHaveCount(0);
   m.done();await page.getByRole('button',{name:'重新核实'}).click();
   await expect(active).toHaveText('0');
-  await expect(stats.filter({hasText:'已验收'}).locator('b')).toHaveText('1');
+  await expect(stats.filter({hasText:'复核通过'}).locator('b')).toHaveText('1');
   await expect(spider.locator('#outBig')).toHaveText('1');
   await expect(order.locator('.str')).toHaveText('Build <hello> workflow');
-  await expect(order.locator('.cm')).toHaveText('· 已验收');
+  await expect(order.locator('.cm')).toHaveText('· 复核通过');
   const reviewed=spider.locator('#rtab tr[role=button]');
   await expect(reviewed).toHaveCount(1);
-  await expect(reviewed.locator('td')).toHaveText(['Build <hello> workflow','已验收','查看工单']);
+  await expect(reviewed.locator('td')).toHaveText(['Build <hello> workflow','复核通过','查看工单']);
   // Actual frame, no external assets or mutating calls, no synthetic traffic.
   await expect(spider.locator('#feed li[role=button]')).toHaveCount(2);
   await expect(spider.locator('#feedMeta')).toHaveText('2 条记录');
@@ -446,7 +446,7 @@ test('healthy background roster success while details GET waits keeps the open r
     await expect(page.getByRole('dialog')).toContainText('已接单，开工待确认');
     await expect(page.locator('.ceo-display-source')).toContainText('项目记录已更新');
   } finally {release();}
-  await expect(page.getByRole('dialog')).toContainText('已验收');
+  await expect(page.getByRole('dialog')).toContainText('复核通过');
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(m.writes).toEqual([]);
 });

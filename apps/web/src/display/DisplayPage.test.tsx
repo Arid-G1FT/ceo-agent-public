@@ -222,7 +222,7 @@ it('puts a member’s responsibilities and current work before optional technica
     const record=within(await screen.findByRole('dialog',{name:'项目记录'}));
     expect(record.getAllByRole('heading').map(el=>el.textContent)).toEqual(['林工','负责什么','工单进展','卡在哪一步','接下来可以查看']);
     expect(record.getByText(/负责完成分到自己的工单/)).toBeTruthy();
-    expect(record.getByText('分到 1 件，已验收 0 件')).toBeTruthy();
+    expect(record.getByText('分到 1 件，复核通过 0 件')).toBeTruthy();
     expect(record.getByText('工单遇到阻碍，可以在工单中查看原因。')).toBeTruthy();
     const technical=()=>dialog.querySelector<HTMLDetailsElement>('.display-record-technical')!;
     expect(technical().open).toBe(false);
@@ -232,7 +232,7 @@ it('puts a member’s responsibilities and current work before optional technica
     fireEvent.click(record.getByRole('button',{name:/更新项目说明.*遇到阻碍/}));
     expect(record.getByRole('heading',{name:'更新项目说明'})).toBeTruthy();
     expect(record.getByText('林工')).toBeTruthy();
-    expect(record.getByText('暂无已核实的验收结果')).toBeTruthy();
+    expect(record.getByText('暂无已核实的复核结果')).toBeTruthy();
     expect(record.getByRole('link',{name:'打开完整工单'}).getAttribute('href')).toBe('/briefing?project=p1&task=t1');
     expect(record.getByRole('link',{name:'待我决定'}).getAttribute('href')).toBe('/decisions?project=p1');
     expect(technical().open).toBe(false);
@@ -300,7 +300,9 @@ it('shows one verified result, its owner and a project-scoped next step without 
     await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('项目记录已更新'));
     select('finished');
     const record=within(await screen.findByRole('dialog',{name:'项目记录'}));
-    expect(record.getAllByText('已验收')).toHaveLength(1);
+    expect(record.getAllByText('复核通过')).toHaveLength(1);
+    expect(record.getByText('用户验收需单独确认。')).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/已验收|已签收/);
     expect(record.getByRole('heading',{name:'谁负责'})).toBeTruthy();
     expect(record.getByText('排版校对')).toBeTruthy();
     expect(record.getAllByRole('link')[0].getAttribute('href')).toBe('/delivery?project=p1');
@@ -315,12 +317,12 @@ it('shows one verified result, its owner and a project-scoped next step without 
       expect(record.getByRole('link',{name:'查看项目全部交付'}).getAttribute('href')).toBe('/delivery?project=p1');
       expect(record.queryByText('查看这份交付')).toBeNull();
     }
-    for(const [id,status] of [['uncertain','验收待确认'],['waiting','等待复核'],['unconfirmed','复核结果待确认']]){
+    for(const [id,status] of [['uncertain','复核待确认'],['waiting','等待复核'],['unconfirmed','复核结果待确认']]){
       select(id);
       expect(record.getByText(status)).toBeTruthy();
       expect(record.getByText('负责成员待确认')).toBeTruthy();
       expect(record.getAllByRole('link')[0].getAttribute('href')).toBe('/briefing?project=p1&task='+id);
-      expect(dialog.textContent).not.toMatch(/已验收|排版校对|待定成员|unlisted|internal-node/);
+      expect(dialog.textContent).not.toMatch(/已验收|复核通过|排版校对|待定成员|unlisted|internal-node/);
       expect(dialog.querySelector('details')?.open).toBe(false);
     }
   } finally {

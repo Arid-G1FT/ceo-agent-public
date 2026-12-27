@@ -33,9 +33,9 @@ export type Board = {
     isolated_reviews?: {task: string; reserved: number}[]; isolated_close?: {task: string; reserved: number}} | null;
 };
 const phase: Record<string, string> = {
-  DISPATCHED: '已派单，待领取', DEPENDENCY: '等待上游独立验收', CLAIMED: '已领单', RUNNING: '执行中',
+  DISPATCHED: '已派单，待领取', DEPENDENCY: '等待上游复核', CLAIMED: '已领单', RUNNING: '执行中',
   SUBMITTED: '已提交，待独立复核', RETURNED: '已退回，待重新领取', REWORK_REQUESTED: '已要求整改，待复核人退回',
-  DONE: '独立复核通过', EXPIRED: '租约到期，禁止继续', FAILED: '执行失败', CANCELLED: '已取消', SUSPENDED: '已暂停',
+  DONE: '工单已完成', EXPIRED: '租约到期，禁止继续', FAILED: '执行失败', CANCELLED: '已取消', SUSPENDED: '已暂停',
 };
 const messageState: Record<string, string> = {
   RECORDED: '已记录，尚未送达', DELIVERED: '对方已确认收到', ANSWERED: '已答复，待发问人确认', CLOSED: '已闭环',
@@ -128,7 +128,7 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
         : ledger.status === 'REJECTED' && <p role="alert">{data.roles[ledger.actor] ?? '原执行人 ' + ledger.actor.slice(0, 12)} 最近一次操作未通过校验，须核对当前状态后继续。</p>}
     </>}
     {!!orders.length && <>
-      <h2>{readOnly ? '只读工单进度' : '正式工单'} · 验收通过 {data.orders.filter(o => o.phase === 'DONE').length} / {data.orders.length}</h2>
+      <h2>{readOnly ? '只读工单进度' : '正式工单'} · 已完成 {data.orders.filter(o => o.phase === 'DONE').length} / {data.orders.length}</h2>
       <ol>{orders.map(o => <li key={o.task_id}>
         <strong>{o.title} · {data.roles[o.receiver] ?? (o.phase === 'DONE' ? '原执行人 ' + o.receiver.slice(0, 12) : '执行人待核对')} · v{o.version}</strong> <span>{phase[o.phase] || o.phase}</span>
         {!!o.waiting_for.length && <p>等待 {o.waiting_for.map(id => data.orders.find(t => t.task_id === id)?.title || id).join('、')}</p>}
@@ -145,7 +145,7 @@ export function OrderBoard({ data, url, unlocked: windowUnlocked, unlockedUntil,
               text:draft[o.task_id]})}>要求整改</button></details>}
         {o.correction_origin && <>
           <p>原单纠错 · 仅限 {o.correction_origin.path}</p>
-          {!readOnly && <details><summary>原签收记录 · 只读</summary>
+          {!readOnly && <details><summary>原复核记录 · 只读</summary>
             原作者 {o.correction_origin.receiver.slice(0, 12)} · 原文件 {o.correction_origin.path}
             <br/>领取记录 {o.correction_origin.attempt_id}<br/>产物 {o.correction_origin.deliveries.join('、')}
             <br/>复核记录 {o.correction_origin.review_id}</details>}

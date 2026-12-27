@@ -92,13 +92,18 @@ it.each([
   ['CLAIMED','已接单，等待开工',true,false],
   ['RUNNING','正在执行',true,false],
   ['SUBMITTED','已提交，等待复核',false,false],
-  ['DONE','已验收',false,true],
+  ['DONE','复核通过',false,true],
 ] as const)('shows trusted board %s distinctly, without inferring model work', (phase,label,active,accepted)=>{
   const result=projectDisplay(boardFile(phase));
   expect(result.tasks[0]).toMatchObject({status:label,active,accepted});
   expect(result.counts?.active).toBe(active?1:0);
   expect(result.counts?.accepted).toBe(accepted?1:0);
   if(active)expect(result.agents[0].status).toBe(label);
+  if(accepted){
+    expect(result.agents[0].status).toBe('工单均已通过复核');
+    expect(result.tasks[0].review).toBe('复核通过');
+    expect(JSON.stringify(result)).not.toMatch(/已验收|已签收/);
+  }
 });
 
 it('never infers formal start without a verified board; expired and mismatched claims stay nonactive',()=>{

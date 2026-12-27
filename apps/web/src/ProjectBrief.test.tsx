@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { ProjectBrief } from './ProjectBrief';
+import { OrderBoard } from './OrderBoard';
 import type { Draft } from './Engineering';
 import type { EventRecord } from './api';
 
@@ -18,23 +19,63 @@ it('shows the first-screen questions at kickoff, no false product or acceptance 
   page(make({stage:'SCOPING', board:undefined}));
   expect(screen.getByRole('heading',{name:'项目简报'})).toBeTruthy();
   for (const title of ['交付了什么','哪些需要我决定','接下来做什么']) expect(screen.getByRole('heading',{name:title})).toBeTruthy();
-  expect(screen.queryByRole('link',{name:/下载|签收证据/})).toBeNull();
+  expect(screen.queryByRole('link',{name:/下载|复核记录/})).toBeNull();
 });
-it('shows exact current artifacts and review only on signed completion, keeps submitted distinct', () => {
+it('keeps legacy links without inferring independent review or user acceptance from DONE', () => {
   const {unmount}=page(make(),[event('another','a1',97),event('p','previous',88),event('p','a1',4)]);
   expect(screen.getByRole('link',{name:/下载.*f1/}).getAttribute('href')).toBe('/api/v1/artifacts/f1/download');
-  expect(screen.queryByRole('link',{name:/签收证据/})).toBeNull();
+  expect(screen.queryByRole('link',{name:/复核记录/})).toBeNull();
   expect(screen.queryByText('e97')).toBeNull(); expect(screen.queryByText('e88')).toBeNull(); expect(screen.getByText('e4')).toBeTruthy();
   unmount(); page(make({board:{...make().board!,orders:[{...order,phase:'DONE',review_id:'r1'}]}}));
-  expect(screen.getByRole('link',{name:/签收证据/}).getAttribute('href')).toBe('/api/v1/reviews/r1');
+  expect(screen.getByRole('link',{name:/复核记录/}).getAttribute('href')).toBe('/api/v1/reviews/r1');
+  expect(screen.getByText(/工单已完成，复核结果待核实/)).toBeTruthy();
+  expect(screen.getByRole('region').textContent).not.toMatch(/已签收|已验收|独立复核通过/);
 });
+it('reports completed orders without claiming owner acceptance on the board',()=>{
+  const board={...make().board!,orders:[{...order,phase:'DONE'}]};
+  const client=new QueryClient();
+  const view=render(<QueryClientProvider client={client}>
+    <OrderBoard data={board} url="/project" unlocked={false} available headers={{}} refresh={async()=>{}} onEnded={()=>{}}/>
+  </QueryClientProvider>);
+  expect(screen.getByRole('heading',{name:'正式工单 · 已完成 1 / 1'})).toBeTruthy();
+  expect(screen.getByText('工单已完成')).toBeTruthy();
+  expect(view.container.textContent).not.toMatch(/已签收|验收通过|独立复核通过/);
+  client.clear();
+});
+
+it.each(['bound','previous round','other project','other attempt','other review','not checked','returned','stale','missing originals','missing attempt','unknown reason'])(
+  'only reports independent review with a matching current receipt (%s)',mode=>{
+    const ok={status:'RECORDED',reason:'BOUND_ORDER',ref:'t1'};
+    const unknown={status:'UNVERIFIED',reason:'NO_USER_ACCEPTANCE_SOURCE',ref:null};
+    const receipt={status:mode==='not checked'?'UNVERIFIED':'RECORDED',
+      reason:mode==='unknown reason'?'REVIEW_MISMATCH':'INDEPENDENT_PASS',ref:mode==='other review'?'r0':'r1'};
+    const board={...make().board!,project_status:'COMPLETED',
+      orders:[{...order,attempt_id:mode==='missing attempt'?undefined:'a1',phase:mode==='returned'?'RETURNED':'DONE',review_id:'r1'}],
+      receipt_trail:{schema:1,project_id:mode==='other project'?'p0':'p',iteration_id:mode==='previous round'?'old':null,
+        intent:ok,approval:ok,owner_acceptance:unknown,
+        orders:[{task_id:'t1',attempt_id:mode==='missing attempt'?null:mode==='other attempt'?'a0':'a1',first_gap:null,
+          steps:{dispatch:ok,claim:ok,start:ok,submission:mode==='missing originals'?unknown:ok,independent_review:receipt}}]}};
+    const {container}=page(make({board}),[],mode!=='stale');
+    const decision=container.querySelector('ul li')!.textContent!;
+    expect(container.textContent).not.toMatch(/已签收|签收证据|已验收|用户已接收/);
+    if(mode==='bound'){
+      expect(decision).toContain('独立复核通过');
+      expect(screen.getByRole('link',{name:/复核记录/}).getAttribute('href')).toBe('/api/v1/reviews/r1');
+      expect(screen.getByRole('link',{name:/下载产物/}).getAttribute('href')).toBe('/api/v1/artifacts/f1/download');
+      expect(container.textContent).toContain('用户验收需单独确认');
+    }else{
+      expect(decision).not.toMatch(/独审通过|复核通过/);
+      expect(decision).toContain(mode==='returned'?'独审退回':'复核结果待核实');
+    }
+  });
+
 it('distinguishes answer receipt from resumed work; suppresses contents when stale', () => {
   const board={...make().board!,messages:[{id:'q',target:'OWNER',sender:'lead',status:'ANSWERED',task_id:'t1',text:'受限正文',answer_at:'2028-03-15T10:00:00Z'}]};
   let p=page(make({board})); expect(screen.getByText(/尚无答复后的执行回执/)).toBeTruthy(); p.unmount();
   p=page(make({board}),[event('p','a1',1)]); expect(screen.getByText(/答复后已有执行回执/)).toBeTruthy(); p.unmount();
   page(make({board:{...board,messages:[{...board.messages[0],status:'DELIVERED'}]}}),[],false);
   expect(screen.getByText(/非实时/)).toBeTruthy(); expect(screen.queryByText('受限正文')).toBeNull();
-  expect(screen.queryByRole('link',{name:/答复|下载|签收证据/})).toBeNull();
+  expect(screen.queryByRole('link',{name:/答复|下载|复核记录/})).toBeNull();
 });
 it('does not treat a partial block as project-wide or claim other tasks can finish', () => {
   page(make({board:{...make().board!,orders:[{...order,phase:'RUNNING'}, {...order,task_id:'t2',title:'复习',phase:'DISPATCHED',deliveries:[],attempt_id:undefined}],messages:[{id:'q',sender:'lead',target:'OWNER',status:'DELIVERED',task_id:'t1',text:'请确认范围'}]}}));
@@ -140,7 +181,7 @@ it('keeps a historical review but withholds current links when the accepted evid
       steps:{dispatch:ok,claim:ok,start:ok,submission:r,independent_review:r}}]}};
   page(make({board}));
   expect(screen.queryByRole('link',{name:/下载产物/})).toBeNull();
-  expect(screen.queryByRole('link',{name:/签收证据/})).toBeNull();
+  expect(screen.queryByRole('link',{name:/复核记录/})).toBeNull();
   expect(screen.getByText(/历史独审回执/)).toBeTruthy();
   expect(screen.getByText('第一处待核对：提交实物')).toBeTruthy();
 });

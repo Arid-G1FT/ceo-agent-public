@@ -1688,7 +1688,7 @@ if (CEO_LIVE) {
     });
     c.fillStyle=C.mute;c.fillText('本页当前接单  '+shown.filter(({a})=>a.active).length+' 人',6,103);c.restore();
     c.font='700 9px '+MONO;
-    c.fillStyle=C.cyan;c.fillText('工单 '+co.total+'   当前接单 '+co.active,1194,114);c.fillText('已验收 '+co.accepted+'   成员 '+co.nodes,1194,130);
+    c.fillStyle=C.cyan;c.fillText('工单 '+co.total+'   当前接单 '+co.active,1194,114);c.fillText('复核通过 '+co.accepted+'   成员 '+co.nodes,1194,130);
     c.fillStyle=C.ink;c.fillText('最近动态',1246,311);
     CEO_DATA.events.slice(0,13).forEach((e,i)=>{
       const y=323+i*16;
@@ -1744,7 +1744,7 @@ if (CEO_LIVE) {
     drawGears(c);drawWheelMarks(c);flyLabels=[];
     if(!ceoFresh())return;
     drawShots(c,dt);
-    const co=CEO_DATA.counts,groups=[['当前接单',co.active,C.cyan],['其他工单',co.waiting,C.warn],['已验收',co.accepted,C.good]];
+    const co=CEO_DATA.counts,groups=[['当前接单',co.active,C.cyan],['其他工单',co.waiting,C.warn],['复核通过',co.accepted,C.good]];
     groups.forEach(([label,count,col],i)=>{
       const {x,y}=hubs[i];
       c.strokeStyle=col;c.globalAlpha=count?1:.3;c.lineWidth=count?2:1;
@@ -1769,7 +1769,7 @@ if (CEO_LIVE) {
     const reviewed=ceoFresh()?CEO_DATA.tasks.filter(t=>t.review):[];
     const accepted=reviewed.filter(t=>t.accepted).length;
     qctx.fillStyle=C.mute;qctx.font='700 10px '+MONO;
-    const label=reviewed.length?'有复核记录 '+reviewed.length+' 件，已验收 '+accepted+' 件'
+    const label=reviewed.length?'有复核记录 '+reviewed.length+' 件，复核通过 '+accepted+' 件'
       :ceoFresh()?'暂时没有工单复核记录':ceoStatus();
     qctx.fillText(label,7,16);
     qCv.setAttribute('aria-label',label);
@@ -1787,7 +1787,7 @@ if (CEO_LIVE) {
     ceoTxt($('#goalTxt'),fresh?co.accepted+' / '+co.total:'—');
     ceoTxt($('#goalPct'),fresh&&co.total?Math.round(co.accepted/co.total*100)+'%':'—');
     $('#goalBar').style.width=fresh&&co.total?co.accepted/co.total*100+'%':'0';
-    ceoTxt($('.goal .gl')?.firstChild,'已验收 ');
+    ceoTxt($('.goal .gl')?.firstChild,'复核通过 ');
     ceoTxt($('#dayTxt'),ceoStatus());
     ceoTxt($('#feedMeta'),fresh?d.events.length+' 条记录':'—');
     feedEl.replaceChildren();
@@ -1801,10 +1801,10 @@ if (CEO_LIVE) {
     ceoTxt($('#revMeta'),fresh?reviewed.length+' 份复核记录':'—');
     ceoTxt($('#rvId'),lastReview?lastReview.type:'最近复核');
     ceoTxt($('#rvName'),lastReview?.title||reviewed[0]?.title||'—');
-    ceoTxt($('#rvWf'),fresh?co.accepted+' 已验收':'—');
+    ceoTxt($('#rvWf'),fresh?co.accepted+' 复核通过':'—');
     ceoTxt($('#rvBy'),lastReview?.time||'—');
     statsEl.replaceChildren();chkEl.replaceChildren();rtabEl.replaceChildren();
-    for(const [label,value] of [['工单',co.total],['当前接单',co.active],['已验收',co.accepted],['输入用量',usage?.input],['已统计',usage?.coverage]]){
+    for(const [label,value] of [['工单',co.total],['当前接单',co.active],['复核通过',co.accepted],['输入用量',usage?.input],['已统计',usage?.coverage]]){
       const row=ceoEl('div');row.append(ceoEl('span',label),ceoEl('b',fresh?(typeof value==='string'?value:ceoFmt(value)):'—'));statsEl.append(row);
     }
     ceoTxt(verdictEl.children[0],lastReview?.motion==='return'?'最近复核已退回':reviewed.length?'有复核记录':'—');
@@ -1825,7 +1825,7 @@ if (CEO_LIVE) {
     line('当前接单','工单数',fresh?co.active:'—','ok');
     line('已确认开工','工单数',fresh?d.tasks.filter(t=>t.workPhase==='RUNNING').length:'—','ok');
     line('有复核记录','工单数',fresh?reviewed.length:'—','ok');
-    line('已验收','工单数',fresh?co.accepted:'—','ok');
+    line('复核通过','工单数',fresh?co.accepted:'—','ok');
     rulesEl.append(ceoEl('div','项目记录','hd'));
     line('项目成员','人数',fresh?co.nodes:'—','ok');
     line('已统计用量','调用次数',usage?.coverage||'—',usage?'ok':'pd');

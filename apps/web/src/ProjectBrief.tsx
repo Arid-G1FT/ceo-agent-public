@@ -6,7 +6,7 @@ import { eventName } from './recordLabels';
 
 const phase: Record<string, string> = {
   DISPATCHED:'已派，待领取', DEPENDENCY:'等待上游', CLAIMED:'已领，待开始', RUNNING:'执行中',
-  SUBMITTED:'已交，独审未确认', DONE:'已签收', RETURNED:'独审退回', REWORK_REQUESTED:'要求整改',
+  SUBMITTED:'已交，独审未确认', DONE:'工单已完成', RETURNED:'独审退回', REWORK_REQUESTED:'要求整改',
 };
 const progressEvents = new Set(['HOST_RESULT_SUBMITTED','HOST_REVIEW_SUBMITTED','TASK_DONE','ATTEMPT_RESUMED']);
 const time = (n:number) => Number.isFinite(n) && n > 0 ? new Date(n).toLocaleString('zh-CN') : '未知';
@@ -51,6 +51,15 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
     const proof = row?.steps[stage];
     return proof?.status==='RECORDED' && (stage!=='independent_review' || proof.ref===o.review_id);
   };
+  // A link from an older board can open a record without proving this round passed.
+  const reviewed=(o:typeof orders[number])=>{
+    if (!fresh || !scoped || !o.attempt_id || !validId(o.review_id)) return false;
+    const matches=scoped.orders.filter(r=>r.task_id===o.task_id);
+    if (matches.length!==1 || matches[0].attempt_id!==o.attempt_id) return false;
+    const {submission, independent_review:review}=matches[0].steps;
+    return submission?.status==='RECORDED' && review?.status==='RECORDED'
+      && review.reason==='INDEPENDENT_PASS' && review.ref===o.review_id;
+  };
   const delivered=orders.filter(o=>o.deliveries.length || ['DONE','SUBMITTED'].includes(o.phase));
   const open=messages.filter(m=>m.status!=='CLOSED');
   const projectHold=open.some(m=>!m.task_id);
@@ -71,10 +80,11 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
     <p>{previous!==null ? '自上次查看，当前事件窗口中有 '+rows.filter(e=>Number(e.cursor??e.sequence??0)>previous).length+' 条新增记录。' :
       '没有本轮上次查看位置；不推断此前变化。'}</p>
     <h3>交付了什么</h3>
+    {delivered.some(o=>o.phase==='DONE') && <p>工单完成后，用户验收需单独确认。</p>}
     {!delivered.length ? <p>尚无本轮可核对的交付。</p> : <ul>{delivered.map(o=><li key={o.task_id}>{o.title} ·
-      {o.phase==='DONE' && o.review_id && proved(o,'independent_review') ? '独审通过，已签收' : o.phase==='DONE' ? '完成标记，签收证据未验证' : phase[o.phase] ?? '状态未验证'}
+      {o.phase==='DONE' ? (reviewed(o) ? '独立复核通过' : '工单已完成，复核结果待核实') : phase[o.phase] ?? '状态未验证'}
       {actionable && proved(o,'submission') && o.deliveries.filter(validId).map(id=><span key={id}> · <a href={'/api/v1/artifacts/'+encodeURIComponent(id)+'/download'} download>下载产物 {id}</a></span>)}
-      {actionable && o.phase==='DONE' && proved(o,'independent_review') && validId(o.review_id) && <> · <a href={'/api/v1/reviews/'+encodeURIComponent(o.review_id!)}>签收证据 {o.review_id}</a></>}
+      {actionable && o.phase==='DONE' && proved(o,'independent_review') && validId(o.review_id) && <> · <a href={'/api/v1/reviews/'+encodeURIComponent(o.review_id!)}>复核记录 {o.review_id}</a></>}
     </li>)}</ul>}
     <h3>哪些需要我决定</h3>
     {approval && <p>当前范围版本待批准。{fresh && <a href="#engineering-approval">查看方案与影响范围</a>}</p>}
@@ -99,7 +109,7 @@ export function ProjectBrief({data, events, fresh, permitted, asOf}: {
     })}
     <h3>接下来做什么</h3>
     <p>{!fresh ? '重连后核对本轮状态，不依据缓存安排执行。' : data.revoked ? '核对已撤销的授权，不继续执行。' :
-      board?.project_status==='COMPLETED' ? (closure.length ? '本轮已完成；可核对已答复的原问答并确认闭环，不会重新开工。' : '核对本轮签收与未验证项。') :
+      board?.project_status==='COMPLETED' ? (closure.length ? '本轮已完成；可核对已答复的原问答并确认闭环，不会重新开工。' : '查看本轮交付，核对复核结果和待确认事项。') :
       closure.length ? '核对原答复，再由提问人确认闭环；确认不是恢复执行的回执。' : pending.length || approval ? '处理上述待决定项，再核对原工单是否恢复。' :
       data.stage==='SCOPING' ? '核对规划范围。' : !orders.length ? '等待正式工单，以后台记录为准。' :
       orders.some(o=>o.phase==='SUBMITTED') ? '等待已提交工单的独立复核。' : '按下方工单状态推进；未收到执行回执不算开工。'}</p>

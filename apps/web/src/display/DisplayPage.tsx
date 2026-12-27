@@ -242,21 +242,21 @@ export default function DisplayPage(){
           <p>{a.title!==a.role&&<strong>{a.role} · </strong>}{a.duty}</p>
         </section>
         <section className="display-record-section"><h2>工单进展</h2>
-          <p>{a.tasks.length?`分到 ${a.tasks.length} 件，已验收 ${a.tasks.filter(x=>x.accepted).length} 件`:'暂未分到工单'}</p>
+          <p>{a.tasks.length?`分到 ${a.tasks.length} 件，复核通过 ${a.tasks.filter(x=>x.accepted).length} 件`:'暂未分到工单'}</p>
           {a.tasks.length>0&&<ul className="display-record-tasks">{a.tasks.map(x=><li key={x.id}>
             <button onClick={()=>setDetail({kind:'task',id:x.id})}><strong>{x.title}</strong><span>{x.status}</span></button>
           </li>)}</ul>}
         </section>
-        {focus&&<section className="display-record-section"><h2>{focus.accepted?'验收结果':focus.active?'当前进展':'卡在哪一步'}</h2>
-          <p>{!focus.accepted&&a.tasks.length>1&&<strong>{focus.title} · </strong>}{focus.accepted?'分到的工单都已验收。':focus.checkpoint}</p>
+        {focus&&<section className="display-record-section"><h2>{focus.accepted?'复核结果':focus.active?'当前进展':'卡在哪一步'}</h2>
+          <p>{!focus.accepted&&a.tasks.length>1&&<strong>{focus.title} · </strong>}{focus.accepted?'工单均已通过复核，用户验收需单独确认。':focus.checkpoint}</p>
         </section>}
       </>}
       {t&&<>
         <section className="display-record-section"><h2>谁负责</h2><p>{ownerName||'负责成员待确认'}</p></section>
         <section className="display-record-section"><h2>工单进展</h2>
           <p>{t.status}</p>
-          {!t.accepted&&<p>{t.checkpoint}</p>}
-          {!t.accepted&&t.review!==t.status&&<p className="muted">{t.review||'暂无已核实的验收结果'}</p>}
+          {t.accepted?<p className="muted">用户验收需单独确认。</p>:<p>{t.checkpoint}</p>}
+          {!t.accepted&&t.review!==t.status&&<p className="muted">{t.review||'暂无已核实的复核结果'}</p>}
         </section>
       </>}
       {e&&<section className="display-record-section"><h2>发生了什么</h2>
