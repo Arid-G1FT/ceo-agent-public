@@ -55,6 +55,43 @@ def saved_message(detail, thread_id):
     return {"status": "SAVED_AWAITING_REPLY", "api_status": "UNCONFIGURED", "message_id": mid, "thread_id": thread_id}
 
 
+def plan_rejection(raw):
+    # Validation details can contain the full submitted value, even for one invalid field.
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        data = None
+    detail = data.get("detail") if isinstance(data, dict) else None
+    if isinstance(detail, list):
+        for item in detail:
+            if not isinstance(item, dict) or item.get("type") != "list_type":
+                continue
+            loc = item.get("loc")
+            if (isinstance(loc, list) and len(loc) == 4 and loc[:2] == ["body", "nodes"]
+                    and type(loc[2]) is int and loc[2] >= 0 and loc[3] == "permissions"):
+                return "节点 permissions 应为字符串数组。工具与读写范围写在任务 charter 里。"
+    if isinstance(detail, str):
+        hints = {
+            "secret-like content rejected; content not retained":
+                "检测到疑似凭据，请先移除后再核对。本次计划未保存。",
+            "ordinary DSH tasks need an eligible non-root worker and a local charter":
+                "工单只交给非根执行者，并填写本机 charter。独立复核不单独派单。",
+            "DAG cycle or unknown dependency": "请检查前置任务编号是否存在，任务之间不能循环依赖。",
+            "add one independent_reviewer under the worker's parent or an ancestor":
+                "请在执行者的上级或祖先下安排一名只读独立复核者。",
+            "child permissions exceed parent": "请核对上级已获准的权限，缩小下级权限。",
+            "duplicate plan key": "请检查节点或工单编号是否重复。",
+            "invalid node profile or parent": "请检查角色类型及上级编号。",
+            "unknown parent": "请检查角色的上级编号是否存在。",
+            "responsibility cycle or depth exceeded": "请检查上下级关系是否循环或层级过深。",
+            "unknown accountable node": "请检查工单指定的执行者编号是否存在。",
+            "native workspace requires a bound dispatch root": "使用工作目录前请检查根会话绑定。",
+        }
+        if detail in hints:
+            return hints[detail]
+    return "请按已确认的分工检查计划字段和依赖。"
+
+
 def request(method, path, body=None):
     if not path.startswith("/"):
         raise ValueError("API path must be absolute")
@@ -74,6 +111,8 @@ def request(method, path, body=None):
             receipt = saved_message(raw, body.get("thread_id"))
             if receipt:
                 return receipt
+        if method == "POST" and error.code == 422 and re.fullmatch(r"/api/v2/host/projects/[^/]+/plan", path):
+            raise RuntimeError(f"CEO Agent API HTTP 422: {plan_rejection(raw)}保留草稿，不扩大授权。") from error
         detail = raw.decode("utf-8", errors="replace")
         raise RuntimeError(f"CEO Agent API HTTP {error.code}: {detail}") from error
     except urllib.error.URLError as error:

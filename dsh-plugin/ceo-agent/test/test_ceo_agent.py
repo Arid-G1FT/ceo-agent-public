@@ -15,6 +15,50 @@ SPEC.loader.exec_module(ceo_agent)
 
 
 class CeoAgentPluginTest(unittest.TestCase):
+    def test_plan_rejection_gives_scoped_help_without_echoing_inputs_or_retrying(self):
+        marker = "internal-only-detail"
+        cases = [
+            ([{"loc": ["body", "nodes", 2, "permissions"], "type": "list_type",
+               "input": {"tools": [marker]}, "msg": marker}], "permissions.*字符串数组"),
+            ("ordinary DSH tasks need an eligible non-root worker and a local charter", "执行.*charter.*复核"),
+            ("DAG cycle or unknown dependency", "前置.*循环"),
+            ("add one independent_reviewer under the worker's parent or an ancestor", "上级.*独立复核"),
+            ("child permissions exceed parent", "上级.*权限"),
+            ("secret-like content rejected; content not retained", "疑似凭据.*移除.*未保存"),
+            ("duplicate plan key", "重复"),
+            ("invalid node profile or parent", "角色.*上级"),
+            ("unknown accountable node", "执行者"),
+            ("native workspace requires a bound dispatch root", "工作目录.*绑定"),
+            ([{"loc": ["body", "nodes", marker, "permissions"], "type": "list_type"}], "计划字段"),
+            ({"message": marker}, "计划字段"),
+            (marker, "计划字段"),
+        ]
+        body = {"project_id": "draft", "nodes": [{"key": marker}]}
+
+        def rejected(raw):
+            def fail(call, **kwargs):
+                raise HTTPError(call.full_url, 422, "Unprocessable", {}, BytesIO(raw))
+
+            with patch("urllib.request.urlopen", side_effect=fail) as post, self.assertRaises(RuntimeError) as raised:
+                ceo_agent.v2_request("host", "plan", body)
+            post.assert_called_once()
+            self.assertEqual(json.loads(post.call_args.args[0].data), {"nodes": body["nodes"]})
+            message = str(raised.exception)
+            self.assertNotIn(marker, message)
+            return message
+
+        for detail, help_text in cases:
+            with self.subTest(help_text=help_text):
+                raw = json.dumps({"detail": detail, "extra": marker}).encode()
+                self.assertRegex(rejected(raw), "HTTP 422.*" + help_text)
+        for raw in (b"not json " + marker.encode(), b"null", b"\xff"):
+            self.assertRegex(rejected(raw), "422.*计划字段")
+
+        with patch("urllib.request.urlopen") as post:
+            post.return_value.__enter__.return_value.read.return_value = b'{"project_id":"draft"}'
+            self.assertEqual(ceo_agent.v2_request("host", "plan", body), {"project_id": "draft"})
+            post.assert_called_once()
+
     def test_send_recognizes_only_the_saved_message_for_this_thread(self):
         thread = "10000000-0000-4000-8000-000000000001"
         mid = "20000000-0000-4000-8000-000000000002"

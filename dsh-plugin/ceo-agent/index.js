@@ -207,10 +207,10 @@ export function apply(ctx, config = {}) {
     + '说明 DSH 当前选择的模型，无法确认时说未核实。工单禁止联网只约束执行工具。对话、执行和复核使用的模型仍可能由远程服务提供并计费。不要凭本地项目或会话身份承诺离线或免费。说明 DSH 额度时不要引用 Kimi 计数。'
     + '经用户确认后，纯文字项目先查现有工具回执。同一活跃根、当前模型、仅含 text 且已核实支持原生子任务时复用该回执。首次登记用 declare-text-root {}，将回执的 capability_id 作为 root_capability_id。若返回 409，保留项目草稿并说明冲突，不改写身份或权限重试。纯文字计划省略 dispatch_workspace，任务用 charter={"harness":"dsh","tools":["text"],"read":[],"write":[],"network":"deny"}。'
     + '用户明确批准这份开工范围后才可调用 plan {project_id, nodes, tasks, root_capability_id, dispatch_workspace?}，绑定真实根会话的能力。'
-    + '每个节点含 key、title、profile、mission、reason、permissions。根用 router 或 project_manager，执行用 workflow_worker 或 explore_worker。子节点用 parent 指向上级 key，权限不能超过上级。'
-    + '每项任务含 key、node（执行节点 key）、title、description、dependencies（前置任务 key 数组）、charter。把该项执行和复核所需的必要事实与条件写进 description，子任务看不到原聊天。不要复制整段对话或无关材料。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
+    + '每个节点含 key、title、profile、mission、reason、permissions。根用 router 或 project_manager，执行用 workflow_worker 或 explore_worker。子节点用 parent 指向上级 key，权限不能超过上级。permissions 是字符串数组，纯文字示例为执行者 ["text"]、协调根与独立复核者 ["text","review"]。只有任务 charter 才是带 tools、read、write、network 的对象。'
+    + '每项任务含 key、node（执行节点 key）、title、description、dependencies（前置任务 key 数组）、charter。把该项执行和复核所需的必要事实与条件写进 description，子任务看不到原聊天。不要复制整段对话或无关材料。公开任务不写内部细节，连反例也不要列。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
     + '文件任务还需要根和执行者具备 files，绑定用户选定的规范绝对目录 dispatch_workspace。用相对路径限制范围，如 charter={"harness":"dsh","tools":["text","files"],"read":["materials"],"write":["deliveries"],"network":"deny"}，按授权替换示例。计划写文件前确认目标文件的父目录已存在。缺失时先说明需要准备的目录，不扩大权限。工具名和 read:路径 等标签不能代替以上声明。'
-    + '把任务交给非根执行者。在执行者的上级或祖先下安排唯一只读 independent_reviewer。协调根和独立复核者不单独派任务。计划未通过时，在原项目草稿中修正，不扩大权限。'
+    + '在执行者的上级或祖先下安排唯一只读 independent_reviewer。tasks 只列非根执行者的工单。成果提交后，按批准范围继续调用 dispatch-next，由内核自动选择独立复核，不为复核加任务或依赖。协调根和独立复核者不单独派任务。计划未通过时，在原项目草稿中修正，不扩大权限。'
     + '计划通过后用 kickoff-report {project_id} 展示本机报告链接和版本 revision，逐项核对分工、任务描述中的业务条件、读写范围和模型额度。与用户确认的开工范围不一致或审批不足时停止。确认本次批准覆盖该版本后才能 dispatch-next {project_id}。同一项目的本次批准仍有效且覆盖完整范围时，无需重复询问。生成报告不代表获批。'
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
