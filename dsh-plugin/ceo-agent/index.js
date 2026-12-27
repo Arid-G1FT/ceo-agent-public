@@ -190,6 +190,9 @@ export function apply(ctx, config = {}) {
     message: { type: 'string', required: true, description: '问题或改进反馈' },
     project_id: { type: 'string', description: '可选的关联项目 ID' },
   }, args => ['feedback', '--message', args.message, '--project-id', args.project_id || '']))
+  const nativePlanGuide = '普通 L1 原生派发仅在开工范围已获批准时绑定真实根会话的 root_capability_id。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
+    + '文件任务还需要根和执行者具备 files，绑定用户选定的规范绝对目录 dispatch_workspace。用相对路径限制范围，如 charter={"harness":"dsh","tools":["text","files"],"read":["materials"],"write":["deliveries"],"network":"deny"}，按授权替换示例。工具名和 read:路径 等标签不能代替以上声明。'
+    + '把任务交给非根执行者。在执行者的上级或祖先下安排唯一只读 independent_reviewer。协调根和独立复核者不单独派任务。计划未通过时，在原项目草稿中修正，不扩大权限。'
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
       ? 'V2 Personal Agent 持久对话与用户记忆；宿主模型生成回复，禁止隐式 Kimi 调用。'
@@ -198,7 +201,7 @@ export function apply(ctx, config = {}) {
         ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
         : '冻结 V2 合同中的动作名' },
       payload: { type: 'string', default: '{}', description: kind === 'host'
-        ? 'V2 JSON 对象字符串。Automatically created dispatch-next child: identity, declare and claim each require payload `{}` (empty JSON object); the adapter supplies identity, role, attempt and lease from the actual reservation. Never supply those fields. Worker submit accepts only status, summary, artifacts, evidence, open_questions, cleanup_status; reviewer review accepts only conclusion, findings, unverified. 以上自动派发子会话规则优先，下面的完整声明和评审参数仅适用于普通手动会话。declare：将 identity 动作返回的真实 identity 对象嵌入 identity: {harness, provider_session_id, agent_id}，不要平铺身份字段；填写 model、实际 tools、sessions、subagents、cancel、resume、events、workspace、permission_coverage、permission_gaps、source_refs。review：attempt_id、identity、evidence_refs、conclusion、trace_id、idempotency_key；findings 是对象数组，例如 [{"severity":"info","reason":"核验依据"}]，不是字符串数组；无发现用 []，未核实项填 unverified。以本机 Kernel GET /openapi.json 的 CapabilityDeclaration、ReviewSubmission 及 packages/contracts/v2.py 为准。不得编造身份、能力或核验结果。'
+        ? nativePlanGuide + 'V2 JSON 对象字符串。Automatically created dispatch-next child: identity, declare and claim each require payload `{}` (empty JSON object); the adapter supplies identity, role, attempt and lease from the actual reservation. Never supply those fields. Worker submit accepts only status, summary, artifacts, evidence, open_questions, cleanup_status; reviewer review accepts only conclusion, findings, unverified. 以上自动派发子会话规则优先，下面的完整声明和评审参数仅适用于普通手动会话。declare：将 identity 动作返回的真实 identity 对象嵌入 identity: {harness, provider_session_id, agent_id}，不要平铺身份字段；填写 model、实际 tools、sessions、subagents、cancel、resume、events、workspace、permission_coverage、permission_gaps、source_refs。review：attempt_id、identity、evidence_refs、conclusion、trace_id、idempotency_key；findings 是对象数组，例如 [{"severity":"info","reason":"核验依据"}]，不是字符串数组；无发现用 []，未核实项填 unverified。以本机 Kernel GET /openapi.json 的 CapabilityDeclaration、ReviewSubmission 及 packages/contracts/v2.py 为准。不得编造身份、能力或核验结果。'
         : 'V2 合同 JSON 对象字符串' },
     }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation, autoDispatch))
   }

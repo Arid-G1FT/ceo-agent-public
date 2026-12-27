@@ -49,6 +49,61 @@ def claim(client,task,cap,sid,key):
     return client.post(f"/api/v2/host/tasks/{task['task_id']}/claim",json={"identity":ident(sid),"capability_id":cap,"idempotency_key":key})
 
 
+@pytest.mark.parametrize(("fault","hint"),[
+    ("api_names","text"), ("path_labels","text"), ("missing_workspace","dispatch_workspace"),
+    ("missing_files","files"), ("missing_review","independent_reviewer"),
+    ("double_review","reviewer"), ("unsafe_review","read-only"),
+    ("review_task","worker"), ("root_task","worker"), ("managed","ordinary"),
+    ("later_task","text"),
+])
+def test_invalid_ordinary_binding_keeps_the_project_editable(client,tmp_path,fault,hint):
+    pid=client.post("/api/v1/projects",json={"title":"First kickoff","goal":"Local check"}).json()["project_id"]
+    url=f"/api/v2/host/projects/{pid}/plan"
+    cap=declare(client,"root")
+    root={"key":"lead","profile":"router","title":"Lead","mission":"Coordinate","reason":"Plan",
+          "permissions":["text","files","review"]}
+    worker={**root,"key":"make","parent":"lead","profile":"workflow_worker","permissions":["text","files"]}
+    review={**root,"key":"check","parent":"lead","profile":"independent_reviewer","permissions":["text","review"]}
+    task={"key":"draft","node":"make","title":"Draft","description":"Prepare one note"}
+    good={"nodes":[root,worker,review],"tasks":[task],"root_capability_id":cap}
+    bad={**good}
+    file_task={**task,"charter":{"read":["materials"],"write":["deliveries"],"network":"deny"}}
+    if fault=="api_names":
+        bad["root_capability_id"]=declare(client,"names",["ceo_agent_host","ceo_agent_tasks"])
+    elif fault=="path_labels":
+        names=["read:materials","write:deliveries"]
+        bad["nodes"]=[{**root,"permissions":root["permissions"]+names},{**worker,"permissions":names},review]
+    elif fault=="missing_workspace":
+        bad["tasks"]=[file_task]
+    elif fault=="missing_files":
+        bad["dispatch_workspace"]=str(tmp_path.resolve())
+        bad["tasks"]=[{**file_task,"charter":{**file_task["charter"],"tools":["text"]}}]
+    elif fault=="missing_review":
+        bad["nodes"]=[root,worker]
+    elif fault=="double_review":
+        bad["nodes"]=[root,worker,review,{**review,"key":"also-check"}]
+    elif fault=="unsafe_review":
+        bad["nodes"]=[{**root,"permissions":root["permissions"]+["write"]},worker,
+                      {**review,"permissions":["text","review","write"]}]
+    elif fault in ("review_task","root_task"):
+        bad["tasks"]=[{**task,"node":"check" if fault=="review_task" else "lead"}]
+    elif fault=="managed":
+        bad["tasks"]=[{**task,"charter":{"network":"host_policy"}}]
+    elif fault=="later_task":
+        bad["tasks"]=[task,{**task,"key":"second","dependencies":["draft"],"charter":{"tools":["files"]}}]
+    response=client.post(url,json=bad)
+    assert response.status_code in (403,409,422),response.text
+    assert hint in response.json()["detail"]
+    db=Store()
+    assert db.get("projects",pid)["status"]=="DRAFT"
+    assert not db.list("tasks") and not db.list("responsibility_nodes") and not db.list("responsibility_contracts")
+    assert not db.list("settings","setting_id","ordinary-dsh-dispatch:"+pid)
+    assert client.get(f"/api/v2/host/projects/{pid}/kickoff-report").status_code==404
+    assert client.post(url,json=good).status_code==201
+    selected=dispatch(client,pid,tmp_path).json()
+    assert selected.get("dispatch") and selected["phase"]=="worker"
+
+
 def test_native_dispatch_only_bound_root_exact_role_once(client,tmp_path):
     cap=declare(client,"root");other=declare(client,"other")
     pid,task=plan(client,tmp_path,cap)

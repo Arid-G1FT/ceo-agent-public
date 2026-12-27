@@ -77,18 +77,73 @@ def _scope(db, pid):
     return stamp, nodes, contracts, tasks
 
 
+def _worker_spec(task, node, root_id):
+    if (node["status"] != "ACTIVE" or node["node_id"] == root_id
+            or node["runtime_profile"] not in ("workflow_worker", "explore_worker", "project_manager", "router")):
+        return None
+    spec = governance.Charter.model_validate(task.get("charter_spec") or {})
+    if (spec.harness not in (None, "dsh") or spec.require or spec.require_native_receipt or spec.network != "deny"
+            or task.get("routing_policy") or task.get("deerflow_context") or task.get("deerflow_output_files")):
+        return None
+    return spec
+
+
+def _reviewer(node, by_node):
+    ancestor = node["parent_node_id"]
+    while ancestor is not None:
+        reviewers = [n for n in by_node.values() if n["parent_node_id"] == ancestor and n["status"] == "ACTIVE"
+                     and n["runtime_profile"] == "independent_reviewer" and n["node_id"] != node["node_id"]]
+        if reviewers:
+            need(len(reviewers) == 1, "ambiguous independent reviewer; no automatic creation")
+            return reviewers[0]
+        ancestor = by_node[ancestor]["parent_node_id"]
+    return None
+
+
+def _activation_tools(phase, contract, spec, cap, workspace):
+    permissions = set(contract["permissions"])
+    available = set(cap["tools"])
+    if phase == "reviewer":
+        need(permissions <= {"text", "read", "review", "files"}, "reviewer must be read-only", 403)
+        tools = {"text"}
+        if spec.read and {"files", "read"} & permissions and "files" in available:
+            tools.add("files")
+    else:
+        tools = set(spec.tools if spec.tools is not None else permissions) & permissions & {"text", "files"}
+    need("text" in available, "native root needs text in its declared tools", 403)
+    need("text" in permissions and "text" in tools,
+         f"native {phase} needs text in role permissions and any explicit tool list", 403)
+    need(tools <= available, "native root does not declare files required by this role", 403)
+    need(not (spec.read or spec.write) or workspace is not None,
+         "file scope requires an operator-bound dispatch_workspace", 403)
+    return sorted(tools)
+
+
 def bind_plan(db, pid, cap_id, workspace):
     # Existing local kickoff operator selects the observed root once. Not an authenticated owner digest.
     need(db.backend=="sqlite","ordinary native dispatch requires the local Kernel",403)
     require_local(db,pid)
-    root_capability(db, cap_id)
+    cap = root_capability(db, cap_id)
     if workspace is not None:
         path=Path(workspace)
         need(path.is_absolute() and not path.drive.startswith("\\\\") and path.is_dir() and str(path.resolve(strict=True))==workspace,
              "select the original absolute native project workspace",403)
-    stamp, nodes, _, _ = _scope(db,pid)
+    stamp, nodes, contracts, tasks = _scope(db,pid)
     roots = [n for n in nodes if n["parent_node_id"] is None]
     need(len(roots) == 1 and roots[0]["runtime_profile"] in ("router", "project_manager"), "one logical coordinating root required")
+    # A bound project requires a native seat for every claim. Reject an impossible
+    # graph inside the planning transaction, before the kickoff becomes visible.
+    by_node = {n["node_id"]: n for n in nodes}
+    rights = {c["node_id"]: c for c in contracts}
+    for task in tasks:
+        node = by_node[task["node_id"]]
+        spec = _worker_spec(task, node, roots[0]["node_id"])
+        need(spec is not None, "ordinary DSH tasks need an eligible non-root worker and a local charter", 422)
+        tools = _activation_tools("worker", rights[node["node_id"]], spec, cap, workspace)
+        need(not (spec.read or spec.write) or "files" in tools, "worker file paths require files in effective tools", 403)
+        reviewer = _reviewer(node, by_node)
+        need(reviewer is not None, "add one independent_reviewer under the worker's parent or an ancestor", 422)
+        _activation_tools("reviewer", rights[reviewer["node_id"]], spec, cap, workspace)
     row = {"setting_id":_plan_key(pid), "root_capability_id":cap_id, "root_node_id":roots[0]["node_id"], "scope_ref":stamp,"workspace":workspace}
     db.insert("settings",row)
     emit(db,pid,"HOST_NATIVE_DISPATCH_BOUND",row)
@@ -123,7 +178,6 @@ def _slots(db,pid):
 def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None,recover=None):
     nodes, contracts, tasks = current
     by_node = {n["node_id"]:n for n in nodes}
-    active = {n["node_id"] for n in nodes if n["status"] == "ACTIVE"}
     by_task = {t["task_id"]:t for t in tasks}
     rights = {n["node_id"]:[c for c in contracts if c["node_id"]==n["node_id"]][-1] for n in nodes}
     existing = {(s["phase"],s["task_id"],s["attempt_id"]) for s in _slots(db,pid)
@@ -133,12 +187,8 @@ def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None,recove
                 recover is not None and task["task_id"] != recover["task_id"]):
             continue
         node = by_node[task["node_id"]]
-        if (node["node_id"] not in active or node["node_id"]==bound["root_node_id"]
-                or node["runtime_profile"] not in ("workflow_worker","explore_worker","project_manager","router")):
-            continue
-        spec = governance.Charter.model_validate(task.get("charter_spec") or {})
-        if (spec.harness not in (None,"dsh") or spec.require or spec.require_native_receipt or spec.network!="deny"
-                or task.get("routing_policy") or task.get("deerflow_context") or task.get("deerflow_output_files")):
+        spec = _worker_spec(task, node, bound["root_node_id"])
+        if spec is None:
             continue
         upstream_ready = all(by_task[d]["status"] == "DONE" for d in task["dependencies"])
         if retry_task_id is not None:
@@ -160,14 +210,9 @@ def _select(db,pid,bound,current,retry_task_id=None,retry_attempt_id=None,recove
                 recover is not None and (attempt["attempt_id"]!=recover["attempt_id"] or db.list("reviews","attempt_id",attempt["attempt_id"])) or
                 ("reviewer",task["task_id"],attempt["attempt_id"]) in existing):
             continue
-        ancestor = node["parent_node_id"]
-        while ancestor is not None:
-            reviewers = [n for n in nodes if n["parent_node_id"]==ancestor and n["node_id"] in active
-                         and n["runtime_profile"]=="independent_reviewer" and n["node_id"]!=node["node_id"]]
-            if reviewers:
-                need(len(reviewers)==1,"ambiguous independent reviewer; no automatic creation")
-                return task,reviewers[0],rights[reviewers[0]["node_id"]],"reviewer",attempt,spec
-            ancestor=by_node[ancestor]["parent_node_id"]
+        reviewer = _reviewer(node, by_node)
+        if reviewer is not None:
+            return task,reviewer,rights[reviewer["node_id"]],"reviewer",attempt,spec
     return None
 
 
@@ -268,11 +313,7 @@ def dispatch_next(pid,body):
         if not selected:
             return {"dispatch":False,"status":"NO_ELIGIBLE_ACTIVATION"}
         task,node,contract,phase,attempt,spec=selected
-        if phase=="reviewer":
-            need(set(contract["permissions"]) <= {"text","read","review","files"}, "reviewer must be read-only",403)
-        tools=sorted(set(spec.tools if spec.tools is not None else contract["permissions"]) & set(contract["permissions"]) & {"text","files"}) if phase=="worker" else sorted({"text"} | ({"files"} if spec.read and {"files","read"} & set(contract["permissions"]) and "files" in cap["tools"] else set()))
-        need("text" in contract["permissions"] and "text" in tools and set(tools) <= set(cap["tools"]), "native scope exceeds root or role tools",403)
-        need(not (spec.read or spec.write) or bound["workspace"] is not None, "file scope requires operator-bound native workspace",403)
+        tools = _activation_tools(phase, contract, spec, cap, bound["workspace"])
         if recover is not None:
             need(phase=="reviewer" and (node["node_id"],contract["contract_id"],tools)==
                  (recover["node_id"],recover["contract_id"],recover["tools"]), "review recovery role differs from original",403)
