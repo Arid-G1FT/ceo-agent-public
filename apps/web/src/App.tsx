@@ -10,6 +10,7 @@ import { Unavailable, useOnline } from './directory/State';
 import { PersonalAgentPage } from './personal/PersonalAgentPage';
 import { Engineering, RegisterProject, type Draft } from './Engineering';
 import { eventName } from './recordLabels';
+import { deliveryRevisions, didNotPass } from './deliveryRevisions';
 import './styles.css';
 import './TaskReading.css';
 
@@ -187,7 +188,7 @@ function useProjectEvents(projectId: string) {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
       for (const queryKey of [['projects'], ['workbench', projectId], ['tasks', projectId], ['attempts'],
-        ['decisions', projectId], ['artifacts', projectId], ['provider']]) {
+        ['decisions', projectId], ['artifacts', projectId], ['directory-asset-scope', projectId], ['provider']]) {
         // Invalidation alone reuses a pending first read, which may predate revocation.
         void queryClient.cancelQueries({ queryKey, fetchStatus: 'fetching', predicate: q => q.state.data === undefined });
         void queryClient.invalidateQueries({ queryKey });
@@ -765,16 +766,29 @@ function DecisionImpact({ decision }: { decision: Decision }) {
 }
 
 function DeliveryPage({ projectId, focus, engineering }: { projectId: string; focus?: Focus; engineering?:boolean }) {
-  const scope=useQuery({queryKey:['directory-asset-scope', projectId],queryFn:()=>api<Draft>(`/api/v1/workbench/projects/${encodeURIComponent(projectId)}`,{cache:'no-store'}),staleTime:0,refetchOnMount:'always',refetchInterval:5000,retry:false,enabled:!!focus && !!engineering});
   const online=useOnline();
   const [selectedId, setSelectedId] = useState<string>();
   const [notice, setNotice] = useState('');
   const artifactsQuery = useQuery({ queryKey: ['artifacts', projectId], queryFn: () => api<Artifact[] | { items: Artifact[] }>(`/api/v1/projects/${projectId}/artifacts`), refetchOnMount: focus ? 'always' : true, enabled: Boolean(projectId) });
   const artifacts = asList(artifactsQuery.data);
-  const tasksQuery = useTasks(projectId, !engineering && artifacts.length > 0);
+  const hasRevisions = !!engineering && !focus && artifacts.some(file => file.supersedes || file.logical_artifact_id);
+  const scope = useQuery({
+    queryKey: ['directory-asset-scope', projectId],
+    queryFn: () => api<Draft>(`/api/v1/workbench/projects/${encodeURIComponent(projectId)}`, {cache:'no-store'}),
+    staleTime: 0, refetchOnMount: 'always', refetchInterval: focus ? 5000 : false, retry: false,
+    enabled: (!!focus && !!engineering) || hasRevisions,
+  });
+  const revisions = hasRevisions ? deliveryRevisions(artifacts, projectId,
+    online && scope.isFetchedAfterMount && !scope.error && artifactsQuery.isFetchedAfterMount && !artifactsQuery.error
+      ? scope.data : undefined) : undefined;
+  const tasksQuery = useTasks(projectId, (!focus || !engineering) && artifacts.length > 0);
   const tasks = asList(tasksQuery.data);
   const orderFor = (artifact: Artifact) => sourceTask(tasks, projectId, artifact.attempt_id);
-  const selected = focus ? artifacts.find(a=>a.artifact_id===focus.id) : artifacts.find((item) => item.artifact_id === selectedId) || artifacts[0];
+  const initial = artifacts[0];
+  const selected = focus ? artifacts.find(a => a.artifact_id === focus.id)
+    : artifacts.find(item => item.artifact_id === selectedId) ?? revisions?.get(initial?.artifact_id)?.latest ?? initial;
+  const revision = selected && revisions?.get(selected.artifact_id);
+  const historical = revision && revision.latest !== selected;
   const selectedOrder = selected && orderFor(selected);
   const selectedTitle = selectedOrder?.title;
   const exportAudit = useMutation({
@@ -805,6 +819,7 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
       </RecordDetails>
     </section></div>;
   }
+  if (hasRevisions && !selectedId && online && scope.isLoading) return <p role="status">正在核对交付版本…</p>;
   return <div className="page delivery-page task-reading">
     <PageHeading title="可信交付" description="按工单找到交付文件，查看哪些已经核对、哪些还需要验收。" />
     <div className="delivery-layout">
@@ -813,9 +828,11 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
         <StatePanel loading={artifactsQuery.isLoading} error={artifactsQuery.error} empty={!artifacts.length} onRetry={() => void artifactsQuery.refetch()}>
           <div className="artifact-list">{(focus && selected ? [selected] : artifacts).map((artifact, index) => {
             const title = orderFor(artifact)?.title;
+            const relation = revisions?.get(artifact.artifact_id);
+            const label = relation && (relation.latest !== artifact ? '历史版本' : relation.pending ? '修订待复核' : '本轮修订');
             return <button key={artifact.artifact_id} className={`artifact-row ${selected?.artifact_id === artifact.artifact_id ? 'selected' : ''}`} onClick={() => setSelectedId(artifact.artifact_id)} aria-pressed={selected?.artifact_id === artifact.artifact_id}>
               <span className="file-icon" aria-hidden="true">{fileExtension(artifact.name)}</span>
-              <span><strong>{title || '工单来源待核对'}</strong><small>{!focus && artifacts.length > 1 && `第 ${index + 1} 份 · `}版本 {artifact.version} · {formatDate(artifact.created_at)}</small></span>
+              <span><strong>{title || '工单来源待核对'}</strong><small>{label ? label + " · " : !focus && artifacts.length > 1 && `第 ${index + 1} 份 · `}版本 {artifact.version} · {formatDate(artifact.created_at)}</small></span>
               <ArtifactStatus artifact={artifact} />
             </button>;
           })}</div>
@@ -823,14 +840,24 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
       </section>
       <section className="panel artifact-detail" aria-labelledby="artifact-detail-heading">
         {selected ? <><div className="panel-heading"><h2 id="artifact-detail-heading">{selectedTitle || '工单交付'}</h2><ArtifactStatus artifact={selected} /></div>
+          {revision === null && <p className="record-help">{didNotPass(selected)
+            ? '这份修订未通过复核，保留在这里供你对照。'
+            : '版本关系待核对。请先确认需要哪一版，再下载。'}</p>}
+          {revision && (historical ? <p className="record-help">这是历史版本。版本 {revision.latest.version}
+            {revision.pending ? ' 正在等待复核。' : ' 是本轮修订。'}{' '}
+            <button className="text-button" onClick={() => setSelectedId(revision.latest.artifact_id)}>查看版本 {revision.latest.version}</button>
+          </p> : <p className="record-help">这份文件修订自版本 {revision.previous.version}。
+            {revision.pending ? '新版本尚未完成复核。' : '本轮复核已完成，用户验收需另行确认。'}</p>)}
           <div className="artifact-identity">
             <div><strong>{selectedTitle ? '工单交付文件' : tasksQuery.isFetching ? '正在核对所属工单' : '所属工单尚待核对'}</strong><p>版本 {selected.version} · 访问范围 {artifactAccess[selected.access_scope] || '待核对'}</p></div>
-            <a className="button primary" href={`/api/v1/artifacts/${encodeURIComponent(selected.artifact_id)}/download`} download>下载交付物<span aria-hidden="true">↓</span></a>
+            <a className={historical || revision === null ? 'button secondary' : 'button primary'}
+              href={`/api/v1/artifacts/${encodeURIComponent(selected.artifact_id)}/download`} download>
+              {historical ? '下载历史版本' : revision === null ? '下载所选版本' : '下载交付物'}<span aria-hidden="true">↓</span></a>
           </div>
           <section className="record-review" aria-label="核对结果">
             <h3>核对结果</h3>
             <p>{selected.evidence_ids?.length ? `这份文件有 ${selected.evidence_ids.length} 条校验记录。` : '这份文件暂未关联校验记录。'}</p>
-            <p>{artifactReviewSummary(selected.review_status)}</p>
+            <p>{artifactReviewSummary(selected)}</p>
           </section>
           <RecordDetails key={selected.artifact_id} label="查看核对记录">
             <ArtifactFields artifact={selected} />
@@ -851,15 +878,17 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
 const artifactAccess: Record<string, string> = { PUBLIC: '公开', PROJECT: '仅本项目', PRIVATE: '私有' };
 
 function ArtifactStatus({ artifact }: { artifact: Artifact }) {
+  if (didNotPass(artifact)) return <Status value="REJECTED" label="复核未通过" />;
   const status = artifact.review_status === 'PENDING' ? 'UNVERIFIED' : artifact.review_status;
-  const labels: Record<string, string> = { AI_REVIEWED: 'AI 已复核', APPROVED: '已有批准记录', REJECTED: '复核未通过' };
+  const labels: Record<string, string> = { AI_REVIEWED: 'AI 已复核', APPROVED: '已有批准记录' };
   return <Status value={status} label={status && labels[status]} />;
 }
 
-function artifactReviewSummary(status?: string) {
+function artifactReviewSummary(artifact: Artifact) {
+  if (didNotPass(artifact)) return '这份文件复核未通过。请查看其他版本的复核结果。';
+  const status = artifact.review_status;
   if (status === 'AI_REVIEWED') return 'AI 已复核，未经人工抽验。';
   if (status === 'APPROVED') return '关联执行已有批准记录。请按本工单要求确认人工验收情况。';
-  if (status === 'REJECTED') return '已记录复核未通过，仍需处理。';
   return '暂未确认复核结果，交付仍待验证。';
 }
 
@@ -947,7 +976,7 @@ function Console() {
         <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage key={projectId} projectId={projectId} project={project} events={events} connection={connection} />} />
         <Route path={directoryPath} element={<DirectoryPage projects={projects} loading={projectsQuery.isLoading} />} />
         <Route path="/decisions" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="decision"/> : engineering || <DecisionsPage key={projectId} projectId={projectId}/>} />
-        <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId}/>} />
+        <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId} engineering={!!project?.metadata?.engineering}/>} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />
         <Route path="/workspace/:section" element={<WorkspacePage />} />
         <Route path="*" element={<Navigate to={displayPath} replace />} />

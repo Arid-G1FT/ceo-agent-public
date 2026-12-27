@@ -65,6 +65,9 @@ export type Decision = {
 
 export type Artifact = {
   artifact_id: string;
+  project_id?: string;
+  logical_artifact_id?: string;
+  supersedes?: string;
   attempt_id: string;
   name: string;
   version: string;
@@ -75,6 +78,7 @@ export type Artifact = {
   created_at?: string;
   evidence_ids?: string[];
   review_status?: string;
+  review_conclusion?: 'PASSED' | 'UNVERIFIED';
   reviewer_type?: string;
 };
 
