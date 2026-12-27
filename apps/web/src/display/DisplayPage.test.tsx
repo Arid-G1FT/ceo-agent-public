@@ -329,3 +329,61 @@ it('shows one verified result, its owner and a project-scoped next step without 
     vi.mocked(readFile).mockReset();
   }
 });
+
+it('names the engineering receipt and links to the project brief once without hiding an active order',async()=>{
+  const recorded=(ref:string)=>({status:'RECORDED',ref});
+  const done={task_id:'done',attempt_id:'a1',receiver:'r',review_id:'review',phase:'DONE',deliveries:['doc']};
+  const active={task_id:'next',receiver:'r',phase:'DISPATCHED',deliveries:[]};
+  const run={task_id:'done',attempt_id:'a1',artifact_ids:['doc'],status:'COMPLETED',provider:'host'};
+  const file={
+    project:{project_id:'p1',title:'校对项目',engineering:true,status:'ACTIVE'},checked:'2026-12-22T11:00:00Z',
+    draft:{project_id:'p1',version:2,revoked:false,stage:'ACTIVE',board:{
+      project_status:'ACTIVE',roles:{r:'执行者 1'},messages:[],requests:[],orders:[done,active],
+      receipt_trail:{schema:1,project_id:'p1',iteration_id:null,approval:recorded('scope'),
+        orders:[{task_id:'done',attempt_id:'a1',steps:{dispatch:recorded('done'),claim:recorded('a1'),
+          submission:recorded('doc'),independent_review:recorded('review')}}]},
+    }},
+    nodes:[],earlierNodes:[],events:[],decisions:[],
+    artifacts:[{artifact_id:'doc',attempt_id:'a1',project_id:'p1'}],
+    tasks:[
+      {task_id:'done',project_id:'p1',title:'校样',status:'DONE',currentRun:run,runs:[run],order:done,verifiedAcceptance:true},
+      {task_id:'next',project_id:'p1',title:'确认排版',status:'READY',runs:[],order:active,verifiedAcceptance:false},
+    ],
+  } as unknown as FileData;
+  vi.mocked(readProjects).mockResolvedValue([file.project]);
+  vi.mocked(readFile).mockResolvedValue(file);
+  const client=new QueryClient();
+  const view=render(<MemoryRouter initialEntries={['/workspace/display?project=p1']}>
+    <QueryClientProvider client={client}><WarroomShell><DisplayPage/></WarroomShell></QueryClientProvider>
+  </MemoryRouter>);
+  try {
+    const dialog=view.container.querySelector('dialog')!;
+    Object.defineProperties(dialog,{
+      showModal:{value:()=>dialog.setAttribute('open','')},
+      close:{value:()=>dialog.removeAttribute('open')},
+    });
+    const frame=screen.getByTitle('项目作战室画布') as HTMLIFrameElement;
+    const select=(id:string)=>fireEvent(window,new MessageEvent('message',{
+      source:frame.contentWindow,origin:'null',data:{type:'ceo-display-select',kind:'task',id},
+    }));
+    await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('项目记录已更新'));
+    select('done');
+    const record=within(await screen.findByRole('dialog',{name:'项目记录'}));
+    const links=record.getAllByRole('link');
+    expect(links.filter(a=>a.getAttribute('href')==='/briefing?project=p1')).toHaveLength(1);
+    expect(record.getByRole('link',{name:'查看项目简报'}).getAttribute('href')).toBe('/briefing?project=p1');
+    expect(record.queryByText('打开完整工单')).toBeNull();
+    expect(record.queryByText('查看这份交付')).toBeNull();
+    const evidence=record.getByRole('link',{name:'查看这份复核记录'});
+    expect(evidence.getAttribute('href')).toBe('/delivery?project=p1&focus=asset&id=doc&round=%5Bnull%2C2%5D');
+    select('next');
+    expect(record.getByRole('link',{name:'打开完整工单'}).getAttribute('href'))
+      .toBe('/decisions?project=p1&focus=order&id=next&round=%5Bnull%2C2%5D');
+    expect(record.queryByText('查看这份复核记录')).toBeNull();
+  } finally {
+    view.unmount();
+    client.clear();
+    vi.mocked(readProjects).mockResolvedValue([]);
+    vi.mocked(readFile).mockReset();
+  }
+});

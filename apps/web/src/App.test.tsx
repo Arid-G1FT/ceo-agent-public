@@ -419,6 +419,8 @@ describe('explicit delivery revisions', () => {
     visit([original,updated], readBoard(), '/delivery?'+new URLSearchParams({
       project:'p1',focus:'asset',id:'original',round:'[null,2]'}));
     await screen.findByRole('region',{name:'本轮交付回执'});
+    expect(screen.getByRole('link',{name:'查看项目简报'}).getAttribute('href')).toBe('/briefing?project=p1');
+    expect(screen.queryByText(/回原工单/)).toBeNull();
     expect(screen.getByText(original.sha256)).toBeTruthy();
     expect(screen.queryByText(updated.sha256)).toBeNull();
     expect(download()).toBeUndefined();
