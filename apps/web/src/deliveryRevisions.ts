@@ -19,6 +19,8 @@ function ordinaryReceipt(file: Artifact, project: string, tasks: Task[], pending
   const sources = tasks.filter(t => t.project_id === project && Array.isArray(t.attempt_ids) &&
     t.attempt_ids.includes(file.attempt_id));
   if (sources.length !== 1 || sources[0].attempt_ids?.at(-1) !== file.attempt_id) return false;
+  const delivery = sources[0].latest_delivery;
+  if (delivery?.status !== 'SUBMITTED' || !delivery.artifact_ids?.includes(file.artifact_id)) return false;
   return pending
     ? sources[0].status === 'UNVERIFIED' && file.review_status === 'PENDING' && !file.review_conclusion
     : sources[0].status === 'DONE' && file.review_status === 'AI_REVIEWED' && file.review_conclusion === 'PASSED';
@@ -58,12 +60,16 @@ export function deliveryRevisions(files: Artifact[], project: string, scope?: Dr
     if (!ordinaryTasks) return result;
     // An ordinary submission is UNVERIFIED until review. A later task response
     // can refer to a delivery the earlier archive response has not seen yet.
-    const received = new Set(files.filter(file => file.project_id === project && file.attempt_id)
-      .map(file => file.attempt_id));
     for (const task of ordinaryTasks) {
       if (task.project_id !== project || !['DONE','UNVERIFIED'].includes(task.status)) continue;
       const latest = Array.isArray(task.attempt_ids) && task.attempt_ids.at(-1);
-      if (!latest || !received.has(latest)) return result;
+      const delivery = task.latest_delivery;
+      if (!latest || delivery?.attempt_id !== latest || !Array.isArray(delivery.artifact_ids)) return result;
+      if (!delivery.artifact_ids.length) {
+        if (task.status === 'UNVERIFIED' && ['BLOCKED','FAILED'].includes(delivery.status)) continue;
+        return result;
+      }
+      if (delivery.artifact_ids.some(id => byId.get(id)?.attempt_id !== latest || byId.get(id)?.project_id !== project)) return result;
     }
   }
 

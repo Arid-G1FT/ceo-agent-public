@@ -245,6 +245,10 @@ def test_ordinary_revision_read_and_review_follow_authorized_seat(client,tmp_pat
     assert items[0]["content"]==revised["artifacts"][0]["content"]
     assert items[0]["version"]=="2" and items[0]["supersedes"]==items[0]["logical_artifact_id"]==parent
     assert not {"storage_path","host_identity"}.intersection(items[0])
+    rows=client.get(f"/api/v1/projects/{pid}/tasks?with_delivery=true").json()
+    for row,order,artifact in ((source,one,parent),({"task_id":two["task_id"]},two,items[0]["artifact_id"])):
+        current=next(t for t in rows if t["task_id"]==row["task_id"])
+        assert current["latest_delivery"]=={"attempt_id":order["attempt_id"],"status":"SUBMITTED","artifact_ids":[artifact]}
 
 
 def test_scope_drift_before_submission_cannot_write_and_replay_afterwards_is_read_only(client,tmp_path):
@@ -282,6 +286,11 @@ def test_explicit_retry_preserves_ended_attempt_and_requires_fresh_native_seat(c
     saved=client.post("/api/v2/host/results",json=blocked)
     assert saved.status_code==201,saved.text
     assert not dispatch(client,pid,tmp_path,key="normal").json()["dispatch"]
+    tasks_url=f"/api/v1/projects/{pid}/tasks"
+    assert "latest_delivery" not in client.get(tasks_url).json()[0]
+    read=client.get(tasks_url+"?with_delivery=true").json()[0]
+    assert read["status"]=="UNVERIFIED" and read["latest_delivery"]=={
+        "attempt_id":old["attempt_id"],"status":"BLOCKED","artifact_ids":[]}
     assert not retry(aid="stale").json()["dispatch"]
     assert not retry(tid="other").json()["dispatch"]
     declare(client,"other")

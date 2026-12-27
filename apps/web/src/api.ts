@@ -19,6 +19,7 @@ export type Task = {
   status: string;
   dependencies?: string[];
   attempt_ids?: string[];
+  latest_delivery?: Pick<Attempt, 'attempt_id' | 'status' | 'artifact_ids'>;
   workflow_contact?: string;
   attempts?: Attempt[];
   created_at?: string;

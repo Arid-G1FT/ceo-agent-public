@@ -140,8 +140,11 @@ function useProjectSelection() {
   return { projectsQuery, projects, projectId, setProjectId, params, setParams };
 }
 
-function useTasks(projectId: string, enabled = true) {
-  return useQuery({ queryKey: ['tasks', projectId], queryFn: () => api<Task[] | { items: Task[] }>(`/api/v1/projects/${projectId}/tasks`), enabled: Boolean(projectId) && enabled });
+function useTasks(projectId: string, enabled = true, withDelivery = false) {
+  const key = withDelivery ? ['tasks', projectId, 'delivery'] : ['tasks', projectId];
+  const suffix = withDelivery ? '?with_delivery=true' : '';
+  return useQuery({ queryKey: key, queryFn: () => api<Task[] | { items: Task[] }>(`/api/v1/projects/${projectId}/tasks${suffix}`),
+    refetchOnMount: withDelivery ? 'always' : true, enabled: Boolean(projectId) && enabled });
 }
 
 function sourceTask(tasks: Task[], projectId: string, attemptId?: string | null) {
@@ -778,7 +781,7 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
     staleTime: 0, refetchOnMount: 'always', refetchInterval: focus ? 5000 : false, retry: false,
     enabled: !!engineering && (!!focus || hasRevisions),
   });
-  const tasksQuery = useTasks(projectId, (!focus || !engineering) && artifacts.length > 0);
+  const tasksQuery = useTasks(projectId, (!focus || !engineering) && artifacts.length > 0, hasRevisions && engineering === false);
   const tasks = asList(tasksQuery.data);
   const fresh = online && artifactsQuery.isFetchedAfterMount && !artifactsQuery.error;
   const revisions = hasRevisions ? deliveryRevisions(artifacts, projectId,

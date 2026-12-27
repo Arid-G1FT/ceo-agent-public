@@ -298,11 +298,21 @@ describe('explicit delivery revisions', () => {
       attempt_ids:options.stale && i===1 ? [f.attempt_id,'another'] : [f.attempt_id],
       status:f.review_status==='PENDING'||f.review_conclusion==='UNVERIFIED' ? 'UNVERIFIED':'DONE',
     }));
-    if (options.later) tasks.push({task_id:'job3',title:'再次修订',project_id:'p1',
-      attempt_ids:['newer-attempt'],status:options.later});
+    const current = tasks.map((task,i) => ({...task, latest_delivery:{
+      attempt_id:files[i].attempt_id, status:'SUBMITTED', artifact_ids:[files[i].artifact_id],
+    }}));
+    if (options.later) {
+      const empty = ['BLOCKED','FAILED'].includes(options.later);
+      const task = {task_id:'job3',title:'其他工作',project_id:'p1',attempt_ids:['newer-attempt'],
+        status:empty ? 'UNVERIFIED' : options.later};
+      tasks.push(task);
+      current.push({...task,latest_delivery:{attempt_id:'newer-attempt',status:empty ? options.later : 'SUBMITTED',
+        artifact_ids:empty ? [] : ['missing-artifact']}});
+    }
     vi.stubGlobal('fetch', async (url: string) => Response.json(
       url === '/api/v1/projects' ? [options.unclassified ? {...project,metadata:undefined} : project] :
       url === '/api/v1/projects/p1/artifacts' ? files :
+      url === '/api/v1/projects/p1/tasks?with_delivery=true' ? (options.missing ? current.slice(0,1) : current) :
       url === '/api/v1/projects/p1/tasks' ? (options.missing ? tasks.slice(0,1) : tasks) : []));
     renderApp('/delivery?project=p1'+(options.focus ? '&focus=asset&id='+options.focus+'&round=' : ''));
   }
@@ -349,6 +359,13 @@ describe('explicit delivery revisions', () => {
     expect(screen.getByText(/版本关系待核对/)).toBeTruthy();
     expect(screen.queryByRole('button',{name:/本轮修订|修订待复核|历史版本/})).toBeNull();
     expect(screen.getByRole('link',{name:'下载所选版本'})).toBeTruthy();
+  });
+
+  it.each(['BLOCKED','FAILED'])('ordinary edition is not hidden by a separate %s attempt with zero outputs', async later => {
+    visitOrdinary([approved,revised],{later});
+    await screen.findByRole('button',{name:/本轮修订/});
+    expect(download()).toBe('/api/v1/artifacts/updated/download');
+    expect(screen.getByRole('button',{name:/历史版本/})).toBeTruthy();
   });
 
   it('ordinary edition preserves a direct link to the earlier receipt', async () => {
