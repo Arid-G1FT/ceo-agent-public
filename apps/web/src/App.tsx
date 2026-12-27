@@ -10,7 +10,7 @@ import { Unavailable, useOnline } from './directory/State';
 import { PersonalAgentPage } from './personal/PersonalAgentPage';
 import { Engineering, RegisterProject, type Draft } from './Engineering';
 import { eventName } from './recordLabels';
-import { deliveryRevisions } from './deliveryRevisions';
+import { deliveryRevisions, didNotPass } from './deliveryRevisions';
 import './styles.css';
 import './TaskReading.css';
 
@@ -840,7 +840,9 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
       </section>
       <section className="panel artifact-detail" aria-labelledby="artifact-detail-heading">
         {selected ? <><div className="panel-heading"><h2 id="artifact-detail-heading">{selectedTitle || '工单交付'}</h2><ArtifactStatus artifact={selected} /></div>
-          {revision === null && <p className="record-help">版本关系待核对。请先确认需要哪一版，再下载。</p>}
+          {revision === null && <p className="record-help">{didNotPass(selected)
+            ? '这份修订未通过复核，保留在这里供你对照。'
+            : '版本关系待核对。请先确认需要哪一版，再下载。'}</p>}
           {revision && (historical ? <p className="record-help">这是历史版本。版本 {revision.latest.version}
             {revision.pending ? ' 正在等待复核。' : ' 是本轮修订。'}{' '}
             <button className="text-button" onClick={() => setSelectedId(revision.latest.artifact_id)}>查看版本 {revision.latest.version}</button>
@@ -855,7 +857,7 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
           <section className="record-review" aria-label="核对结果">
             <h3>核对结果</h3>
             <p>{selected.evidence_ids?.length ? `这份文件有 ${selected.evidence_ids.length} 条校验记录。` : '这份文件暂未关联校验记录。'}</p>
-            <p>{artifactReviewSummary(selected.review_status)}</p>
+            <p>{artifactReviewSummary(selected)}</p>
           </section>
           <RecordDetails key={selected.artifact_id} label="查看核对记录">
             <ArtifactFields artifact={selected} />
@@ -876,15 +878,17 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
 const artifactAccess: Record<string, string> = { PUBLIC: '公开', PROJECT: '仅本项目', PRIVATE: '私有' };
 
 function ArtifactStatus({ artifact }: { artifact: Artifact }) {
+  if (didNotPass(artifact)) return <Status value="REJECTED" label="复核未通过" />;
   const status = artifact.review_status === 'PENDING' ? 'UNVERIFIED' : artifact.review_status;
-  const labels: Record<string, string> = { AI_REVIEWED: 'AI 已复核', APPROVED: '已有批准记录', REJECTED: '复核未通过' };
+  const labels: Record<string, string> = { AI_REVIEWED: 'AI 已复核', APPROVED: '已有批准记录' };
   return <Status value={status} label={status && labels[status]} />;
 }
 
-function artifactReviewSummary(status?: string) {
+function artifactReviewSummary(artifact: Artifact) {
+  if (didNotPass(artifact)) return '这份文件复核未通过。请查看其他版本的复核结果。';
+  const status = artifact.review_status;
   if (status === 'AI_REVIEWED') return 'AI 已复核，未经人工抽验。';
   if (status === 'APPROVED') return '关联执行已有批准记录。请按本工单要求确认人工验收情况。';
-  if (status === 'REJECTED') return '已记录复核未通过，仍需处理。';
   return '暂未确认复核结果，交付仍待验证。';
 }
 

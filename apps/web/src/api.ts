@@ -78,6 +78,7 @@ export type Artifact = {
   created_at?: string;
   evidence_ids?: string[];
   review_status?: string;
+  review_conclusion?: 'PASSED' | 'UNVERIFIED';
   reviewer_type?: string;
 };
 

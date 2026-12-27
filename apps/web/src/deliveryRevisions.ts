@@ -4,6 +4,14 @@ import { assetProof, validBoard } from './directory/model';
 
 type Revision = { latest: Artifact; previous: Artifact; pending: boolean };
 
+export function didNotPass(file: Artifact) {
+  return file.review_status === 'REJECTED' || file.review_conclusion === 'UNVERIFIED';
+}
+
+function validVersion(value: string) {
+  return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
 // An explicit relation can be present without enough evidence to choose a version.
 // Unknown families stay accessible as individual files, never as verified successors.
 export function deliveryRevisions(files: Artifact[], project: string, scope?: Draft) {
@@ -17,7 +25,7 @@ export function deliveryRevisions(files: Artifact[], project: string, scope?: Dr
     if (file.supersedes) {
       result.set(file.supersedes, null);
       const parent = byId.get(file.supersedes);
-      if (parent && file.review_status !== 'REJECTED') {
+      if (parent && !didNotPass(file)) {
         const family = parent.logical_artifact_id ?? parent.artifact_id;
         if (family !== file.logical_artifact_id) disputed.add(family);
       }
@@ -36,15 +44,17 @@ export function deliveryRevisions(files: Artifact[], project: string, scope?: Dr
 
   for (const [family, revisions] of groups) {
     const first = byId.get(family);
-    if (disputed.has(family) || !first || first.supersedes || first.logical_artifact_id || first.project_id !== project) continue;
+    if (disputed.has(family) || !first || first.supersedes || first.logical_artifact_id ||
+        first.project_id !== project || !validVersion(first.version) || didNotPass(first)) continue;
     // Version numbers need not be consecutive after a rejected attempt.
-    const chain = revisions.filter(file => file.review_status !== 'REJECTED')
+    const chain = revisions.filter(file => !didNotPass(file))
       .sort((a, b) => Number(a.version) - Number(b.version));
     if (!chain.length || !chain.every((file, i) => {
       const previous = chain[i-1] ?? first;
       return file.project_id === project && file.supersedes === previous.artifact_id &&
+        ['AI_REVIEWED', 'APPROVED'].includes(previous.review_status ?? '') &&
         file.name === previous.name && file.sha256 && previous.sha256 && file.sha256 !== previous.sha256 &&
-        Number.isSafeInteger(Number(file.version)) && Number(file.version) > Number(previous.version);
+        validVersion(file.version) && Number(file.version) > Number(previous.version);
     })) continue;
     const latest = chain[chain.length-1];
     if (!latest.attempt_id) continue;
@@ -52,7 +62,7 @@ export function deliveryRevisions(files: Artifact[], project: string, scope?: Dr
     const sources = orders.filter(o => o.deliveries.includes(latest.artifact_id));
     if (!proof || sources.length !== 1) continue;
     const pending = latest.review_status === 'PENDING';
-    if (pending ? sources[0].phase !== 'SUBMITTED' || !!sources[0].review_id :
+    if (pending ? !!latest.review_conclusion || sources[0].phase !== 'SUBMITTED' || !!sources[0].review_id :
         sources[0].phase !== 'DONE' || !proof.reviewed || !['AI_REVIEWED','APPROVED'].includes(latest.review_status ?? '')) continue;
     const revision = {latest, previous: chain[chain.length-2] ?? first, pending};
     for (const file of [first, ...chain]) result.set(file.artifact_id, revision);

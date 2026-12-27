@@ -303,3 +303,31 @@ def test_reminder_privacy_and_unclaimed_cancellation(team):
     assert board(p)["orders"][0]["phase"] == "CANCELLED"
     with pytest.raises(HTTPException):
         run(p, "OWNER", "request_claim", key="later")
+
+
+def test_artifact_list_keeps_independent_outcome_after_retry(team):
+    p = team
+    run(p, "developer", "claim", key="original")
+    run(p, "developer", "start")
+    original = send_result(p)["artifact_ids"][0]
+    review(p)
+
+    def revision(key, verdict):
+        run(p, "worker", "claim", p.last, key=key)
+        run(p, "worker", "start", p.last)
+        result = run(p, "worker", "submit", p.last, key=key, summary="Same predecessor",
+                     artifacts=[{"name": "record.md", "content": key, "statement": "checked", "supersedes": original}])
+        report = run(p, "judge", "inspect", p.last)
+        run(p, "judge", "review", p.last, key=key, conclusion=verdict, reason="Compared with original",
+            digest=report["digest"])
+        return result["artifact_ids"][0]
+
+    failed = revision("missing index", "CHANGES_REQUESTED")
+    current = revision("with index", "PASSED")
+    response = p.lab.client.get(f"/api/v1/projects/{p.pid}/artifacts")
+    assert response.status_code == 200
+    files = {item["artifact_id"]: item for item in response.json()}
+    assert files[failed]["supersedes"] == files[current]["supersedes"] == original
+    assert files[failed]["review_status"] == files[current]["review_status"] == "AI_REVIEWED"
+    assert files[failed].get("review_conclusion") == "UNVERIFIED"
+    assert files[current].get("review_conclusion") == "PASSED"

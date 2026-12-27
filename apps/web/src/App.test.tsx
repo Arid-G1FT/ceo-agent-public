@@ -335,6 +335,43 @@ describe('explicit delivery revisions', () => {
     },
   );
 
+  it.each([false, true])('distinguishes a failed sibling from the next revision, pending=%s', async pending => {
+    const failed = {...updated, artifact_id:'returned', attempt_id:'earlier', review_conclusion:'UNVERIFIED'};
+    const current = {...updated, version:'3', sha256:'d'.repeat(64),
+      review_status:pending ? 'PENDING' : 'AI_REVIEWED', review_conclusion:pending ? undefined : 'PASSED'};
+    visit([original, failed, current], readBoard(pending));
+    const active = await screen.findByRole('button', {name:pending ? /修订待复核.*版本 3/ : /本轮修订.*版本 3/});
+    expect(active.getAttribute('aria-pressed')).toBe('true');
+    expect(download()).toBe('/api/v1/artifacts/updated/download');
+    expect(screen.getByText(/修订自版本 1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name:/版本 2.*复核未通过/}));
+    expect(download()).toBe('/api/v1/artifacts/returned/download');
+    expect(document.querySelector('.artifact-detail')?.textContent).toContain('复核未通过');
+    expect(document.querySelector('.artifact-detail')?.textContent).not.toContain('AI 已复核');
+    expect(screen.getByRole('link', {name:'下载所选版本'})).toBeTruthy();
+  });
+
+  it('never promotes a failed review with an inconsistent completed board', async () => {
+    visit([original, {...updated,review_conclusion:'UNVERIFIED'}], readBoard());
+    await screen.findByRole('button', {name:/复核未通过/});
+    expect(download()).toBe('/api/v1/artifacts/original/download');
+    expect(screen.queryByRole('button', {name:/本轮修订|修订待复核/})).toBeNull();
+  });
+
+  it.each(['pending predecessor', 'bad initial version', 'bad revision version', 'conflicting outcome'])(
+    'does not infer a valid chain from inconsistent metadata (%s)', async reason => {
+      const first = {...original};
+      const next = {...updated};
+      if (reason === 'pending predecessor') first.review_status = 'PENDING';
+      if (reason === 'bad initial version') first.version = '0';
+      if (reason === 'bad revision version') next.version = '2e1';
+      if (reason === 'conflicting outcome') Object.assign(next, {review_status:'PENDING',review_conclusion:'PASSED'});
+      visit([first, next], readBoard(reason === 'conflicting outcome'));
+      await screen.findByText(/版本关系待核对/);
+      expect(download()).toBe('/api/v1/artifacts/original/download');
+    },
+  );
+
   it('does not hide an unrelated first file or group it by name', async () => {
     const other = {...original, artifact_id:'other', attempt_id:'elsewhere'};
     visit([other, updated, original], readBoard());

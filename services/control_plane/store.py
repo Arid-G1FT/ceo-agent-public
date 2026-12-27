@@ -314,6 +314,11 @@ class Store:
                     ]
                     review = self.get("reviews", attempt["review_id"]) if attempt["review_id"] else None
                     artifact["review_status"] = review["status"] if review else "PENDING"
+                    # AI_REVIEWED records that a review ran, including returned work.
+                    if (review and review.get("reviewer_type") == "HOST_INDEPENDENT"
+                            and review.get("attempt_id") == attempt_id == artifact.get("attempt_id")
+                            and review.get("conclusion") in ("PASSED", "UNVERIFIED")):
+                        artifact["review_conclusion"] = review["conclusion"]
                     artifacts.append(artifact)
                 evidence.extend(self.get("evidence", item) for item in attempt["evidence_ids"])
                 if attempt["review_id"]:
