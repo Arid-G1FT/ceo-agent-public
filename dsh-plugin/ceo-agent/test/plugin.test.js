@@ -45,6 +45,7 @@ test('default and installed profiles expose V2 without V1 mutation tools', () =>
     assert.match(guide, /root_capability_id.*text.*permissions.*tools/)
     assert.match(guide, /files.*dispatch_workspace.*charter.*read.*write/)
     assert.match(guide, /independent_reviewer.*不单独派任务/)
+    assert.match(guide, /目标文件的父目录.*已存在.*不扩大权限/)
     assert.match(guide, /仅适用于普通手动会话。declare：.*identity: \{harness, provider_session_id, agent_id\}/)
   }
 })

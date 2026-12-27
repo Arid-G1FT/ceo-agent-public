@@ -191,7 +191,7 @@ export function apply(ctx, config = {}) {
     project_id: { type: 'string', description: '可选的关联项目 ID' },
   }, args => ['feedback', '--message', args.message, '--project-id', args.project_id || '']))
   const nativePlanGuide = '普通 L1 原生派发仅在开工范围已获批准时绑定真实根会话的 root_capability_id。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
-    + '文件任务还需要根和执行者具备 files，绑定用户选定的规范绝对目录 dispatch_workspace。用相对路径限制范围，如 charter={"harness":"dsh","tools":["text","files"],"read":["materials"],"write":["deliveries"],"network":"deny"}，按授权替换示例。工具名和 read:路径 等标签不能代替以上声明。'
+    + '文件任务还需要根和执行者具备 files，绑定用户选定的规范绝对目录 dispatch_workspace。用相对路径限制范围，如 charter={"harness":"dsh","tools":["text","files"],"read":["materials"],"write":["deliveries"],"network":"deny"}，按授权替换示例。计划写文件前确认目标文件的父目录已存在。缺失时先说明需要准备的目录，不扩大权限。工具名和 read:路径 等标签不能代替以上声明。'
     + '把任务交给非根执行者。在执行者的上级或祖先下安排唯一只读 independent_reviewer。协调根和独立复核者不单独派任务。计划未通过时，在原项目草稿中修正，不扩大权限。'
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
