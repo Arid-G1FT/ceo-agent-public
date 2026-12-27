@@ -192,6 +192,61 @@ def test_one_current_file_gate_protects_descendants_and_reviewer_scope(client,tm
     assert file_check(client,pid,reviewer,tmp_path,"src/output.txt").status_code==403
 
 
+@pytest.mark.parametrize("scope_changed", [False, True])
+def test_ordinary_revision_read_and_review_follow_authorized_seat(client,tmp_path,scope_changed):
+    pid,source=plan(client,tmp_path,declare(client,"root"),qa_graph=True)
+    db=Store()
+    def activate(key,worker=True):
+        seat=dispatch(client,pid,tmp_path,key=key).json()
+        cap=declare(client,seat["child_id"],("files","text") if worker else ("text",))
+        observed(client,pid,seat)
+        if not worker:
+            return seat
+        order=claim(client,seat,cap,seat["child_id"],seat["dispatch_id"])
+        assert order.status_code==201,order.text
+        return order.json()
+
+    one=activate("source")
+    saved=client.post("/api/v2/host/results",json=result(one)).json()
+    parent=saved["artifact_ids"][0]
+    prior=activate("inspect",False)
+    accepted=client.post(f"/api/v2/host/attempts/{one['attempt_id']}/review",json={
+        "identity":ident(prior["child_id"]),"idempotency_key":prior["dispatch_id"],"trace_id":"review",
+        "conclusion":"PASSED","evidence_refs":saved["evidence_ids"]})
+    assert accepted.status_code==201
+    two=activate("revise")
+    assert [a["artifact_id"] for a in two["upstream_artifacts"]]==[parent]
+    url=f"/api/v2/host/attempts/{two['attempt_id']}/consume"
+    read={k:two[k] for k in ("identity","lease_id","fencing_token")}
+    read["artifact_id"]=parent
+    if scope_changed:
+        db.update("tasks",two["task_id"],{"description":"changed after claim"})
+        assert client.post(url,json=read).status_code==403
+        assert not db.get("host_work_orders",two["attempt_id"]).get("inputs")
+        return
+
+    assert client.post(url,json={**read,"identity":ident("root")}).status_code==403
+    receipt=client.post(url,json=read)
+    assert receipt.status_code==200 and receipt.json()["content"]==result(one)["artifacts"][0]["content"]
+    assert receipt.json()["review_id"]==accepted.json()["review_id"]
+    revised=result(two)
+    revised["artifacts"][0].update(content="更正说明，仍需人工抽验。",supersedes=parent)
+    output=client.post("/api/v2/host/results",json=revised)
+    assert output.status_code==201,output.text
+    assert client.post(url,json=read).status_code==409
+    check=activate("inspect-revision",False)
+    recovered=client.post(f"/api/v2/host/projects/{pid}/dispatch-next",json={
+        "identity":ident("root"),"request_key":"restore","native_workspace":str(tmp_path.resolve()),
+        "recover_reviewer_dispatch_id":check["dispatch_id"],"recover_reviewer_child_id":check["child_id"],
+        "recover_reviewer_attempt_id":two["attempt_id"]}).json()
+    assert recovered["review"]==check["review"] and recovered["child_id"]!=check["child_id"]
+    items=check["review"]["artifacts"]
+    assert len(items)==1 and items[0]["artifact_id"]==output.json()["artifact_ids"][0]
+    assert items[0]["content"]==revised["artifacts"][0]["content"]
+    assert items[0]["version"]=="2" and items[0]["supersedes"]==items[0]["logical_artifact_id"]==parent
+    assert not {"storage_path","host_identity"}.intersection(items[0])
+
+
 def test_scope_drift_before_submission_cannot_write_and_replay_afterwards_is_read_only(client,tmp_path):
     root=declare(client,"root")
     for complete in (False,True):

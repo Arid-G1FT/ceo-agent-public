@@ -771,18 +771,20 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
   const [notice, setNotice] = useState('');
   const artifactsQuery = useQuery({ queryKey: ['artifacts', projectId], queryFn: () => api<Artifact[] | { items: Artifact[] }>(`/api/v1/projects/${projectId}/artifacts`), refetchOnMount: focus ? 'always' : true, enabled: Boolean(projectId) });
   const artifacts = asList(artifactsQuery.data);
-  const hasRevisions = !!engineering && !focus && artifacts.some(file => file.supersedes || file.logical_artifact_id);
+  const hasRevisions = !focus && artifacts.some(file => file.supersedes || file.logical_artifact_id);
   const scope = useQuery({
     queryKey: ['directory-asset-scope', projectId],
     queryFn: () => api<Draft>(`/api/v1/workbench/projects/${encodeURIComponent(projectId)}`, {cache:'no-store'}),
     staleTime: 0, refetchOnMount: 'always', refetchInterval: focus ? 5000 : false, retry: false,
-    enabled: (!!focus && !!engineering) || hasRevisions,
+    enabled: !!engineering && (!!focus || hasRevisions),
   });
-  const revisions = hasRevisions ? deliveryRevisions(artifacts, projectId,
-    online && scope.isFetchedAfterMount && !scope.error && artifactsQuery.isFetchedAfterMount && !artifactsQuery.error
-      ? scope.data : undefined) : undefined;
   const tasksQuery = useTasks(projectId, (!focus || !engineering) && artifacts.length > 0);
   const tasks = asList(tasksQuery.data);
+  const fresh = online && artifactsQuery.isFetchedAfterMount && !artifactsQuery.error;
+  const revisions = hasRevisions ? deliveryRevisions(artifacts, projectId,
+    fresh && engineering && scope.isFetchedAfterMount && !scope.error ? scope.data : undefined,
+    fresh && engineering === false && tasksQuery.isFetchedAfterMount && !tasksQuery.error ? tasks : undefined,
+  ) : undefined;
   const orderFor = (artifact: Artifact) => sourceTask(tasks, projectId, artifact.attempt_id);
   const initial = artifacts[0];
   const selected = focus ? artifacts.find(a => a.artifact_id === focus.id)
@@ -914,6 +916,12 @@ export default function App() {
   return <WarroomShell><Console /></WarroomShell>;
 }
 
+function engineeringProject(meta: Project['metadata']) {
+  if (!meta || typeof meta!=='object' || Array.isArray(meta)) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(meta,'engineering')) return false;
+  return meta.engineering && typeof meta.engineering==='object' && !Array.isArray(meta.engineering) ? true : undefined;
+}
+
 // A directory URL identifies a requested object, never its authority or project type.
 function DirectoryDestination({focus, surface}: {focus:Focus; surface:'decision'|'delivery'}) {
   const registry=useProjects(true);
@@ -925,9 +933,8 @@ function DirectoryDestination({focus, surface}: {focus:Focus; surface:'decision'
   const project=rows[0], meta=project.metadata;
   // Real ordinary project records have a metadata object without the engineering key.
   // Missing/malformed metadata is unknown, not a downgrade to an ordinary project.
-  if (!meta || typeof meta!=='object' || Array.isArray(meta)) return <Unavailable />;
-  const engineering=Object.prototype.hasOwnProperty.call(meta,'engineering');
-  if (engineering && (!meta.engineering || typeof meta.engineering!=='object' || Array.isArray(meta.engineering))) return <Unavailable />;
+  const engineering=engineeringProject(meta);
+  if (engineering===undefined) return <Unavailable />;
   if (surface==='delivery') return focus.kind==='asset' && (engineering || !focus.round)
     ? <DeliveryPage projectId={project.project_id} focus={focus} engineering={engineering}/> : <Unavailable />;
   if (engineering) return ['role','message','order','approval'].includes(focus.kind)
@@ -976,7 +983,7 @@ function Console() {
         <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage key={projectId} projectId={projectId} project={project} events={events} connection={connection} />} />
         <Route path={directoryPath} element={<DirectoryPage projects={projects} loading={projectsQuery.isLoading} />} />
         <Route path="/decisions" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="decision"/> : engineering || <DecisionsPage key={projectId} projectId={projectId}/>} />
-        <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId} engineering={!!project?.metadata?.engineering}/>} />
+        <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId} engineering={projectsQuery.isSuccess ? engineeringProject(project?.metadata) : undefined}/>} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />
         <Route path="/workspace/:section" element={projectsQuery.isLoading
           ? <p role="status">正在读取项目…</p>

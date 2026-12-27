@@ -39,7 +39,9 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
       }
       if(action==='dispatch-observed')return {status:'STARTED',child_id:id}
       if(action==='declare')return {capability_id:'child-cap'}
-      if(action==='claim')return {attempt_id:'a',identity:payload.identity,lease_id:'l',fencing_token:'f'}
+      if(action==='claim')return {attempt_id:'a',identity:payload.identity,lease_id:'l',fencing_token:'f',
+        upstream_artifacts:[{artifact_id:'old',version:'1',name:'note.txt',sha256:'a'.repeat(64)}]}
+      if(action==='consume')return {artifact_id:'old',version:'1',name:'note.txt',sha256:'a'.repeat(64),content:'first edition'}
       if(action==='dispatch-file-check') {
         assert.equal(payload.identity.agent_id,id);assert.equal(payload.dispatch_id,'reservation');assert.equal(payload.lease_id,'l')
         assert.equal(payload.native_workspace,workspace)
@@ -105,9 +107,23 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.doesNotMatch(workerGuide,/PASSED/)
     assert.equal((await run(child,'declare',{})).isError,false)
     assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,true)
+    const read={artifact_id:'old'}
+    assert.equal((await run(child,'consume',read)).isError,true)
     assert.equal((await run(child,'claim',{})).isError,false)
     assert.equal(calls.at(-1).payload.identity.agent_id,id)
     assert.equal(calls.at(-1).payload.idempotency_key,'reservation')
+    const beforeRead=calls.length
+    for (const args of [{},[],{artifact_id:'other'},{...read,attempt_id:'forged'},{...read,lease_id:'l'},{...read,identity:{}},{...read,path:'src/output.txt'}]) {
+      assert.equal((await run(child,'consume',args)).isError,true)
+    }
+    assert.equal((await run({...child},'consume',read)).isError,true)
+    assert.equal(calls.length,beforeRead)
+    const original=await run(child,'consume',read)
+    assert.equal(original.isError,false)
+    assert.equal(original.value.content,'first edition')
+    assert.deepEqual(calls.at(-1),{action:'consume',payload:{artifact_id:'old',attempt_id:'a',lease_id:'l',
+      fencing_token:'f',identity:{harness:'dsh',agent_id:id,provider_session_id:id}}})
+    assert.match(workerGuide,/consume.*artifact_id.*supersedes/)
     assert.equal((await runTool(child,'write',{file_path:'src/.env'})).isError,true)
     assert.equal(nativeWrites,0)
     assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,false)
@@ -127,6 +143,7 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
 
     reviewReady=true
     assert.equal((await run(root,'dispatch-next',{project_id:'p'})).value.status,'STARTED')
+    assert.equal((await run(reviewer,'consume',read)).isError,true)
     const reviewerGuide=starts.at(-1).prompt[0].text.split('\nKernel assignment:')[0]
     assert.match(reviewerGuide,/PASSED.*UNVERIFIED.*CHANGES_REQUESTED/)
     assert.match(reviewerGuide,/findings.*objects.*severity.*reason.*unverified.*strings/)

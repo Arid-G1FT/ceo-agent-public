@@ -291,6 +291,74 @@ describe('explicit delivery revisions', () => {
   }
   const download = () => document.querySelector('.artifact-detail a[download]')?.getAttribute('href');
 
+  function visitOrdinary(files: (typeof original & {review_conclusion?:string})[], options:
+    {focus?:string; stale?:boolean; unclassified?:boolean; missing?:boolean; later?:string} = {}) {
+    const tasks = files.map((f, i) => ({
+      task_id:'job'+i,title:['通知原稿','更新通知','单独附件'][i],project_id:'p1',
+      attempt_ids:options.stale && i===1 ? [f.attempt_id,'another'] : [f.attempt_id],
+      status:f.review_status==='PENDING'||f.review_conclusion==='UNVERIFIED' ? 'UNVERIFIED':'DONE',
+    }));
+    if (options.later) tasks.push({task_id:'job3',title:'再次修订',project_id:'p1',
+      attempt_ids:['newer-attempt'],status:options.later});
+    vi.stubGlobal('fetch', async (url: string) => Response.json(
+      url === '/api/v1/projects' ? [options.unclassified ? {...project,metadata:undefined} : project] :
+      url === '/api/v1/projects/p1/artifacts' ? files :
+      url === '/api/v1/projects/p1/tasks' ? (options.missing ? tasks.slice(0,1) : tasks) : []));
+    renderApp('/delivery?project=p1'+(options.focus ? '&focus=asset&id='+options.focus+'&round=' : ''));
+  }
+  const approved = {...original,review_conclusion:'PASSED'};
+  const revised = {...updated,review_conclusion:'PASSED'};
+
+  it.each([true,false])('ordinary edition shows explicit edits and keeps same-name attachments separate, pending=%s', async pending => {
+    const next = pending ? {...updated,review_status:'PENDING'} : revised;
+    const attachment = {...approved,artifact_id:'other',attempt_id:'run3'};
+    visitOrdinary([approved,next,attachment]);
+    await waitFor(() => expect(download()).toBe('/api/v1/artifacts/updated/download'));
+    expect(screen.getByText(/修订自版本 1/)).toBeTruthy();
+    expect(screen.getByRole('button',{name:pending ? /修订待复核/ : /本轮修订/})).toBeTruthy();
+    const old = screen.getByRole('button',{name:/历史版本.*版本 1/});
+    fireEvent.click(old);
+    expect(screen.getByRole('link',{name:'下载历史版本'}).getAttribute('href')).toBe('/api/v1/artifacts/original/download');
+    fireEvent.click(screen.getByRole('button',{name:'查看版本 2'}));
+    expect(download()).toBe('/api/v1/artifacts/updated/download');
+    const other = screen.getByRole('button',{name:/单独附件/});
+    expect(other.textContent).not.toMatch(/历史版本|本轮修订|修订待复核/);
+    fireEvent.click(other);
+    expect(download()).toBe('/api/v1/artifacts/other/download');
+  });
+
+  it.each(['stale','missing','unclassified','missing verdict','different project','invalid hash','returned','branch'])(
+    'ordinary edition avoids a false latest revision when proof is %s', async reason => {
+      const next = {...revised};
+      if (reason==='missing verdict') next.review_conclusion='';
+      if (reason==='different project') next.project_id='p2';
+      if (reason==='invalid hash') next.sha256='unknown';
+      if (reason==='returned') next.review_conclusion='UNVERIFIED';
+      const files = [approved,next];
+      if (reason==='branch') files.push({...revised,artifact_id:'conflict',attempt_id:'run3',version:'3',sha256:'c'.repeat(64)});
+      visitOrdinary(files,{stale:reason==='stale',missing:reason==='missing',unclassified:reason==='unclassified'});
+      await screen.findByRole('heading',{name:'通知原稿'});
+      expect(download()).toBe('/api/v1/artifacts/original/download');
+      expect(screen.queryByRole('button',{name:/历史版本|修订待复核|本轮修订/})).toBeNull();
+      expect(screen.getByText(/版本关系待核对/)).toBeTruthy();
+    });
+
+  it.each(['DONE','UNVERIFIED'])('ordinary edition waits when a later delivery is missing from the archive (%s)', async later => {
+    visitOrdinary([approved,revised],{later});
+    await screen.findByRole('heading',{name:'通知原稿'});
+    expect(screen.getByText(/版本关系待核对/)).toBeTruthy();
+    expect(screen.queryByRole('button',{name:/本轮修订|修订待复核|历史版本/})).toBeNull();
+    expect(screen.getByRole('link',{name:'下载所选版本'})).toBeTruthy();
+  });
+
+  it('ordinary edition preserves a direct link to the earlier receipt', async () => {
+    visitOrdinary([approved,revised],{focus:'original'});
+    await screen.findByRole('heading',{name:'通知原稿'});
+    expect(download()).toBe('/api/v1/artifacts/original/download');
+    expect(document.querySelectorAll('.artifact-row')).toHaveLength(1);
+    expect(screen.queryByRole('button',{name:/查看版本 2/})).toBeNull();
+  });
+
   it.each([true, false])('selects the proven revision with its own receipt, pending=%s', async pending => {
     const latest = {...updated, review_status:pending ? 'PENDING' : 'AI_REVIEWED'};
     visit([original, latest], readBoard(pending));

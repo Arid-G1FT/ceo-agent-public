@@ -320,11 +320,12 @@ def dispatch_next(pid,body):
             governance.check_proof(db,get(db,"host_work_orders",attempt["attempt_id"])["order"])
         review=None
         if phase=="reviewer":
+            from services.control_plane.exchange import reference
             artifacts=[]; remaining=64_000
             for aid in attempt["artifact_ids"]:
                 a=get(db,"artifacts",aid); data=governance.host_artifact_bytes(a,attempt,task,max_bytes=remaining)
                 remaining-=len(data)
-                artifacts.append({"artifact_id":aid,"name":a["name"],"sha256":a["sha256"],"content":data.decode("utf-8")})
+                artifacts.append({**reference(a),"content":data.decode("utf-8")})
             evidence=[get(db,"evidence",eid) for eid in attempt["evidence_ids"]]
             need(evidence and {e["artifact_id"] for e in evidence}==set(attempt["artifact_ids"]),"incomplete independent review input")
             review={"attempt_id":attempt["attempt_id"],"evidence":[{k:e[k] for k in ("evidence_id","artifact_id","statement")} for e in evidence],"artifacts":artifacts}

@@ -10,7 +10,7 @@ from pydantic import Field
 
 from packages.contracts.schemas import Decision, new_id, now
 from packages.contracts.v2 import Text
-from services.control_plane import governance, host
+from services.control_plane import governance, host, host_dispatch
 from services.control_plane.store import Store
 
 router = APIRouter(prefix="/api/v2/host")
@@ -150,7 +150,10 @@ def consume(attempt_id: str, body: Consume):
     db = Store()
     with db.transaction():
         host.locked(db)
-        order = governance.active(db, attempt_id, body)["order"]
+        record = governance.active(db, attempt_id, body)
+        order = record["order"]
+        host_dispatch.require_claimed_seat(db, host.get(db, "tasks", order["task_id"]),
+                                          body.identity.model_dump(mode="json"), record)
         item, data = authorized_version(db, order, body.artifact_id)
         return {**pin(db, order, item), "content": data.decode("utf-8")}
 
