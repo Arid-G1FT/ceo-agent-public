@@ -115,7 +115,8 @@ def render(report, revision):
         folder = (f'本机工作目录 <strong>{e(scope["folder"])}</strong>。请在宿主中核对完整路径。'
                   if scope["folder"] else "未绑定文件目录。")
         authority += (f'<p>{folder}每张工单的读写范围见下方任务卡。</p>'
-                      '<p>执行和复核可能消耗宿主的模型额度。请先确认岗位预算和文件范围。</p>'
+                      '<p>工单的联网限制约定了执行工具的使用范围。对话、执行和复核可能消耗宿主的模型额度。'
+                      '使用远程模型时，相关内容会发往模型服务，可能计费。请先核对宿主设置、岗位预算和文件范围。</p>'
                       f'<details><summary>核对本次会话与文件夹</summary>会话与文件夹编号 {e(scope["binding"][:12])}</details>')
     authority += items(report["constraints"], "没有填写项目约束。")
     role_limits = []

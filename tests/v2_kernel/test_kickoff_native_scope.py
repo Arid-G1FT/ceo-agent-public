@@ -58,6 +58,7 @@ def test_kickoff_shows_distinct_read_write_limits_at_approval_and_keeps_them_fro
     for label in ("arts &amp; crafts", "可读取", "source &amp; notes", "可写入", "reports/Friday",
                   "工单不允许联网", "模型额度", "不代表已批准"):
         assert label in page
+    assert "模型服务" in page and "远程" in page
     assert "source & notes" not in page
     assert client.patch(f"/api/v1/projects/{pid}", json={"goal": "Revised"}).status_code == 200
     assert client.get(info["url"]).text == page
@@ -67,7 +68,9 @@ def test_kickoff_shows_distinct_read_write_limits_at_approval_and_keeps_them_fro
 def test_text_only_has_no_paths_and_older_snapshots_do_not_infer_permission(client):
     _, _, page = _plan(client, declare(client, "text-root", ["text"]), None, text_only=True)
     assert "仅处理文本" in page and "工单不允许联网" in page
+    assert "工单的联网限制" in page and "远程模型" in page and "可能计费" in page
     old = {"template": "kickoff-v2", "title": "Old", "goal": "Plan", "constraints": [], "deliverables": [],
            "nodes": [], "tasks": []}
     page = kickoff_report.render(old, "old-version")
     assert "仅处理文本" not in page and "可写入" not in page and "old-version" in page
+    assert "工单的联网限制" not in page

@@ -55,6 +55,16 @@ test('default and installed profiles expose V2 without V1 mutation tools', () =>
   }
 })
 
+test('native kickoff distinguishes tool permissions from model use and orders the first report', () => {
+  const host = registry().find(tool => tool.name === 'ceo_agent_host')
+  const guide = host.parameters.properties.payload.description
+  assert.doesNotMatch(host.description, /先\s*action=kickoff-report/u)
+  assert.match(host.description, /绑定.*计划.*kickoff-report.*只读/u)
+  assert.match(guide, /DSH.*模型.*未核实/u)
+  assert.match(guide, /工单.*联网.*模型.*远程.*计费/u)
+  assert.match(guide, /同一.*范围.*无需重复/u)
+})
+
 test('coordinator schema exposes the native conversation and draft project path', () => {
   const tool = registry().find(item => item.name === 'ceo_agent_coordinator')
   const { action, payload } = tool.parameters.properties
