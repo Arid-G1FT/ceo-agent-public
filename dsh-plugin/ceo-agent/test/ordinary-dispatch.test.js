@@ -95,6 +95,12 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.equal((await run(child,'declare',{identity:{agent_id:'root'}})).isError,true)
     await assert.rejects(auto.child(child,'declare',{identity:{agent_id:'root'}},{signal,callId:'bad-declare'}), /action=declare requires payload '\{\}'/)
     assert.match(starts[0].prompt[0].text,/each with the literal empty-object payload \{\}/)
+    const workerGuide=starts[0].prompt[0].text.split('\nKernel assignment:')[0]
+    assert.match(workerGuide,/SUBMITTED.*BLOCKED.*FAILED.*CANCELLED/)
+    assert.match(workerGuide,/artifacts.*name.*content.*evidence.*artifact_index.*statement/)
+    assert.match(workerGuide,/zero-based/)
+    assert.match(workerGuide,/omit cleanup_status.*UNAVAILABLE.*PENDING.*CLEANED.*evidence/i)
+    assert.doesNotMatch(workerGuide,/PASSED/)
     assert.equal((await run(child,'declare',{})).isError,false)
     assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,true)
     assert.equal((await run(child,'claim',{})).isError,false)
@@ -119,6 +125,10 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
 
     reviewReady=true
     assert.equal((await run(root,'dispatch-next',{project_id:'p'})).value.status,'STARTED')
+    const reviewerGuide=starts.at(-1).prompt[0].text.split('\nKernel assignment:')[0]
+    assert.match(reviewerGuide,/PASSED.*UNVERIFIED.*CHANGES_REQUESTED/)
+    assert.match(reviewerGuide,/findings.*objects.*severity.*reason.*unverified.*strings/)
+    assert.doesNotMatch(reviewerGuide,/SUBMITTED/)
     assert.match(starts.at(-1).prompt[0].text,/current frozen task, charter and acceptance requirements.*unverified lists material current requirements.*independently produced machine receipt.*scope, source, identifiers, counts and hashes match.*never claim you personally ran.*own-run requirement.*not material to current acceptance.*Do not downgrade material defects/)
 
   }finally{await ctx.fiber.dispose();rmSync(workspace,{recursive:true,force:true})}
