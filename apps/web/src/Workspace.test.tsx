@@ -132,6 +132,28 @@ describe('advanced workspace', () => {
     expect(screen.queryByText(/本轮还没有派发工单/)).toBeNull();
   });
 
+  it('hides the last graph during a slow live refresh and keeps the selection if the round is unchanged', async () => {
+    const { urls, draft, activate } = engineeringTeam();
+    activate();
+    const pending = deferredResponse();
+    let slow = false;
+    installMock({ ...urls, '/api/v1/workbench/projects/p1': () => slow ? pending.pending : response(draft) });
+    const { client } = renderWorkspace('organization', false, true);
+    fireEvent.click(await screen.findByRole('button', { name: '本轮撰稿' }));
+    fireEvent.click(screen.getByRole('tab', { name: '工单顺序' }));
+    expect(screen.getByRole('button', { name: '第二轮的稿件' })).toBeTruthy();
+    slow = true;
+    const refreshed = client.invalidateQueries({ queryKey: ['workbench', 'p1'] });
+    await waitFor(() => expect(client.isFetching()).toBe(1));
+    try {
+      await waitFor(() => expect(screen.queryByRole('button', { name: '第二轮的稿件' })).toBeNull());
+      expect(screen.getByText('正在核对本轮分工…')).toBeTruthy();
+    } finally {
+      await act(async () => { pending.respond(draft); await refreshed; });
+    }
+    expect(await screen.findByRole('button', { name: '第二轮的稿件' })).toBeTruthy();
+  });
+
   it.each(['missing', 'foreign', 'mismatch', 'failed'])('does not infer a current team from a %s board', async mode => {
     const { urls, draft } = engineeringTeam();
     if (mode === 'foreign') draft.project_id = 'p2';

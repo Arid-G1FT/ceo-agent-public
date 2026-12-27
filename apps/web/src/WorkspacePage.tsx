@@ -79,12 +79,18 @@ function EngineeringOrganization({ projectId }: { projectId: string }) {
     retry: false, staleTime: 0, refetchOnMount: 'always',
   });
   if (team.error) return <QueryError error={team.error} label="核对本轮分工" />;
-  if (!team.isFetchedAfterMount || !team.data) return <Empty>正在核对本轮分工…</Empty>;
-  const { nodes, tasks } = team.data;
-  if (!nodes.length && !tasks.length) return <Empty>
-    本轮还没有派发工单。<Link to={'/briefing?' + new URLSearchParams({ project: projectId })}>查看本轮计划</Link>
-  </Empty>;
-  return <ResponsibilityMap nodes={nodes} tasks={tasks} />;
+  const checking = team.fetchStatus !== 'idle' || !team.isFetchedAfterMount;
+  const { nodes, tasks } = team.data ?? {};
+  // A live update can start another round. Keep the tab selection, but hide
+  // the previous graph and its controls until the new read is consistent.
+  return <>
+    {checking && <Empty>正在核对本轮分工…</Empty>}
+    <div hidden={checking}>
+      {nodes && tasks && (nodes.length || tasks.length
+        ? <ResponsibilityMap nodes={nodes} tasks={tasks} />
+        : <Empty>本轮还没有派发工单。<Link to={'/briefing?' + new URLSearchParams({ project: projectId })}>查看本轮计划</Link></Empty>)}
+    </div>
+  </>;
 }
 
 function Organization({ projectId }: { projectId: string }) {
