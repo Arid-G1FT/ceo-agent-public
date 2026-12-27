@@ -1,3 +1,4 @@
+import { currentReview } from '../directory/model';
 import { accepted, agentLabel, claimOf, submissionOf, ticketStage, type FileData, type Ticket } from '../office/records';
 import type { EventRecord } from '../api';
 import { eventName } from '../recordLabels';
@@ -56,13 +57,13 @@ const roles = new Map<string, readonly [string, string]>([
 ]);
 
 const progress = new Map([
-  ['已验收', ['已验收', '验收结果已核实，可以查看交付成果。']],
+  ['复核通过', ['复核通过', '可以查看交付成果，用户验收需单独确认。']],
   ['暂停执行', ['暂停执行', '这件工单暂停了，可以在工单中查看暂停原因。']],
   ['租约已到期', ['接单已到期', '上一次接单已到期，可以查看工单是否重新分派。']],
   ['要求整改', ['需要修改', '工单要求修改，可以查看复核意见。']],
   ['已退回待领取', ['已退回，等待接单', '上一轮工单已退回，可以查看退回说明和后续分派。']],
   ['待独立复核', ['已提交，等待复核', '成果已提交，正在等待独立复核。']],
-  ['等待前置', ['等待前面的工单', '需要等前面的工单通过验收，可以查看工单之间的依赖。']],
+  ['等待前置', ['等待前面的工单', '需要等前面的工单通过复核，可以查看工单之间的依赖。']],
   ['待领取', ['等待接单', '工单已分派，等待接手。']],
   ['等待中', ['等待安排', '工单已登记，可以查看项目的分派进度。']],
   ['就绪', ['等待安排', '工单已登记，可以查看项目的分派进度。']],
@@ -70,7 +71,7 @@ const progress = new Map([
   ['执行失败', ['本次执行失败', '本次执行已有失败记录，可以在工单中查看原因。']],
   ['待复核', ['等待复核', '工单还在等待复核，可以查看提交记录。']],
   ['复核结果待确认', ['复核结果待确认', '已有复核记录，暂时无法确认结果。请重新核实项目记录。']],
-  ['验收待核实', ['验收待确认', '还没有可确认的验收结果，可以查看交付记录。']],
+  ['复核待核实', ['复核待确认', '还没有可确认的复核结果，可以查看交付记录。']],
   ['已取消', ['已取消', '工单已取消，可以查看工单记录。']],
   ['模拟执行', ['模拟执行', '这件工单只有模拟记录。']],
 ]);
@@ -318,7 +319,10 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
     const boardMatches=!!row&&!!t.order&&!!row.attempt_id&&!!row.receiver
       && board?.project_status===file.project.status&&file.draft?.project_id===file.project.project_id
       && row.attempt_id===t.currentRun?.attempt_id&&row.attempt_id===t.order.attempt_id
-      && row.receiver===t.order.receiver&&row.phase===t.order.phase&&Object.hasOwn(board.roles,row.receiver);
+      && row.receiver===t.order.receiver&&row.phase===t.order.phase
+      // Like readFile, retain completed work by a replaced receiver in this iteration.
+      && (Object.hasOwn(board.roles,row.receiver) ||
+        (!!file.draft?.iteration && row.phase==='DONE' && t.verifiedAcceptance));
     const formalPhase:WorkPhase|undefined=boardMatches&&(row.phase==='CLAIMED'||row.phase==='RUNNING')
       ?row.phase:undefined;
     const active = liveProject && stage.tone === 'taken' && !!claim
@@ -327,13 +331,20 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
       && expiresAt !== undefined && expiresAt > checkedAt
       && ((!board&&!t.order)||formalPhase!==undefined);
     const review = t.currentRun?.review;
-    const verifiedAcceptance = accepted(t);
+    const historicalPass = accepted(t);
+    const files = t.currentRun?.artifact_ids;
+    const verifiedAcceptance = historicalPass && (!(file.project.engineering || board || t.order) ||
+      (!!file.draft && boardMatches && row.review_id===review?.review_id && row.review_id===t.order?.review_id
+        && row.review_id===t.currentRun?.review_id && review?.attempt_id===row.attempt_id
+        && files?.length===row.deliveries.length && files.every((id,i)=>id===row.deliveries[i])
+        && currentReview(file.draft,row)));
     const workPhase = active ? formalPhase : undefined;
-    const label = stage.label === '待复核' && review ? '复核结果待确认' : stage.label;
+    const label = (historicalPass && !verifiedAcceptance) || (stage.label === '待复核' && review)
+      ? '复核结果待确认' : stage.label;
     const [status, checkpoint] = taskProgress(label, stage.tone === 'taken', active, workPhase);
     return { id: t.task_id, title: clean(t.title) || '未命名工单', status, checkpoint,
       active, accepted: verifiedAcceptance, node: t.node_id, workPhase,
-      review: verifiedAcceptance ? '已验收' : review ? '有复核记录，结果待确认' : undefined,
+      review: verifiedAcceptance ? '复核通过' : review ? '有复核记录，结果待确认' : undefined,
     };
   });
   const { events, latestCursor, notPassed } = projectEvents(file, visible, progressRows);
@@ -352,7 +363,7 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
     return { id: n.node_id, title: title && title !== n.runtime_profile && !roles.has(title) ? title : role,
       role, duty, dispatchLead: /^(?:project_manager|manager|coordinator|root_coordinator)$/.test(n.runtime_profile),
       parent: n.parent_node_id, active: bound.some(t => t.active),
-      status: bound[0]?.accepted ? '工单均已验收' : bound[0]?.status ?? '暂未分到工单',
+      status: bound[0]?.accepted ? '工单均已通过复核' : bound[0]?.status ?? '暂未分到工单',
       tasks: bound, workPhase: bound[0]?.workPhase,
     };
   });

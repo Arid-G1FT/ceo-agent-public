@@ -366,8 +366,8 @@ export function ticketStage(file: FileData, task: Ticket, stale = false): Stage 
   if (stale) return unknown;
   const run = task.currentRun;
   if (run?.provider === 'fake') return { label: '模拟执行', tone: 'idle' };
-  if (accepted(task)) return { label: '已验收', tone: 'pass' };
-  if (task.status === 'DONE') return { label: '验收待核实', tone: 'unknown' };
+  if (accepted(task)) return { label: '复核通过', tone: 'pass' };
+  if (task.status === 'DONE') return { label: '复核待核实', tone: 'unknown' };
   if (task.status === 'CANCELLED' || (run?.status === 'CANCELLED' && task.order?.phase !== 'DISPATCHED')) return { label: '已取消', tone: 'idle' };
   if (task.order?.hold) return { label: '暂停执行', tone: 'wait' };
   switch (task.order?.phase) {
@@ -411,9 +411,9 @@ export function projectStage(file: FileData, stale: boolean): Stage {
     const exception = states.find(s => s.label === '模拟执行' ||
       (s.tone === 'wait' && !['待领取', '等待前置'].includes(s.label)));
     if (exception) return exception;
-    if (states.every(s => s.tone === 'pass')) return { label: '工单已验收', tone: 'pass' };
+    if (states.every(s => s.tone === 'pass')) return { label: '工单复核通过', tone: 'pass' };
     if (states.some(s => s.tone === 'pass')) return states.some(s => s.label === '待领取')
-      ? { label: '等待后续领取', tone: 'wait' } : { label: '已有验收记录', tone: 'idle' };
+      ? { label: '等待后续领取', tone: 'wait' } : { label: '已有复核记录', tone: 'idle' };
     if (states.every(s => s.label === '已取消')) return { label: '工单已取消', tone: 'idle' };
     if (tasks.some(t => dispatched(file, t))) return { label: '已派单未领取', tone: 'wait' };
     return { label: '已有任务 · 派单待核实', tone: 'idle' };

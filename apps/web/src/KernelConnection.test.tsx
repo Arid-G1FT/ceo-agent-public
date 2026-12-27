@@ -519,7 +519,7 @@ it.each(['DISPATCHED', 'RUNNING', 'DONE'])('keeps a signed correction separate f
     path.endsWith('/workbench/projects/p1') ? {project_id:'p1',stage:'ACTIVE',owner_available:true,
       board:{...privateBoard, orders:[order],messages:[]}} : []));
   mount();
-  const origin = (await screen.findByText(/原签收记录.*只读/)).closest('details')?.textContent;
+  const origin = (await screen.findByText(/原复核记录.*只读/)).closest('details')?.textContent;
   for (const text of ['former-seat', 'web/app.js', 'first-claim', 'first-review', 'signed-document']) {
     expect(origin).toContain(text);
   }
@@ -868,8 +868,8 @@ it.each(['single', 'mission', 'worker', 'development', 'subsequent', 'gate-close
     expect(screen.queryByText(/验收单.*未领取|开发单尚未派发|负责人交付已退改/)).toBeNull();
   } else if (mode === 'correction') {
     expect(screen.getByText(/仅一次.*rounds\/demo\/web\/app.js.*1234567890ab/)).toBeTruthy();
-    expect(screen.getByText(/验收单.*已签收.*纠错.*重新领取/)).toBeTruthy();
-    expect(screen.getByText(/原签收.*original-rev.*专业.*defect-repor/)).toBeTruthy();
+    expect(screen.getByText(/验收单.*已完成.*纠错.*重新领取/)).toBeTruthy();
+    expect(screen.getByText(/原复核记录.*original-rev.*专业.*defect-repor/)).toBeTruthy();
     expect(screen.getByText(/old-close.*未闭环.*3000/)).toBeTruthy();
     expect(screen.queryByText(/过期租约|仅确认新版本|仅隔离问答/)).toBeNull();
   } else if (mode === 'gate-close') {

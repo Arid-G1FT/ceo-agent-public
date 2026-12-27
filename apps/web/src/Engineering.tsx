@@ -60,7 +60,7 @@ const dispatchLabel: Record<string, string> = {
 const waitLabel: Record<string, string> = {
   OWNER: '等待机主答复', ROOT: '等待根协调者处理', HELD: '待重新核对本单',
   NO_PROGRESS: '未取得进展，请检查本单后再暂停并恢复', BUDGET: '已用完批准额度',
-  EXPIRED: '原租约已到期', DEPENDENCY: '等待上游签收',
+  EXPIRED: '原租约已到期', DEPENDENCY: '等待上游复核',
 };
 
 function DispatchControls({data, url, unlocked, refresh}: {
@@ -290,7 +290,7 @@ function NativeTeam({data, available, url, refresh}: {
         <p>保留 {data.orders_done} 张已完成工单的原作者与复核签名，保留 {data.turns} 条执行记录。原工单不重派。</p>
         {data.correction ? <>
           <p role="alert">原单纠错仅一次。仅可改 {data.correction.path}，原文件摘要 {data.correction.sha256.slice(0, 12)}。保留旧版本与全部原签名。</p>
-          <p>原签收 {data.correction.prior_review.slice(0, 12)} · 专业报告独审 {data.correction.review.slice(0, 12)} · 问题摘要 {data.correction.finding_digest.slice(0, 12)}</p>
+          <p>原复核记录 {data.correction.prior_review.slice(0, 12)} · 专业报告独审 {data.correction.review.slice(0, 12)} · 问题摘要 {data.correction.finding_digest.slice(0, 12)}</p>
           {data.correction.integration_task && <p>集成工单 {data.correction.integration_task} 的负责人将收到重审通过的只读正文 {data.correction.path}。不授予文件权限。</p>}
           <p>同岗新席位 {data.correction.receiver.slice(0, 12)} 须亲自重领、核对原件并修改。重新独审通过后才能继续专业验收与集成。请在验证窗口核对报告原文与独审意见。</p>
           {data.isolated_reviews?.map(r => <p key={r.key}>原独审请求 {r.key.slice(0, 12)} 用量未知，保留 {r.reserved} 预留量，无有效结论。</p>)}
@@ -311,7 +311,7 @@ function NativeTeam({data, available, url, refresh}: {
       {!!data.retiring_requests?.length && <p>归档 {data.retiring_requests.length} 条原领单提醒，不转交给新席位，不算作领取。</p>}
       <p>{data.correction ? '核对新版本、原生角色和本次单文件纠错。' : '仅确认新版本和原生角色。'}原批准 {data.approval?.slice(0, 12)} 的范围、权限、期限及用量约定不变。</p>
       <ul>{data.orders?.map(o => <li key={o.task_id}>{o.title} · 已领取 {o.attempts} 次{data.worker_recovery && (
-        data.correction?.task === o.task_id ? " · 已签收，纠错须重新领取" :
+        data.correction?.task === o.task_id ? " · 已完成，纠错须重新领取" :
         o.completed ? " · 已完成，保留原签名" :
         data.interrupted_review?.task === o.task_id ? " · 已交付，等待重新独审" :
         Object.values(data.expired ?? {}).includes(o.task_id) ? " · 已过期，须重新领取" : " · 未领取，接续执行"
@@ -325,7 +325,7 @@ function NativeTeam({data, available, url, refresh}: {
       </button>
       {option && <>
         <p>可选，仅本项目本轮、同角色、同权限。原协调者可在没有在途任务时为未领工单更换原生席位。
-          不转移租约或重派已签收工单。保留原件、签名、预算与文件限制。结束或到期自动失效，随时可停用。</p>
+          不转移租约或重派已完成工单。保留原件、签名、预算与文件限制。结束或到期自动失效，随时可停用。</p>
         <p>合并核对摘要 {option.digest.slice(0, 12)} · 最迟至 {new Date(option.policy.expires_at).toLocaleString()}</p>
         <button type="button" className="button secondary" disabled={busy || !option.digest}
           onClick={() => send.mutate('resume_orders_temporary')}>核对纠错并允许本轮同岗自动接续</button>

@@ -32,6 +32,22 @@ export function validBoard(d: Draft, project: string) {
     typeof b.project_status==='string' && Array.isArray(b.messages) && b.messages.every(m=>!!m && !!m.id && typeof m.sender==='string' && typeof m.target==='string' && !!m.status) &&
     Array.isArray(b.orders) && b.orders.every(o=>!!o && !!o.task_id && typeof o.receiver==='string' && typeof o.phase==='string' && Array.isArray(o.deliveries)) && Array.isArray(b.requests);
 }
+// A historical pass can outlive a scope change or edits to the reviewed material.
+export function currentReview(d: Draft, o: NonNullable<Draft['board']>['orders'][number]) {
+  const board=d.board, trail=board?.receipt_trail;
+  if (d.revoked!==false || !board || o.phase!=='DONE' || !o.attempt_id || !o.deliveries[0]
+      || !o.review_id || !/^[a-z0-9_-]+$/i.test(o.review_id)
+      || trail?.schema!==1 || trail.project_id!==d.project_id || trail.iteration_id!==(d.iteration?.id ?? null)
+      || trail.approval?.status!=='RECORDED' || !Array.isArray(trail.orders)
+      || board.orders.filter(row=>row.task_id===o.task_id).length!==1) return false;
+  const rows=trail.orders.filter(row=>row.task_id===o.task_id);
+  if (rows.length!==1 || rows[0].attempt_id!==o.attempt_id) return false;
+  const steps=rows[0].steps;
+  const matches=(stage:string,ref:string) => steps?.[stage]?.status==='RECORDED' && steps[stage].ref===ref;
+  return matches('dispatch',o.task_id) && matches('claim',o.attempt_id) &&
+    matches('submission',o.deliveries[0]) && matches('independent_review',o.review_id) &&
+    steps.independent_review.reason==='INDEPENDENT_PASS';
+}
 // Only the current A receipt for this exact order/attempt is a delivery proof.
 export function assetProof(d: Draft, id: string, aid?: string) {
   if (!d.board || !validBoard(d,d.project_id) || d.revoked || !/^[a-z0-9_-]+$/i.test(id)) return;

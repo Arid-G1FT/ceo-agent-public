@@ -24,8 +24,8 @@ export type Iteration = {
 };
 
 const nextStep: Record<string, string> = {
-  DISPATCHED: '已派单，待领取', DEPENDENCY: '等待上游独立验收', CLAIMED: '已领单，待开始执行',
-  RUNNING: '执行中，待交付', SUBMITTED: '已提交，待独立复核', DONE: '独立复核通过',
+  DISPATCHED: '已派单，待领取', DEPENDENCY: '等待上游复核', CLAIMED: '已领单，待开始执行',
+  RUNNING: '执行中，待交付', SUBMITTED: '已提交，待独立复核', DONE: '工单已完成',
   RETURNED: '已退回，待重新领取', REWORK_REQUESTED: '已要求整改，待复核人退回',
   EXPIRED: '租约到期，停止执行并核对领取记录', SUSPENDED: '已暂停，核对阻塞原因',
   FAILED: '执行失败，核对失败记录', CANCELLED: '已取消',
@@ -103,7 +103,7 @@ export function TeamIteration({ iteration, orders }: { iteration: Iteration; ord
   return <section aria-label="本轮团队">
     <h2>本轮团队 · {iteration.id}</h2>
     <p>{branches.length} 个专业　{orders.length ?
-      '独立复核通过 ' + orders.filter(order => order.phase === 'DONE').length + ' / ' + orders.length + ' 张工单' :
+      '已完成 ' + orders.filter(order => order.phase === 'DONE').length + ' / ' + orders.length + ' 张工单' :
       '本轮尚未派单'}　<span className="muted">未经人工抽验</span></p>
     {branches.map(branch => {
       const assigned = orders.filter(order => owner(order) === branch);

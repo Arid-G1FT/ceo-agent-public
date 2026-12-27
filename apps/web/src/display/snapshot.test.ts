@@ -84,7 +84,20 @@ function boardFile(phase: string, lease: unknown='2026-12-22T12:00:00Z') {
   file.draft={project_id:'p1',stage:'ACTIVE',board:{project_status:'ACTIVE',orders:[order],
     roles:{'role-a':'Worker'},requests:[],messages:[]}} as unknown as FileData['draft'];
   task.order=order;
-  if(phase==='DONE'){task.status='DONE';task.verifiedAcceptance=true;task.currentRun!.status='COMPLETED';}
+  if(phase==='DONE'){
+    task.status='DONE';task.verifiedAcceptance=true;
+    const run=task.currentRun!;
+    run.status='SUBMITTED';run.artifact_ids=['file1'];run.review_id='r1';
+    run.review={attempt_id:run.attempt_id,review_id:'r1',status:'AI_REVIEWED',reviewer_type:'HOST_INDEPENDENT',conclusion:'PASSED'};
+    task.order.review_id='r1';task.order.deliveries=['file1'];
+    const step=(ref:string)=>({status:'RECORDED',ref,reason:'fixture'});
+    file.draft!.revoked=false;
+    file.draft!.board!.receipt_trail={schema:1,project_id:'p1',iteration_id:null,
+      intent:step('p1'),approval:step('scope'),owner_acceptance:{status:'UNVERIFIED',reason:'NO_USER_ACCEPTANCE_SOURCE'},
+      orders:[{task_id:'t1',attempt_id:'a1',first_gap:null,steps:{
+        dispatch:step('t1'),claim:step('a1'),submission:step('file1'),
+        independent_review:{...step('r1'),reason:'INDEPENDENT_PASS'}}}]};
+  }
   return file;
 }
 
@@ -92,13 +105,63 @@ it.each([
   ['CLAIMED','已接单，等待开工',true,false],
   ['RUNNING','正在执行',true,false],
   ['SUBMITTED','已提交，等待复核',false,false],
-  ['DONE','已验收',false,true],
+  ['DONE','复核通过',false,true],
 ] as const)('shows trusted board %s distinctly, without inferring model work', (phase,label,active,accepted)=>{
   const result=projectDisplay(boardFile(phase));
   expect(result.tasks[0]).toMatchObject({status:label,active,accepted});
   expect(result.counts?.active).toBe(active?1:0);
   expect(result.counts?.accepted).toBe(accepted?1:0);
   if(active)expect(result.agents[0].status).toBe(label);
+  if(accepted){
+    expect(result.agents[0].status).toBe('工单均已通过复核');
+    expect(result.tasks[0].review).toBe('复核通过');
+    expect(JSON.stringify(result)).not.toMatch(/已验收|已签收/);
+  }
+});
+
+it.each(['evidence changed','original unavailable','scope mismatch','revoked','other project','other round',
+  'other review','other attempt','other artifact','duplicate','no trail','no board','stale order','different file'])(
+  'excludes historical review from current engineering status and counts (%s)', mode=>{
+    const file=boardFile('DONE'), draft=file.draft!, board=draft.board!, trail=board.receipt_trail!;
+    const row=trail.orders[0];
+    if(mode==='evidence changed'){
+      const conflict={status:'CONFLICT',reason:'REVIEWED_EVIDENCE_CHANGED'};
+      row.steps.submission=row.steps.independent_review=conflict;
+    }
+    if(mode==='original unavailable') row.steps.submission.status='UNVERIFIED';
+    if(mode==='scope mismatch') trail.approval={status:'CONFLICT',reason:'SCOPE_OR_ROUND_MISMATCH'};
+    if(mode==='revoked') draft.revoked=true;
+    if(mode==='other project') trail.project_id='previous';
+    if(mode==='other round') trail.iteration_id='previous';
+    if(mode==='other review') row.steps.independent_review.ref='previous';
+    if(mode==='other attempt') row.attempt_id='previous';
+    if(mode==='other artifact') row.steps.submission.ref='previous';
+    if(mode==='duplicate') trail.orders.push({...row});
+    if(mode==='no trail') delete board.receipt_trail;
+    if(mode==='no board') delete draft.board;
+    if(mode==='stale order') board.orders=[{...board.orders[0],review_id:'previous'}];
+    if(mode==='different file') file.tasks[0].currentRun!.artifact_ids=['previous'];
+    const view=projectDisplay(file);
+    expect(view.tasks[0]).toMatchObject({accepted:false,status:'复核结果待确认',review:'有复核记录，结果待确认'});
+    expect(view.tasks[0].checkpoint).toContain('重新核实');
+    expect(view.counts).toMatchObject({accepted:0,waiting:1});
+    expect(view.agents[0].status).not.toContain('通过');
+    expect(view.events.some(e=>e.motion==='deliver')).toBe(false);
+  });
+
+it('keeps a verified completion when the original receiver left the current iteration', () => {
+  const file=boardFile('DONE'), draft=file.draft!, board=draft.board!;
+  board.roles={replacement:'现任负责人'};
+  expect(projectDisplay(file).counts?.accepted).toBe(0);
+  draft.iteration={id:'next',workspace:'rounds/next',sources:{},branches:[],designs:{},history:[]};
+  board.receipt_trail!.iteration_id='next';
+  expect(projectDisplay(file).counts?.accepted).toBe(1);
+  file.tasks[0].verifiedAcceptance=false;
+  expect(projectDisplay(file).counts?.accepted).toBe(0);
+  const active=boardFile('RUNNING');
+  active.draft!.iteration=draft.iteration;
+  active.draft!.board!.roles=board.roles;
+  expect(projectDisplay(active).counts?.active).toBe(0);
 });
 
 it('never infers formal start without a verified board; expired and mismatched claims stay nonactive',()=>{
@@ -418,11 +481,14 @@ it('withholds delivery on a stale engineering receipt and distinguishes an expli
   task.order.deliveries = run.artifact_ids!;
   const step = (ref:string) => ({ status:'RECORDED', reason:'fixture', ref });
   const steps = { dispatch:step('t1'), claim:step('a1'), start:step('a1'),
-    submission:step('private-artifact'), independent_review:step('private-review') };
+    submission:step('private-artifact'), independent_review:{...step('private-review'),reason:'INDEPENDENT_PASS'} };
   board.receipt_trail = { schema:1, project_id:'p1', iteration_id:null, intent:step('p1'), approval:step('approved'),
     orders:[{ task_id:'t1', attempt_id:'a1', steps, first_gap:null }], owner_acceptance:{status:'UNVERIFIED',reason:'fixture'} };
+  file.draft!.revoked = false;
   expect(projectDisplay(file).events[0].motion).toBe('deliver');
+  expect(projectDisplay(file).counts?.accepted).toBe(1);
   steps.independent_review.status = 'CONFLICT';
+  expect(projectDisplay(file).counts?.accepted).toBe(0);
   expect(projectDisplay(file).events[0].motion).toBeUndefined();
   file.events[1].payload.accepted = false;
   task.status = run.review!.conclusion = 'UNVERIFIED';

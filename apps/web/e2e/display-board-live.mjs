@@ -4,8 +4,8 @@ import { workbenchPanel } from '../../../plugins/ceo-agent/server/client.js';
 import { auditPrimaryContrast } from './warroom-contrast.mjs';
 const { QA_ORIGIN:origin, QA_TASK:tid, QA_PID:pid, QA_STAGE:stage }=process.env;
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)||!tid||!pid) throw Error('Isolated fixture only');
-const label={CLAIMED:'已接单，等待开工',RUNNING:'正在执行',SUBMITTED:'已提交，等待复核',DONE:'已验收'}[stage];
-const briefLabel={CLAIMED:'已领，待开始',RUNNING:'执行中',SUBMITTED:'已交，独审未确认',DONE:'已签收'}[stage];
+const label={CLAIMED:'已接单，等待开工',RUNNING:'正在执行',SUBMITTED:'已提交，等待复核',DONE:'复核通过'}[stage];
+const briefLabel={CLAIMED:'已领，待开始',RUNNING:'执行中',SUBMITTED:'已交，独审未确认',DONE:'工单已完成'}[stage];
 if(!label) throw Error('Unknown board phase');
 const browser=await chromium.launch({headless:true});
 try {
