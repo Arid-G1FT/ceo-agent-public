@@ -97,6 +97,7 @@ test('ordinary kickoff links the request and carries task facts without copying 
   assert.match(host, /permissions.*字符串数组.*执行.*\["text"\].*协调.*复核.*\["text","review"\]/u)
   assert.match(host, /tasks.*只.*执行.*提交后.*自动.*复核.*不.*依赖/u)
   assert.match(host, /公开任务.*内部细节.*反例/u)
+  assert.match(host, /不同受众.*每份.*确认.*description=.*excerpts.*原话.*标题/u)
 })
 
 test('coordinator schema exposes the native conversation and draft project path', () => {

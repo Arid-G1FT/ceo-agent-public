@@ -96,6 +96,12 @@ def plan_rejection(raw):
             "invalid node profile or parent": "请检查角色类型及上级编号。",
             "unknown parent": "请检查角色的上级编号是否存在。",
             "responsibility cycle or depth exceeded": "请检查上下级关系是否循环或层级过深。",
+            "ambiguous source excerpt for this project":
+                "标题或摘录在原需求中出现多次，请带上必要的相邻原话，确保只选中一处。先核对接收人可看的内容。",
+            "invalid source excerpt for this project":
+                "请核对登记这个项目的原需求。标题和每条素材都要取自用户原话，不能复制整段或重复选取。",
+            "source excerpts require an independent native text task":
+                "原话摘录用于已绑定根会话的独立纯文字工单，不能带上游依赖或文件操作。",
             "unknown accountable node": "请检查工单指定的执行者编号是否存在。",
             "native workspace requires a bound dispatch root": "使用工作目录前请检查根会话绑定。",
         }

@@ -201,7 +201,7 @@ export function apply(ctx, config = {}) {
     '首次开工范围确认后，原需求只用 send 登记一次，已保存就复用回执。单纯表示同意的回复留在宿主对话，不另用 send 创建待办。若有新条件，先核对变化并确认新范围。',
     'respond {message_id, session_id, content, dedupe_key, proposal} 记录对原消息的回复。登记项目时，原需求仍待回复就使用它的 message_id，不能用后面的同意句代替。原消息已回复则不得重复作答。新消息明确要求按原条件建项目时，核对所指需求后回复新消息，指代不清先问用户。不同消息各用独立的 dedupe_key。proposal 含 route、reason、payload。对同一请求重试时保持原 dedupe_key。',
     '普通回答用 direct_answer，proposal.payload 为 {} 空对象。先用 ceo_agent_projects 查看本机项目并复用用户指向的项目。',
-    '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。goal 保留影响交付的业务条件。constraints 会随领取发给所有执行者。逐项保留共享约束，分清读、写、工具联网和对外发送。内部材料的具体内容不能写进共享字段，只写入相应任务描述。expected_deliverables 只列用户要的成果，内部复核不另算交付。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
+    '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。goal 保留影响交付的业务条件。constraints 会随领取发给所有执行者。逐项保留共享约束，分清读、写、工具联网和对外发送。内部材料的具体内容不能写进共享字段，只写入相应任务描述。用户仅禁止工具联网时，照此保留，不扩大成禁止使用模型服务。expected_deliverables 只列用户要的成果，内部复核不另算交付。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
   ].join(' ')
   const nativePlanGuide = '普通 L1 先在对话中向用户说明分工与依赖、独立复核、宿主与模型、工作目录、读写范围和可能消耗的模型额度。用职责说明谁做什么，不用接口字段名。仅获授权规划时不得调用 plan，它会冻结分工并启用项目。'
     + '说明 DSH 当前选择的模型，无法确认时说未核实。工单禁止联网只约束执行工具。对话、执行和复核使用的模型仍可能由远程服务提供并计费。不要凭本地项目或会话身份承诺离线或免费。说明 DSH 额度时不要引用 Kimi 计数。'
@@ -210,6 +210,7 @@ export function apply(ctx, config = {}) {
     + '每个节点含 key、title、profile、mission、reason、permissions。根用 router 或 project_manager，执行用 workflow_worker 或 explore_worker。复核节点的 profile 必须是 independent_reviewer，仅给执行节点加 review 权限不能让它成为独立复核者。根节点省略 parent，子节点用 parent 指向上级 key，权限不能超过上级。其他可选节点字段只有 non_goals、acceptance、budget。permissions 是字符串数组，纯文字示例为执行者 ["text"]、协调根与独立复核者 ["text","review"]。只有任务 charter 才是带 tools、read、write、network 的对象。'
     + '每项任务含 key、node（执行节点 key）、title、description、dependencies（前置任务 key 数组）、charter。把该项执行和复核所需的必要事实与条件写进 description，子任务看不到原聊天。不要复制整段对话或无关材料。公开任务不写内部细节，连反例也不要列。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
     + '文件任务还需要根和执行者具备 files，绑定用户选定的规范绝对目录 dispatch_workspace。用相对路径限制范围，如 charter={"harness":"dsh","tools":["text","files"],"read":["materials"],"write":["deliveries"],"network":"deny"}，按授权替换示例。计划写文件前确认目标文件的父目录已存在。缺失时先说明需要准备的目录，不扩大权限。工具名和 read:路径 等标签不能代替以上声明。'
+    + '不同受众各写一稿时，先逐份列出谁可以收到哪些原话，把每份选材和分工一起请用户确认。独立纯文字工单用 description={"excerpts":["该工单可用的原话片段"]} 代替自由描述。逐条原话直接取自登记项目的那条用户消息，标题 title 也用原文中的交付物短语。标题和摘录各自须能定位到唯一一处。内核核对出处，按原文顺序合并重叠摘录。只选本稿需要的事实和限制，不把整段需求或别人的材料列为反例。角色说明和共享约束同样要核对受众。材料不清楚先问，不猜。'
     + '从执行者的直属上级向上找，取最近设有 independent_reviewer 的一组，不得跳过。选定的复核者必须只读并有 text 权限。组内仅一名时可省略 reviewer，可由同一人复核多份成果。组内多名时，即使只有一人权限合格，也要在每张工单用 reviewer 指定该组复核节点的 key，开工前逐单列明由谁复核并请用户确认。未指定时不要猜测或擅改分组。tasks 只列非根执行者的工单。成果提交后，按批准范围继续调用 dispatch-next，由内核自动派发独立复核，不为复核加任务或依赖。协调根和独立复核者不单独派任务。计划未通过时，在原项目草稿中修正，不扩大权限。'
     + '计划通过后用 kickoff-report {project_id} 展示本机报告链接和版本 revision，逐项核对分工、任务描述中的业务条件、读写范围和模型额度。与用户确认的开工范围不一致或审批不足时停止。确认本次批准覆盖该版本后才能 dispatch-next {project_id}。同一项目的本次批准仍有效且覆盖完整范围时，无需重复询问。生成报告不代表获批。'
   for (const kind of ['coordinator', 'host']) {

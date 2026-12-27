@@ -37,6 +37,9 @@ class CeoAgentPluginTest(unittest.TestCase):
              "节点.*额外字段.*profile.*permissions"),
             ([{"type": "extra_forbidden", "loc": ["body", "nodes", marker, marker]}], "计划字段"),
             ([{"type": "extra_forbidden", "loc": ["body", "tasks", 0, marker]}], "计划字段"),
+            ("ambiguous source excerpt for this project", "原需求.*多次.*接收人"),
+            ("invalid source excerpt for this project", "原需求.*原话"),
+            ("source excerpts require an independent native text task", "纯文字.*上游"),
             (marker, "计划字段"),
         ]
         body = {"project_id": "draft", "nodes": [{"key": marker}]}
