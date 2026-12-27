@@ -8,7 +8,13 @@ DSH每个执行者/Reviewer先调用 `ceo_agent_host` 的 `action=identity,paylo
 
 `ceo_agent_open_dashboard` 接收项目 UUID，在浏览器打开 120 秒内有效的云工作台链接。链接仍需机主在网页认证，插件不接收管理密钥。`ceo_agent_subscribe_events` 返回本机项目事件增量，用 `next_cursor` 继续。`ceo_agent_get_handoff`、`ceo_agent_pause_project` 和 `ceo_agent_resume_project` 分别读取现有交接、请求暂停和恢复。四个项目工具默认使用本机 Kernel，结果中标明 `authority` 和 `location`。云端项目选择 `target: cloud`。请在 DSH 的当前原生 Agent 会话发起请求。首次读取事件或交接时，机主在原工作台核对请求码、宿主、项目和动作，确认后同一项目的两种读取权限最长可复用 15 分钟。暂停和恢复每次分别确认。在原会话用同一工具、项目、游标和返回的 `request_id` 取回结果。只有 `OK` 附带完成结果。
 
-V2由当前DSH模型担任chief-of-staff，不使用下方V1 Fake/Kimi流程代替。先session映射实际宿主身份，threads/thread-read/profile/memories恢复上下文；send保存消息，宿主实际回答后respond，简单请求不建项目。复杂目标才project/host plan。原生Agent Teams物化节点，Worker各自declare→claim→宿主执行→submit，真正独立的只读Reviewer declare→review。AGENT_SELF_REVIEW不能作为V2独立验收。
+V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` 保存对话。调用时将下列字段序列化到 `payload`。
+
+1. 复用当前真实会话映射和线程。首次映射时由 `ceo_agent_host` 的 `identity` 取得身份，再用 `session {harness, provider_session_id}`。`threads {session_id}` 列出现有线程，`thread-read {thread_id}` 读取对话。需要新线程时才用 `thread {session_id, title?}`。需要恢复用户偏好或记忆时，可使用 `profile` 和 `memories`。
+2. `send {session_id, thread_id, content, dedupe_key}` 保存用户原话。返回 `UNCONFIGURED` 时原话仍已保存，从 `thread-read` 取回 `message_id`，由当前宿主生成回复。使用 `respond {message_id, session_id, content, dedupe_key, proposal}` 记录回复，`proposal` 包含 `route`、`reason`、`payload`。同一请求重试沿用原 `dedupe_key`。
+3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
+
+原生 Agent Teams 物化节点，Worker 自行 declare、claim、执行、submit，独立的只读 Reviewer 自行 declare、review。`AGENT_SELF_REVIEW` 不能作为 V2 独立验收。
 
 可选本地 L1 诊断：机主通过 DSH 的插件配置设置 `nativeObservations: true` 后，从新建原生会话调用 `ceo_agent_host` 的 `action=l1-native-events,payload={}`。仅观察当前存活 Session 对象的连续提交事件，返回同一会话上一个已结束轮次的事件配对计数（包括失败或未派发的调用，并非实际执行次数）。仅复用宿主公开 `@deepseek-ai/dsh-token-meter/client` 的 `deriveTurnTokenUsage`，将必要的生命周期和用量字段交给其计算，缺少导出、重试不完整、事件矛盾或用量未知时不估算。计量是本机未认证观察；不保存原文、提供方名、模型名或上传历史。未知、断序、未观察到创建、错误来源或当前工具回调无法配对时返回 `UNAVAILABLE`。原生事件并非真实提供方或持久化证明，统计不能用于计费、派工、领取、提交、复核；没有可信席位，正式写入回执明确不可用。旧插件运行和审批链路保持不变。
 

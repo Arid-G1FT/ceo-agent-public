@@ -190,19 +190,31 @@ export function apply(ctx, config = {}) {
     message: { type: 'string', required: true, description: '问题或改进反馈' },
     project_id: { type: 'string', description: '可选的关联项目 ID' },
   }, args => ['feedback', '--message', args.message, '--project-id', args.project_id || '']))
-  const nativePlanGuide = '普通 L1 原生派发仅在开工范围已获批准时绑定真实根会话的 root_capability_id。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
+  const coordinatorGuide = [
+    'payload 是 JSON 对象字符串。先复用当前的原生会话映射和已有对话线程，缺少映射时用 ceo_agent_host 的 identity 获取身份，再调用 session {harness, provider_session_id}。',
+    'status {} 查状态，threads {session_id} 列已有线程，thread {session_id, title?} 只在需要新线程时调用，thread-read {thread_id} 读取原话。',
+    'send {session_id, thread_id, content, dedupe_key} 记录用户原话。UNCONFIGURED 时原话仍已保存，从 thread-read 取 message_id，由当前宿主回答。',
+    'respond {message_id, session_id, content, dedupe_key, proposal} 记录对原消息的回复。proposal 含 route、reason、payload。对同一请求重试时保持原 dedupe_key。',
+    '普通回答用 direct_answer，proposal.payload 为 {} 空对象。先用 ceo_agent_projects 查看本机项目并复用用户指向的项目。',
+    '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
+  ].join(' ')
+  const nativePlanGuide = '普通 L1 仅在用户授权规划原生分工和工作范围后调用 plan {project_id, nodes, tasks, root_capability_id, dispatch_workspace?}。绑定真实根会话的能力。'
+    + '每个节点含 key、title、profile、mission、reason、permissions。根用 router 或 project_manager，执行用 workflow_worker 或 explore_worker。子节点用 parent 指向上级 key，权限不能超过上级。'
+    + '每项任务含 key、node（执行节点 key）、title、description、dependencies（前置任务 key 数组）、charter。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
     + '文件任务还需要根和执行者具备 files，绑定用户选定的规范绝对目录 dispatch_workspace。用相对路径限制范围，如 charter={"harness":"dsh","tools":["text","files"],"read":["materials"],"write":["deliveries"],"network":"deny"}，按授权替换示例。计划写文件前确认目标文件的父目录已存在。缺失时先说明需要准备的目录，不扩大权限。工具名和 read:路径 等标签不能代替以上声明。'
     + '把任务交给非根执行者。在执行者的上级或祖先下安排唯一只读 independent_reviewer。协调根和独立复核者不单独派任务。计划未通过时，在原项目草稿中修正，不扩大权限。'
+    + '计划通过后用 kickoff-report {project_id} 获取本机报告。向用户展示报告链接、分工与依赖、读写范围、独立复核和可能消耗的模型额度。等用户明确确认这份开工范围后才能 dispatch-next {project_id}。生成报告不代表获批。'
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
-      ? 'V2 Personal Agent 持久对话与用户记忆；宿主模型生成回复，禁止隐式 Kimi 调用。'
+      ? 'V2 持久对话、用户记忆和本机项目草稿登记。当前宿主模型生成回复，禁止隐式 Kimi 调用。'
       : 'l1-native-events ({}) reads previous local native turn diagnostics only (opt-in); no authority. engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. dispatch-next ({project_id}) starts the next Kernel-selected native role on an explicitly bound ordinary L1 plan; no caller-selected roles. Explicit same-ticket retry only: dispatch-next ({project_id,retry_task_id,retry_attempt_id}) names the exact latest ended attempt; Kernel decides eligibility. After a lost native Reviewer, explicit dispatch-next ({project_id,recover_reviewer_dispatch_id,recover_reviewer_child_id,recover_reviewer_attempt_id}) may recover the same pending review only if the prior child is absent from the live native registry; never repeat worker work. Explicit final QA rework: dispatch-next ({project_id,rework:{task_id,attempt_id,review_id,qa_attempt_id,qa_review_id}}) reopens only the exact accepted prerequisite of a failed sole-consumer QA leaf within its frozen scope; no new task or permission. V2 宿主 Work Order/Result/独立 Review；先 action=kickoff-report reads the versioned plan (not an approval); action=identity 读取当前真实会话身份。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
-      action: { type: 'string', required: true, description: branches && kind === 'host'
-        ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
-        : '冻结 V2 合同中的动作名' },
+      action: { type: 'string', required: true, description: kind === 'coordinator'
+        ? '对话和项目登记使用 status、session、threads、thread、thread-read、send、respond。'
+        : branches ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
+          : '冻结 V2 合同中的动作名' },
       payload: { type: 'string', default: '{}', description: kind === 'host'
         ? nativePlanGuide + 'V2 JSON 对象字符串。Automatically created dispatch-next child: identity, declare and claim each require payload `{}` (empty JSON object); the adapter supplies identity, role, attempt and lease from the actual reservation. Never supply those fields. Worker submit accepts only status, summary, artifacts, evidence, open_questions, cleanup_status; reviewer review accepts only conclusion, findings, unverified. 以上自动派发子会话规则优先，下面的完整声明和评审参数仅适用于普通手动会话。declare：将 identity 动作返回的真实 identity 对象嵌入 identity: {harness, provider_session_id, agent_id}，不要平铺身份字段；填写 model、实际 tools、sessions、subagents、cancel、resume、events、workspace、permission_coverage、permission_gaps、source_refs。review：attempt_id、identity、evidence_refs、conclusion、trace_id、idempotency_key；findings 是对象数组，例如 [{"severity":"info","reason":"核验依据"}]，不是字符串数组；无发现用 []，未核实项填 unverified。以本机 Kernel GET /openapi.json 的 CapabilityDeclaration、ReviewSubmission 及 packages/contracts/v2.py 为准。不得编造身份、能力或核验结果。'
-        : 'V2 合同 JSON 对象字符串' },
+        : coordinatorGuide },
     }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation, autoDispatch))
   }
   const projectId = { type: 'string', required: true, description: '项目 UUID' }
