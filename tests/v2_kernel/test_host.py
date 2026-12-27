@@ -85,6 +85,39 @@ def test_host_close_loop_idempotency_hashes_and_independent_review(client):
     assert checked.json()["review_note"] == "未经人工抽验"
 
 
+def test_download_returns_only_the_submitted_bytes_after_review(client):
+    _, task, order = setup_work(client)
+    body = result(order)
+    saved = client.post("/api/v2/host/results", json=body).json()
+    artifact_id = saved["artifact_ids"][0]
+    url = f"/api/v1/artifacts/{artifact_id}/download"
+    original = body["artifacts"][0]["content"].encode()
+    assert client.get(url).content == original  # preview before review is still available
+    capability(client, "reviewer")
+    review = client.post(f"/api/v2/host/attempts/{order['attempt_id']}/review", json={
+        "identity": identity("reviewer"), "evidence_refs": saved["evidence_ids"], "conclusion": "PASSED",
+        "trace_id": "independent", "idempotency_key": "independent",
+    })
+    assert review.status_code == 201
+    db = Store()
+    path = Path(db.get("artifacts", artifact_id)["storage_path"])
+    delivered = client.get(url)
+    assert delivered.status_code == 200 and delivered.content == original
+    assert "attachment" in delivered.headers["content-disposition"]
+    path.write_bytes(original.replace("明确".encode(), "待定".encode()))
+    changed = client.get(url)
+    assert changed.status_code == 409
+    assert "content-disposition" not in changed.headers
+    assert "待定" not in changed.text and str(path) not in changed.text
+    path.unlink()
+    missing = client.get(url)
+    assert missing.status_code == 404 and "content-disposition" not in missing.headers
+    assert str(path) not in missing.text
+    path.write_bytes(original)
+    assert client.get(url).content == original
+    assert db.get("tasks", task["task_id"])["status"] == "DONE"
+
+
 def test_submission_requires_evidence_for_each_artifact_before_closing_attempt(client):
     _, task, order = setup_work(client)
     body = result(order)

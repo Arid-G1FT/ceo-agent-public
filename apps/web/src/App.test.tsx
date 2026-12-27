@@ -161,6 +161,66 @@ function mockRecords(records: Record<string, unknown>) {
   vi.stubGlobal('fetch', async (path: string) => Response.json(path === '/api/v1/projects' ? [project] : records[path] ?? []));
 }
 
+it('keeps a changed original out of the download and avoids echoing local errors', async () => {
+  const url = '/api/v1/artifacts/a1/download';
+  const files = [{ artifact_id: 'a1', name: '简报.md', version: '1', attempt_id: 'r1', review_status: 'AI_REVIEWED' }];
+  const requests: string[] = [];
+  const statuses = [409, 404, 200];
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === url) {
+      requests.push(path);
+      return Response.json({ detail: 'internal debug path' }, { status: statuses.shift() });
+    }
+    return Response.json(path === '/api/v1/projects' ? [project] : path.endsWith('/artifacts') ? files : []);
+  });
+  renderApp('/delivery?project=p1');
+  const link = await screen.findByRole('link', { name: '下载交付物' });
+  expect(link.getAttribute('href')).toBe(url);
+  for (const message of ['与提交时不一致', '找不到这份原件', '未能下载']) {
+    expect(fireEvent.click(link)).toBe(false);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(message));
+    expect(document.body.textContent).not.toContain('internal debug path');
+  }
+  expect(requests).toEqual([url, url, url]);
+});
+
+it('keeps the status of each download when switching between deliveries', async () => {
+  const files = ['a', 'b'].map(id => ({
+    artifact_id: id, name: '同名.md', version: '1', attempt_id: 'run-' + id, review_status: 'AI_REVIEWED',
+  }));
+  const pending = new Map<string, (response: Response) => void>();
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path.endsWith('/download')) {
+      const id = path.split('/').at(-2)!;
+      requests.push(id);
+      return new Promise<Response>(resolve => pending.set(id, resolve));
+    }
+    return Response.json(path === '/api/v1/projects' ? [project] : path.endsWith('/artifacts') ? files : []);
+  });
+  renderApp('/delivery?project=p1');
+  const download = () => screen.getByRole('link', { name: /下载交付物|正在核对文件/ });
+  const first = await screen.findByRole('button', { name: /第 1 份/ });
+  const second = screen.getByRole('button', { name: /第 2 份/ });
+  fireEvent.click(first);
+  fireEvent.click(download());
+  fireEvent.click(second);
+  fireEvent.click(download());
+  await waitFor(() => expect(requests).toEqual(['a', 'b']));
+  fireEvent.click(first);
+  expect(download().getAttribute('aria-busy')).toBe('true');
+  fireEvent.click(download());
+  pending.get('a')!(new Response(null, { status: 409 }));
+  expect((await screen.findByRole('alert')).textContent).toContain('与提交时不一致');
+  fireEvent.click(second);
+  expect(screen.queryByRole('alert')).toBeNull();
+  pending.get('b')!(new Response(null, { status: 404 }));
+  expect((await screen.findByRole('alert')).textContent).toContain('找不到这份原件');
+  fireEvent.click(first);
+  expect(screen.getByRole('alert').textContent).toContain('与提交时不一致');
+  expect(requests).toEqual(['a', 'b']);
+});
+
 it('uses the matching work order for a delivery and preserves its download and trace', async () => {
   const artifactId = 'artifact-identifier-00000000000001';
   const runId = 'run-identifier-00000000000001';
