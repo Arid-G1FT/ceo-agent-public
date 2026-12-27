@@ -117,8 +117,17 @@ class PlanProposal(Contract):
     dispatch_workspace: Text | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class HostTaskRequest(TaskProposal):
+    reviewer: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class HostPlanRequest(PlanProposal):
+    # Keep the protected planning and continuation schemas unchanged.
+    tasks: list[HostTaskRequest] = Field(min_length=1, max_length=200)
+
+
 @router.post("/projects/{project_id}/plan", status_code=201)
-def host_plan(project_id: str, body: PlanProposal):
+def host_plan(project_id: str, body: HostPlanRequest):
     return apply_plan(Store(), project_id, body)
 
 
@@ -193,6 +202,10 @@ def validate_plan(body):
         visiting.add(key)
         if tasks[key].node not in nodes:
             raise HTTPException(422, "unknown accountable node")
+        reviewer = getattr(tasks[key], "reviewer", None)
+        if reviewer is not None and (body.root_capability_id is None or reviewer not in nodes
+                                     or nodes[reviewer].profile != "independent_reviewer"):
+            raise HTTPException(422, "select an independent reviewer from this bound plan")
         for dependency in tasks[key].dependencies:
             visit(dependency)
         visiting.remove(key)
@@ -218,6 +231,8 @@ def _materialize(db, project_id, definitions, orders, nodes, node_ids, task_ids)
         record = Task(task_id=task_ids[task.key], project_id=project_id,
             node_id=node_ids[task.node], title=task.title, description=task.description,
             dependencies=[task_ids[key] for key in task.dependencies], status="READY").model_dump(mode="json")
+        if isinstance(task, HostTaskRequest) and task.reviewer is not None:
+            record["reviewer_node_id"] = node_ids[task.reviewer]
         if task.deerflow_output_files:
             record["deerflow_output_files"] = task.deerflow_output_files
         if task.charter:

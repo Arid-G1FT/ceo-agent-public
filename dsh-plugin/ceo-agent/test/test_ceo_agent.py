@@ -31,6 +31,12 @@ class CeoAgentPluginTest(unittest.TestCase):
             ("native workspace requires a bound dispatch root", "工作目录.*绑定"),
             ([{"loc": ["body", "nodes", marker, "permissions"], "type": "list_type"}], "计划字段"),
             ({"message": marker}, "计划字段"),
+            ("select an independent reviewer from this bound plan", "复核.*本计划.*profile.*independent_reviewer"),
+            ("selected reviewer outside nearest eligible team", "最近.*复核.*不得跳过"),
+            ([{"type": "extra_forbidden", "loc": ["body", "nodes", 0, marker], "input": marker}],
+             "节点.*额外字段.*profile.*permissions"),
+            ([{"type": "extra_forbidden", "loc": ["body", "nodes", marker, marker]}], "计划字段"),
+            ([{"type": "extra_forbidden", "loc": ["body", "tasks", 0, marker]}], "计划字段"),
             (marker, "计划字段"),
         ]
         body = {"project_id": "draft", "nodes": [{"key": marker}]}
@@ -58,6 +64,18 @@ class CeoAgentPluginTest(unittest.TestCase):
             post.return_value.__enter__.return_value.read.return_value = b'{"project_id":"draft"}'
             self.assertEqual(ceo_agent.v2_request("host", "plan", body), {"project_id": "draft"})
             post.assert_called_once()
+
+    def test_plan_reviewer_conflict_explains_the_missing_assignment_once(self):
+        raw = json.dumps({"detail": "ambiguous independent reviewer; no automatic creation", "extra": "private-text"}).encode()
+
+        def fail(call, **kwargs):
+            raise HTTPError(call.full_url, 409, "Conflict", {}, BytesIO(raw))
+
+        with patch("urllib.request.urlopen", side_effect=fail) as post, self.assertRaises(RuntimeError) as raised:
+            ceo_agent.v2_request("host", "plan", {"project_id": "draft"})
+        post.assert_called_once()
+        self.assertRegex(str(raised.exception), "409.*最近.*工单.*reviewer.*确认")
+        self.assertNotIn("private-text", str(raised.exception))
 
     def test_send_recognizes_only_the_saved_message_for_this_thread(self):
         thread = "10000000-0000-4000-8000-000000000001"
