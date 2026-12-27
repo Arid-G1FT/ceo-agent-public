@@ -21,7 +21,7 @@ def snapshot(project, plan):
         "constraints": project.get("constraints", []),
         "deliverables": project.get("expected_deliverables", []),
         "nodes": [n.model_dump(mode="json") for n in plan.nodes],
-        "tasks": [t.model_dump(mode="json", include={"key", "title", "description", "node", "dependencies", "reviewer"}) for t in plan.tasks],
+        "tasks": [t.model_dump(mode="json", include={"key", "title", "description", "node", "dependencies", "reviewer", "reviewed_inputs"}) for t in plan.tasks],
     }
     if plan.root_capability_id is not None:
         # Identify even two different workspaces of the same name without

@@ -123,6 +123,7 @@ class TaskExcerpts(Contract):
 
 class HostTaskRequest(TaskProposal):
     description: Text | TaskExcerpts
+    reviewed_inputs: dict[Text, Text] | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     reviewer: Text | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -220,6 +221,15 @@ def validate_plan(body):
     return nodes, tasks
 
 
+def _handoff_names(orders):
+    names = {}
+    for task in orders:
+        if isinstance(task, HostTaskRequest) and task.reviewed_inputs:
+            for key, name in task.reviewed_inputs.items():
+                names.setdefault(key, set()).add(name)
+    return {key: sorted(values) for key, values in names.items()}
+
+
 def _materialize(db, project_id, definitions, orders, nodes, node_ids, task_ids):
     """Called inside an approved activation or an independently accepted split transaction."""
     saved_nodes, contracts, saved_tasks = [], [], []
@@ -232,10 +242,15 @@ def _materialize(db, project_id, definitions, orders, nodes, node_ids, task_ids)
         contracts.append(db.insert("responsibility_contracts", ResponsibilityContract(
             node_id=node_ids[node.key], scope=node.mission, non_goals=node.non_goals,
             acceptance_criteria=node.acceptance, permissions=node.permissions, budget_limit=node.budget)))
+    outputs = _handoff_names(orders)
     for task in orders:
         record = Task(task_id=task_ids[task.key], project_id=project_id,
             node_id=node_ids[task.node], title=task.title, description=task.description,
             dependencies=[task_ids[key] for key in task.dependencies], status="READY").model_dump(mode="json")
+        if task.key in outputs:
+            record["handoff_names"] = outputs[task.key]
+        if isinstance(task, HostTaskRequest) and task.reviewed_inputs:
+            record["reviewed_inputs"] = {task_ids[key]: name for key, name in task.reviewed_inputs.items()}
         if isinstance(task, HostTaskRequest) and task.reviewer is not None:
             record["reviewer_node_id"] = node_ids[task.reviewer]
         if task.deerflow_output_files:
@@ -306,22 +321,45 @@ def _passages(original, title, lines):
     return [original[start:end] for start, end in passages]
 
 
+def _handoff_name(name):
+    return (name == name.strip() and name not in (".", "..") and len(name) <= 120
+            and name.isprintable() and not any(c in name for c in ("/", "\\", ":")))
+
+
 def _render_excerpts(db, project, body, nodes):
     original = _source_message(db, project)
+    outputs = _handoff_names(body.tasks)
     tasks = []
     for task in body.tasks:
-        if not isinstance(task.description, TaskExcerpts):
+        selected = task.reviewed_inputs
+        outgoing = outputs.get(task.key, [])
+        quoted = isinstance(task.description, TaskExcerpts)
+        if not (quoted or selected or outgoing):
             tasks.append(task)
             continue
         charter = task.charter or governance.Charter()
         tools = charter.tools if charter.tools is not None else nodes[task.node].permissions
-        if (body.root_capability_id is None or task.dependencies or charter.read or charter.write
-                or "files" in tools):
-            raise HTTPException(422, "source excerpts require an independent native text task")
-        lines = task.description.excerpts
-        passages = _passages(original, task.title, lines)
-        description = (f"请起草《{task.title}》。仅根据以下原话写作，保留适用条件和待核状态。\n"
-                       + "\n".join(f"• {line}" for line in passages))
+        text_only = body.root_capability_id is not None and not (charter.read or charter.write or "files" in tools)
+        if (selected or outgoing) and not text_only:
+            raise HTTPException(422, "reviewed inputs require native text tasks")
+        description = task.description
+        if selected:
+            if (not quoted or set(selected) != set(task.dependencies) or len(task.dependencies) != len(selected)
+                    or len(set(selected.values())) != len(selected) or any(not _handoff_name(name) for name in selected.values())):
+                raise HTTPException(422, "reviewed inputs require excerpts and one name per dependency")
+            planned = "、".join(selected.values())
+            description = (f"请完成《{task.title}》。等待独立复核通过的前置原件：{planned}。"
+                           "领取后逐份读取工单列出的原件，以实际内容为准，不得预填结论。用户原话：")
+        elif quoted:
+            if not text_only or task.dependencies:
+                raise HTTPException(422, "source excerpts require an independent native text task")
+            description = f"请起草《{task.title}》。仅根据以下原话写作，保留适用条件和待核状态。"
+        if quoted:
+            passages = _passages(original, task.title, task.description.excerpts)
+            description += "\n" + "\n".join(f"• {line}" for line in passages)
+        if outgoing:
+            description += (f"\n供下游读取的文字原件：{'、'.join(outgoing)}。每个名称单独提交一份，"
+                            "只放允许转交的内容。内部核对过程留在证据里。")
         tasks.append(task.model_copy(update={"description": description}))
     return body.model_copy(update={"tasks": tasks})
 
@@ -352,7 +390,8 @@ def apply_plan(db, project_id, body, *, decision=None, continuation_digest=None)
         elif continuation_digest is None and (
                 db.list("tasks", "project_id", project_id) or project["status"] != "DRAFT"):
             raise HTTPException(409, "project already planned or inactive")
-        if any(isinstance(task.description, TaskExcerpts) for task in body.tasks):
+        if any(isinstance(task, HostTaskRequest) and (isinstance(task.description, TaskExcerpts)
+                                                    or task.reviewed_inputs) for task in body.tasks):
             body = _render_excerpts(db, project, body, nodes)
         node_ids = {key: new_id() for key in nodes}
         task_ids = {key: new_id() for key in tasks}
@@ -451,14 +490,19 @@ def claim(task_id: str, body: ClaimInput):
             if parent["project_id"] != task["project_id"] or source["task_id"] != dependency:
                 raise HTTPException(409, "upstream work belongs to a different project or task")
             parent_refs = []
+            selected = task.get("reviewed_inputs", {}).get(dependency)
             for artifact_id in source["artifact_ids"]:
                 artifact = get(db, "artifacts", artifact_id)
+                if selected and artifact["name"] != selected:
+                    continue
                 if (artifact["attempt_id"] != source["attempt_id"]
                         or artifact.get("project_id", task["project_id"]) != task["project_id"]):
                     raise HTTPException(409, "upstream artifact has a different owner")
                 if source.get("provider") == "host":
                     governance.reviewed(db, artifact_id, task["project_id"])
                 parent_refs.append({key: artifact[key] for key in ("artifact_id", "version", "sha256", "name")})
+            if selected and (len(parent_refs) != 1 or source.get("provider") != "host"):
+                raise HTTPException(409, "expected one reviewed original for this dependency")
             upstream.extend(parent_refs)
             if task.get("deerflow_context"):
                 evidence_ids = source.get("evidence_ids", [])
@@ -730,6 +774,8 @@ def submit_result(body: ExecutionResult):
             if (work.get("native_active") or not runs or runs[-1]["status"] != "RETURNED"
                     or runs[-1]["run_id"] != body.trace_id or work.get("native_submission_hash") != fingerprint(data)):
                 raise HTTPException(409, "native supervision and matching provider receipt required")
+        if body.status == "SUBMITTED":
+            host_dispatch.check_text_handoff(db, task, work, body.artifacts)
         model_report = routing.result(db, order, body.status) if order["task_input"].get("routing_policy") else {}
         changes = revisions(db, order, body.artifacts)
         root = Path(os.environ.get("CEO_AGENT_ARTIFACTS", "data/artifacts")).resolve()
@@ -830,6 +876,8 @@ def review(attempt_id: str, body: ReviewSubmission):
             str(item.get("severity", "")).lower() in ("high", "blocker", "critical", "major") for item in body.findings)
         accepted = not self_review and not blocking
         if accepted:
+            if task.get("reviewed_inputs"):
+                host_dispatch.reviewed_text(db, task, get(db, "host_work_orders", attempt_id))
             from services.control_plane.exchange import require_closed_threads
             require_closed_threads(db, task)
             planning.continuation.require_tests(db, task, attempt)
