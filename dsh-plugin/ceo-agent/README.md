@@ -46,6 +46,8 @@ V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` �
 
 ## Ordinary L1 native activation (opt-in per new project)
 
+先在对话中列出岗位、依赖、独立复核、使用的宿主与模型、工作目录、读写范围和可能消耗的额度。仅同意制定方案时，保留草稿并等待答复。用户明确批准开工范围后，才可提交 `plan`。该调用会冻结分工并启用项目，不能用它预览方案。提交后展示 `kickoff-report` 的本机链接与版本，核对批准是否覆盖这份报告。如果范围改变或批准不足，停止派发并说明差异。
+
 At the existing local kickoff, declare the real coordinator root first, then the owner-approved ordinary host plan can include its `root_capability_id` and, for native file work, the exact canonical absolute `dispatch_workspace`. These fields do not replace protected engineering planning or native admission. They express the ordinary local single-user operator's project binding, not a cryptographic owner receipt.
 
 Before binding, check the actual scope with the operator. The root declaration, worker and reviewer permissions, and any explicit worker tool list need `text`. For file work the root and worker also need `files`. Choose only approved workspace-relative paths in `charter.read` and `charter.write`. Check that each authorized destination directory already exists before kickoff. For example, writing `deliveries/summary.txt` requires an existing `deliveries` directory. If the directory is missing, pause and explain what needs to be prepared. Listing host API names or labels such as `read:materials` does not grant file access.
