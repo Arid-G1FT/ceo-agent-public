@@ -382,7 +382,10 @@ export function ordinaryDispatch(ctx, invoke) {
     if (action==='claim') {
       empty(payload,action)
       r.order=await call(action,{task_id:c.task_id,identity:ident,capability_id:r.capability,idempotency_key:c.dispatch_id},exec.signal)
-      return r.order
+      // The adapter reuses the lease for native file checks, consume and submit.
+      // Only send the assignment back to the model.
+      const {lease_id,fencing_token,...assignment}=r.order
+      return assignment
     }
     if (action==='consume') {
       const o=r.order
