@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -78,19 +78,39 @@ function EngineeringOrganization({ projectId }: { projectId: string }) {
     queryFn: ({ signal }) => readEngineeringTeam(projectId, signal),
     retry: false, staleTime: 0, refetchOnMount: 'always',
   });
-  if (team.error) return <QueryError error={team.error} label="核对本轮分工" />;
-  const checking = team.fetchStatus !== 'idle' || !team.isFetchedAfterMount;
+  const checking = !team.error && (team.fetchStatus !== 'idle' || !team.isFetchedAfterMount);
+  const group = useRef<HTMLDivElement>(null);
+  const chart = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const host = group.current, pane = chart.current, focused = document.activeElement;
+    if (!host || !pane) return;
+    // Park keyboard focus before hiding stale controls. A user who moves away
+    // during the request owns the new focus, even if this is the same round.
+    if (checking && focused instanceof HTMLElement && pane.contains(focused)) {
+      previous.current = focused;
+      host.focus({ preventScroll: true });
+    }
+    pane.hidden = checking;
+    if (!checking && previous.current) {
+      const before = previous.current;
+      previous.current = null;
+      if (focused === host) {
+        const target = pane.contains(before) ? before : pane.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], a');
+        target?.focus({ preventScroll: true });
+      }
+    }
+  }, [checking]);
   const { nodes, tasks } = team.data ?? {};
-  // A live update can start another round. Keep the tab selection, but hide
-  // the previous graph and its controls until the new read is consistent.
-  return <>
-    {checking && <Empty>正在核对本轮分工…</Empty>}
-    <div hidden={checking}>
-      {nodes && tasks && (nodes.length || tasks.length
-        ? <ResponsibilityMap nodes={nodes} tasks={tasks} />
-        : <Empty>本轮还没有派发工单。<Link to={'/briefing?' + new URLSearchParams({ project: projectId })}>查看本轮计划</Link></Empty>)}
+  return <div ref={group} role="group" aria-label="本轮分工" tabIndex={-1}>
+    {checking && <p role="status" className="workspace-empty">正在核对本轮分工…</p>}
+    <div ref={chart}>
+      {team.error ? <QueryError error={team.error} label="核对本轮分工" />
+        : nodes && tasks && (nodes.length || tasks.length
+          ? <ResponsibilityMap nodes={nodes} tasks={tasks} />
+          : <Empty>本轮还没有派发工单。<Link to={'/briefing?' + new URLSearchParams({ project: projectId })}>查看本轮计划</Link></Empty>)}
     </div>
-  </>;
+  </div>;
 }
 
 function Organization({ projectId }: { projectId: string }) {

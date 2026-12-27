@@ -132,7 +132,7 @@ describe('advanced workspace', () => {
     expect(screen.queryByText(/本轮还没有派发工单/)).toBeNull();
   });
 
-  it('hides the last graph during a slow live refresh and keeps the selection if the round is unchanged', async () => {
+  it.each([false, true])('preserves keyboard focus during a slow live refresh, moved away: %s', async moved => {
     const { urls, draft, activate } = engineeringTeam();
     activate();
     const pending = deferredResponse();
@@ -142,16 +142,23 @@ describe('advanced workspace', () => {
     fireEvent.click(await screen.findByRole('button', { name: '本轮撰稿' }));
     fireEvent.click(screen.getByRole('tab', { name: '工单顺序' }));
     expect(screen.getByRole('button', { name: '第二轮的稿件' })).toBeTruthy();
+    const tab = screen.getByRole('tab', { name: '工单顺序' });
+    const other = screen.getByRole('link', { name: '协作' });
+    tab.focus();
+    expect(document.activeElement).toBe(tab);
     slow = true;
     const refreshed = client.invalidateQueries({ queryKey: ['workbench', 'p1'] });
     await waitFor(() => expect(client.isFetching()).toBe(1));
     try {
       await waitFor(() => expect(screen.queryByRole('button', { name: '第二轮的稿件' })).toBeNull());
       expect(screen.getByText('正在核对本轮分工…')).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole('group', { name: '本轮分工' }));
+      if (moved) other.focus();
     } finally {
       await act(async () => { pending.respond(draft); await refreshed; });
     }
     expect(await screen.findByRole('button', { name: '第二轮的稿件' })).toBeTruthy();
+    expect(document.activeElement).toBe(moved ? other : tab);
   });
 
   it.each(['missing', 'foreign', 'mismatch', 'failed'])('does not infer a current team from a %s board', async mode => {
