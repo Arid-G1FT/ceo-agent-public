@@ -117,7 +117,12 @@ class PlanProposal(Contract):
     dispatch_workspace: Text | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class TaskExcerpts(Contract):
+    excerpts: list[Text] = Field(min_length=1, max_length=50)
+
+
 class HostTaskRequest(TaskProposal):
+    description: Text | TaskExcerpts
     reviewer: Text | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -248,6 +253,79 @@ def _materialize(db, project_id, definitions, orders, nodes, node_ids, task_ids)
     return saved_nodes, contracts, saved_tasks
 
 
+def _source_message(db, project):
+    from services.coordinator.core import OWNER, digest as message_digest
+
+    # Metadata locates the registration. Verify both ends of the original exchange.
+    failure = HTTPException(422, "invalid source excerpt for this project")
+    command = project.get("metadata", {}).get("coordinator_command")
+    if not isinstance(command, str) or not command.startswith("coordinator:"):
+        raise failure
+    mid = command.removeprefix("coordinator:")
+    try:
+        registration = db.get("coordinator_commands", "kernel:" + command)["result"]
+        original = db.get("coordinator_messages", mid)
+        reply = original["response"]
+        data = {k: original[k] for k in ("session_id", "thread_id", "content")}
+        data["dedupe_key"] = original["dedupe_key"].removeprefix("message:")
+        if (registration["project_id"] != project["project_id"] or original["owner_id"] != OWNER
+                or original["role"] != "user" or original["status"] != "RESPONDED"
+                or original["message_id"] != mid or reply["message_id"] != mid
+                or reply["route"] != "project" or reply["effect"]["project_id"] != project["project_id"]
+                or message_digest(data) != original["input_hash"]):
+            raise failure
+    except (KeyError, TypeError, AttributeError):
+        raise failure from None
+    return data["content"]
+
+
+def _passages(original, title, lines):
+    # Match original spans, never guess which occurrence an excerpt refers to.
+    invalid = HTTPException(422, "invalid source excerpt for this project")
+    remaining = list(original)
+    intervals = []
+    for fragment in (title, *lines):
+        start = original.find(fragment)
+        if start < 0 or not fragment.strip():
+            raise invalid
+        if start != original.rfind(fragment):
+            raise HTTPException(422, "ambiguous source excerpt for this project")
+        end = start + len(fragment)
+        remaining[start:end] = " " * len(fragment)
+        intervals.append((start, end))
+    if len(set(lines)) != len(lines) or not "".join(remaining).strip():
+        raise invalid
+    # The first interval is the title. Combine overlapping facts in source order,
+    # keeping separate excerpts separate even when they are adjacent.
+    passages = []
+    for start, end in sorted(intervals[1:]):
+        if passages and start < passages[-1][1]:
+            passages[-1] = (passages[-1][0], max(end, passages[-1][1]))
+        else:
+            passages.append((start, end))
+    return [original[start:end] for start, end in passages]
+
+
+def _render_excerpts(db, project, body, nodes):
+    original = _source_message(db, project)
+    tasks = []
+    for task in body.tasks:
+        if not isinstance(task.description, TaskExcerpts):
+            tasks.append(task)
+            continue
+        charter = task.charter or governance.Charter()
+        tools = charter.tools if charter.tools is not None else nodes[task.node].permissions
+        if (body.root_capability_id is None or task.dependencies or charter.read or charter.write
+                or "files" in tools):
+            raise HTTPException(422, "source excerpts require an independent native text task")
+        lines = task.description.excerpts
+        passages = _passages(original, task.title, lines)
+        description = (f"请起草《{task.title}》。仅根据以下原话写作，保留适用条件和待核状态。\n"
+                       + "\n".join(f"• {line}" for line in passages))
+        tasks.append(task.model_copy(update={"description": description}))
+    return body.model_copy(update={"tasks": tasks})
+
+
 def apply_plan(db, project_id, body, *, decision=None, continuation_digest=None):
     nodes, tasks = validate_plan(body)
     if body.dispatch_workspace is not None and body.root_capability_id is None:
@@ -274,6 +352,8 @@ def apply_plan(db, project_id, body, *, decision=None, continuation_digest=None)
         elif continuation_digest is None and (
                 db.list("tasks", "project_id", project_id) or project["status"] != "DRAFT"):
             raise HTTPException(409, "project already planned or inactive")
+        if any(isinstance(task.description, TaskExcerpts) for task in body.tasks):
+            body = _render_excerpts(db, project, body, nodes)
         node_ids = {key: new_id() for key in nodes}
         task_ids = {key: new_id() for key in tasks}
         saved_nodes, contracts, saved_tasks = _materialize(
