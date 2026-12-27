@@ -209,6 +209,12 @@ def v2_request(kind, action, payload):
         },
     }
     if kind not in routes or action not in routes[kind]:
+        if kind == "coordinator":
+            raise ValueError(
+                "Unknown coordinator action. Use status, session, threads, thread, thread-read, send or respond "
+                "for the local conversation. Use respond with proposal.route=direct_answer for a simple reply "
+                "or proposal.route=project to register a requested draft. Use ceo_agent_projects to find existing projects."
+            )
         raise ValueError("unknown V2 action")
     method, route = routes[kind][action]
     body = dict(payload)

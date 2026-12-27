@@ -1,6 +1,9 @@
 """Versioned kickoff report rendered from a validated, frozen host plan."""
 from html import escape
+from pathlib import Path
 from urllib.parse import quote
+
+from services.control_plane.host_common import fingerprint
 
 TEMPLATE = "kickoff-v2"
 
@@ -12,7 +15,7 @@ PROFILE_LABELS = {
 
 
 def snapshot(project, plan):
-    return {
+    report = {
         "template": TEMPLATE,
         "title": project["title"], "goal": project["goal"],
         "constraints": project.get("constraints", []),
@@ -20,6 +23,18 @@ def snapshot(project, plan):
         "nodes": [n.model_dump(mode="json") for n in plan.nodes],
         "tasks": [t.model_dump(mode="json", include={"key", "title", "description", "node", "dependencies"}) for t in plan.tasks],
     }
+    if plan.root_capability_id is not None:
+        # Identify even two different workspaces of the same name without
+        # carrying a private absolute path or a raw session ID in the report.
+        workspace = plan.dispatch_workspace
+        report["native_scope"] = {
+            "binding": fingerprint([plan.root_capability_id, workspace]),
+            "folder": (Path(workspace).name or "工作区根目录") if workspace else None,
+        }
+        for item, task in zip(report["tasks"], plan.tasks, strict=True):
+            item["scope"] = (task.charter.model_dump(mode="json", include={"read", "write", "network", "tools"})
+                             if task.charter else {"read": [], "write": [], "network": "deny", "tools": None})
+    return report
 
 
 def report_url(project_id):
@@ -64,15 +79,30 @@ def render(report, revision):
         finished.update(wave)
         remaining = [key for key in remaining if key not in finished]
 
+    def scope_label(task):
+        scope = task.get("scope")
+        if scope is None:
+            return ""
+        paths = "<p>仅处理文本，不读写工作区文件。</p>"
+        if scope["read"] or scope["write"]:
+            def paths_for(label, values):
+                entries = " ".join(f'<code dir="auto">{e(path)}</code>' for path in values)
+                return f'<p class="paths"><b>{label}</b><span>{entries or "无"}</span></p>'
+
+            paths = paths_for("可读取", scope["read"]) + paths_for("可写入", scope["write"])
+        network = "工单不允许联网" if scope["network"] == "deny" else "联网范围由宿主策略限定"
+        return paths + f"<small>{network}</small>"
+
     def task_card(key):
         t = tasks[key]
-        predecessors = "、".join(f'{p} · {tasks[p]["title"]}' for p in t["dependencies"]) or "无上游"
+        predecessors = "、".join(f'{p} · {tasks[p]["title"]}' for p in t["dependencies"])
+        order = f"等以下工作完成后开始 · {predecessors}" if predecessors else "确认开工后即可安排"
         return (f'<article><strong>{e(key)} · {e(t["title"])}</strong>'
-                f'<p>负责人：{e(nodes[t["node"]]["title"])}</p><small>等候：{e(predecessors)}</small>'
-                f'<details><summary>任务简述</summary><p>{e(t["description"])}</p></details></article>')
+                f'<p>负责人：{e(nodes[t["node"]]["title"])}</p><small>{e(order)}</small>'
+                f'{scope_label(t)}<details><summary>任务简述</summary><p>{e(t["description"])}</p></details></article>')
 
     graph = "".join(
-        f'<div class="wave"><small>{i:02d} · {"同批可并行候选" if len(wave) > 1 else "依赖层"}</small>'
+        f'<div class="wave"><small>第 {i} 步{" · 可分别安排" if len(wave) > 1 else ""}</small>'
         f'<div class="cards">{"".join(map(task_card, wave))}</div></div>'
         for i, wave in enumerate(waves, 1)
     )
@@ -80,35 +110,48 @@ def render(report, revision):
         f'{n["title"]}：{"；".join(n["acceptance"])}' for n in report["nodes"] if n["acceptance"]
     ]
     authority = '<p class="muted">报告供开工审批，不代表已批准。未列明的权限和预算不得视作授权。</p>'
+    if "native_scope" in report:
+        scope = report["native_scope"]
+        folder = (f'本机工作目录 <strong>{e(scope["folder"])}</strong>。请在宿主中核对完整路径。'
+                  if scope["folder"] else "未绑定文件目录。")
+        authority += (f'<p>{folder}每张工单的读写范围见下方任务卡。</p>'
+                      '<p>执行和复核可能消耗宿主的模型额度。请先确认岗位预算和文件范围。</p>'
+                      f'<details><summary>核对本次会话与文件夹</summary>会话与文件夹编号 {e(scope["binding"][:12])}</details>')
     authority += items(report["constraints"], "没有填写项目约束。")
     role_limits = []
     for n in report["nodes"]:
         allowed = "、".join(n["permissions"]) or "未授予"
         prohibited = "；".join(n["non_goals"]) or "未额外声明"
-        role_limits.append(f'{n["title"]}：权限 {allowed}；不在范围 {prohibited}')
+        role_limits.append(f'{n["title"]}：权限 {allowed}。不在范围 {prohibited}')
     authority += f'<details><summary>各角色的权限与范围</summary>{items(role_limits, "")}</details>'
     body = section("01", "目标与开工审批", f'<p>{e(report["goal"])}</p>{authority}')
-    body += section("02", "团队分工树", tree() + '<p class="muted">职责层级不等于运行实例数；只显示计划实际设置的岗位。</p>')
-    body += section("03", "任务依赖链与并发", graph + '<p class="muted">依赖层便于读图，不是额外屏障；能否并行还取决于授权和资源。每张卡列出真实上游。</p>')
-    body += section("04", "执行、交接与恢复验证",
-                    '<p>在批准范围内推进；上游评审通过后重算依赖。超范围、结果不明或确需人工决策时暂停核对。</p>'
-                    '<p>交接记录包含任务与尝试编号、上游版本与哈希、产物证据、检查点和下一步。恢复与去重应以实测回执为准。</p>'
+    body += section("02", "团队分工树", tree() + '<p class="muted">这里列出计划中的岗位。当前谁在工作，请查看作战室。</p>')
+    body += section("03", "哪些工作先做，哪些可以同时做", graph + '<p class="muted">每张任务卡都列出需要先完成的工作。能否同时开始，还取决于授权和资源。</p>')
+    body += section("04", "如何交接和继续工作",
+                    '<p>团队在你批准的范围内工作。上一项复核通过后，再安排依赖它的任务。遇到超出范围或需要你决定的事，先停下来核对。</p>'
+                    '<p>交接时核对所用材料、交付物和下一步。中断后先查看上次完成到哪里，避免重复提交。</p>'
                     f'<details><summary>计划内角色验收条件</summary>{items(role_checks, "尚未填写角色验收条件。")}</details>')
     body += section("05", "最终交付与本人验收",
                     items(report["deliverables"], "尚未列明交付件，开工前补齐。") +
-                    '<p>交付时区分实测、模拟和未验；独立评审不代替项目所有者签收。</p>')
+                    '<p>交付时会区分实测、模拟和未核验的结果。独立复核通过后，仍由你决定是否签收。</p>')
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{e(report['title'])} · 开工审批报告</title>
 <style>
-*{{box-sizing:border-box}}body{{margin:0;background:#f6f0df;color:#163c38;font:16px/1.6 system-ui,sans-serif}}
-main{{max-width:1100px;margin:auto;padding:clamp(16px,4vw,44px)}}h1{{font-size:clamp(28px,5vw,52px);margin:.2em 0}}
-header{{border-bottom:2px solid #c4bba2;padding-bottom:1em}}section{{margin-top:2em}}h2 small{{border:1px solid #206762;padding:0 .3em}}
-p{{margin:.35em 0}}.muted,small{{color:#455753}}summary{{cursor:pointer}}
-.tree{{list-style:none;margin:0;padding:.8rem 0 0 1rem;border-left:2px solid #206762;display:grid;gap:.6rem}}
-.tree:empty{{display:none}}.tree>li{{min-width:0;position:relative}}.tree>li::before{{content:"";position:absolute;left:-1rem;top:1.25rem;width:1rem;border-top:2px solid #206762}}
-article{{padding:.65rem .8rem;background:#e9eef1;border:1px solid #3a5578;overflow-wrap:anywhere}}article.review{{background:#eee8f0;border-color:#66506e}}article.role{{background:#e7eee3;border-color:#206762}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:.6rem}}.wave+.wave::before{{display:block;content:"↓";color:#206762}}footer{{margin-top:2em;padding-top:1em;border-top:2px solid #c4bba2;overflow-wrap:anywhere}}
+*{{box-sizing:border-box}}body{{margin:0;background:#f1ecdb;color:#141412;font:16px/1.6 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}}
+main{{max-width:1100px;margin:auto;padding:clamp(16px,4vw,44px);overflow-wrap:anywhere}}h1{{font-size:clamp(28px,4vw,46px);line-height:1.3;margin:.28em 0}}
+header{{border-bottom:3px solid;padding-bottom:1em}}header strong{{font:700 14px/1.6 Arial,sans-serif;color:#1747b0}}
+header strong::before{{content:"";display:inline-block;width:.8em;height:.8em;margin-right:.55em;background:#d93421}}
+section{{margin-top:2em}}h2{{font-size:clamp(18px,3vw,23px);margin-bottom:.55em}}h2 small{{background:#ffc928;color:#141412;padding:.14em .38em;font:700 16px/1.4 Consolas,monospace}}
+p{{margin:.35rem 0}}.muted,small{{color:#45433c}}summary{{cursor:pointer;color:#1747b0;padding:.35em 0;font-weight:600}}
+summary:focus-visible{{outline:3px solid #1747b0;outline-offset:2px}}summary:hover{{text-decoration:underline}}
+.tree{{list-style:none;margin:0;padding:.8rem 0 0 1rem;border-left:2px solid #141412;display:grid;gap:.6rem}}
+.tree:empty{{display:none}}.tree>li{{min-width:0;position:relative}}.tree>li::before{{content:"";position:absolute;left:-1rem;top:1.25rem;width:1rem;border-top:2px solid #141412}}
+article{{padding:.75rem 1rem;background:#fbf7eb;border:1px solid #817c6e;border-top:3px solid #141412;min-width:0}}
+article.review{{border-top-color:#d93421}}article.role{{border-top-color:#1747b0}}
+.paths{{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.5rem}}.paths span{{display:flex;flex-wrap:wrap;gap:.35rem}}.paths code{{white-space:pre-wrap;max-width:100%;border:1px solid #cdc6b4;padding:0 .35em;background:#f1ecdb}}
+.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:.6rem}}.wave+.wave::before{{display:block;content:"↓";color:#1747b0}}footer{{margin-top:2em;padding-top:1em;border-top:2px solid #141412}}
+@media(max-width:540px){{.tree .tree{{padding-left:.6rem}}.tree .tree>li::before{{width:.6rem;left:-.6rem}}article{{padding:.65rem}}}}
 </style></head><body><main>
-<header><strong>CEO AGENT / PREFLIGHT · {e(report['template'])}</strong><h1>{e(report['title'])} × 开工审批报告</h1><p>先确认计划，再执行；交付后由你签收。</p></header>
-{body}<footer><small>报告版本指纹：{e(revision)}<br>按规划时的快照生成，不是执行记录或授权凭证。</small></footer>
+<header><strong>CEO Agent Kernel　/　开工审批报告</strong><h1>{e(report['title'])}</h1><p>请先核对分工、预算和执行范围。成果交付后由你签收。</p></header>
+{body}<footer><details><summary>查看报告版本</summary><small>{e(report["template"])} · {e(revision)}</small></details><small>报告保存了规划时的内容。执行和批准状态请查项目记录。</small></footer>
 </main></body></html>"""

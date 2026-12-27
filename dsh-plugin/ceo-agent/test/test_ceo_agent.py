@@ -89,6 +89,18 @@ class CeoAgentPluginTest(unittest.TestCase):
             call('PATCH', '/api/v2/coordinator/schedules/s', {'status': 'PAUSED'}),
         ])
 
+    def test_unknown_coordinator_action_explains_supported_local_workflow_without_request(self):
+        with patch.object(ceo_agent, "request") as request:
+            with self.assertRaisesRegex(ValueError, r"session.*threads.*thread-read.*send.*respond.*direct_answer"):
+                ceo_agent.v2_request("coordinator", "unrecognized-action", {})
+        request.assert_not_called()
+
+    def test_unknown_host_action_keeps_its_existing_error(self):
+        with patch.object(ceo_agent, "request") as request:
+            with self.assertRaisesRegex(ValueError, "^unknown V2 action$"):
+                ceo_agent.v2_request("host", "unrecognized-action", {})
+        request.assert_not_called()
+
     def test_feedback_is_local_redacted_and_unreviewed(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict("os.environ", {"CEO_AGENT_PLUGIN_SOURCE": "codex-plugin"}):

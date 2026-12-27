@@ -46,8 +46,29 @@ test('default and installed profiles expose V2 without V1 mutation tools', () =>
     assert.match(guide, /files.*dispatch_workspace.*charter.*read.*write/)
     assert.match(guide, /independent_reviewer.*不单独派任务/)
     assert.match(guide, /目标文件的父目录.*已存在.*不扩大权限/)
+      assert.match(guide, /先.*分工.*读写范围.*模型额度.*明确批准.*才.*plan \{project_id/)
+      assert.match(guide, /仅.*规划.*不得.*plan.*冻结/)
+    assert.match(guide, /plan.*project_id.*nodes.*tasks.*profile.*mission.*reason.*dependencies/)
+    assert.match(guide, /kickoff-report.*project_id.*模型额度.*确认.*dispatch-next/)
+      assert.match(guide, /kickoff-report.*revision.*不一致.*停止.*dispatch-next/)
     assert.match(guide, /仅适用于普通手动会话。declare：.*identity: \{harness, provider_session_id, agent_id\}/)
   }
+})
+
+test('coordinator schema exposes the native conversation and draft project path', () => {
+  const tool = registry().find(item => item.name === 'ceo_agent_coordinator')
+  const { action, payload } = tool.parameters.properties
+  for (const name of ['status', 'session', 'threads', 'thread', 'thread-read', 'send', 'respond']) {
+    assert.ok(action.description.includes(name), `Missing coordinator action ${name}`)
+  }
+  assert.match(payload.description, /session \{harness, provider_session_id\}/)
+  assert.match(payload.description, /thread-read \{thread_id\}/)
+  assert.match(payload.description, /send \{session_id, thread_id, content, dedupe_key\}/)
+  assert.match(payload.description, /respond \{message_id, session_id, content, dedupe_key, proposal\}/)
+  assert.match(payload.description, /ceo_agent_projects.*复用/)
+  assert.match(payload.description, /direct_answer.*空对象/)
+  assert.match(payload.description, /project.*title.*goal.*草稿.*ceo_agent_host/)
+  assert.match(payload.description, /UNCONFIGURED.*已保存/)
 })
 
 test('boolean legacy opt-in exposes the old tools alongside V2', () => {
