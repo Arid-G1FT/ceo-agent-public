@@ -149,6 +149,21 @@ it.each(['evidence changed','original unavailable','scope mismatch','revoked','o
     expect(view.events.some(e=>e.motion==='deliver')).toBe(false);
   });
 
+it('keeps a verified completion when the original receiver left the current iteration', () => {
+  const file=boardFile('DONE'), draft=file.draft!, board=draft.board!;
+  board.roles={replacement:'现任负责人'};
+  expect(projectDisplay(file).counts?.accepted).toBe(0);
+  draft.iteration={id:'next',workspace:'rounds/next',sources:{},branches:[],designs:{},history:[]};
+  board.receipt_trail!.iteration_id='next';
+  expect(projectDisplay(file).counts?.accepted).toBe(1);
+  file.tasks[0].verifiedAcceptance=false;
+  expect(projectDisplay(file).counts?.accepted).toBe(0);
+  const active=boardFile('RUNNING');
+  active.draft!.iteration=draft.iteration;
+  active.draft!.board!.roles=board.roles;
+  expect(projectDisplay(active).counts?.active).toBe(0);
+});
+
 it('never infers formal start without a verified board; expired and mismatched claims stay nonactive',()=>{
   const file=claimedFile('2026-12-22T12:00:00Z');
   expect(projectDisplay(file).tasks[0].status).toBe('已接单，开工待确认');

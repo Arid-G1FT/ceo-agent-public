@@ -319,7 +319,10 @@ export function projectDisplay(file: FileData): DisplaySnapshot {
     const boardMatches=!!row&&!!t.order&&!!row.attempt_id&&!!row.receiver
       && board?.project_status===file.project.status&&file.draft?.project_id===file.project.project_id
       && row.attempt_id===t.currentRun?.attempt_id&&row.attempt_id===t.order.attempt_id
-      && row.receiver===t.order.receiver&&row.phase===t.order.phase&&Object.hasOwn(board.roles,row.receiver);
+      && row.receiver===t.order.receiver&&row.phase===t.order.phase
+      // Like readFile, retain completed work by a replaced receiver in this iteration.
+      && (Object.hasOwn(board.roles,row.receiver) ||
+        (!!file.draft?.iteration && row.phase==='DONE' && t.verifiedAcceptance));
     const formalPhase:WorkPhase|undefined=boardMatches&&(row.phase==='CLAIMED'||row.phase==='RUNNING')
       ?row.phase:undefined;
     const active = liveProject && stage.tone === 'taken' && !!claim
