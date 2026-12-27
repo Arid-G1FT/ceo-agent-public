@@ -796,6 +796,42 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
   const historical = revision && revision.latest !== selected;
   const selectedOrder = selected && orderFor(selected);
   const selectedTitle = selectedOrder?.title;
+  type DownloadState = 'pending' | 'changed' | 'missing' | 'failed';
+  const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(() => new Map());
+  const downloadState = selected && downloads.get(selected.artifact_id);
+  const downloading = downloadState === 'pending';
+  async function downloadFile(file: Artifact) {
+    function mark(state?: DownloadState) {
+      setDownloads(previous => {
+        const next = new Map(previous);
+        if (state) next.set(file.artifact_id, state);
+        else next.delete(file.artifact_id);
+        return next;
+      });
+    }
+    mark('pending');
+    try {
+      const response = await fetch(`/api/v1/artifacts/${encodeURIComponent(file.artifact_id)}/download`, {
+        cache: 'no-store', mode: 'same-origin', redirect: 'error',
+      });
+      if (response.status !== 200 || !response.headers.get('content-disposition')?.startsWith('attachment')) {
+        mark(response.status === 409 ? 'changed' : response.status === 404 ? 'missing' : 'failed');
+        return;
+      }
+      const url = URL.createObjectURL(await response.blob());
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = file.name;
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      mark();
+    } catch {
+      mark('failed');
+    }
+  }
   const exportAudit = useMutation({
     mutationFn: () => api<unknown>(`/api/v1/projects/${projectId}/audit/export`),
     onSuccess: (data) => {
@@ -856,9 +892,22 @@ function DeliveryPage({ projectId, focus, engineering }: { projectId: string; fo
           <div className="artifact-identity">
             <div><strong>{selectedTitle ? '工单交付文件' : tasksQuery.isFetching ? '正在核对所属工单' : '所属工单尚待核对'}</strong><p>版本 {selected.version} · 访问范围 {artifactAccess[selected.access_scope] || '待核对'}</p></div>
             <a className={historical || revision === null ? 'button secondary' : 'button primary'}
+              aria-disabled={downloading} aria-busy={downloading}
+              onClick={event => {
+                if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                if (!downloading) void downloadFile(selected);
+              }}
               href={`/api/v1/artifacts/${encodeURIComponent(selected.artifact_id)}/download`} download>
-              {historical ? '下载历史版本' : revision === null ? '下载所选版本' : '下载交付物'}<span aria-hidden="true">↓</span></a>
+              {downloading ? '正在核对文件…' : historical ? '下载历史版本' : revision === null ? '下载所选版本' : '下载交付物'}<span aria-hidden="true">↓</span></a>
           </div>
+          {downloadState && !downloading && <p className="inline-alert error" role="alert">
+            {downloadState === 'changed'
+              ? '这份原件与提交时不一致，已停止下载。请联系负责人恢复原件，或提交新版本重新复核。'
+              : downloadState === 'missing'
+                ? '找不到这份原件。请确认版本，或联系负责人恢复文件。'
+                : '未能下载这份文件。请检查本地服务和文件状态后重试。'}
+          </p>}
           <section className="record-review" aria-label="核对结果">
             <h3>核对结果</h3>
             <p>{selected.evidence_ids?.length ? `这份文件有 ${selected.evidence_ids.length} 条校验记录。` : '这份文件暂未关联校验记录。'}</p>

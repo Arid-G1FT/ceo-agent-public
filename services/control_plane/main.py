@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
 from adapters.executors.fake.provider import execute as execute_fake
@@ -889,7 +889,17 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
     @application.get("/api/v1/artifacts/{artifact_id}/download")
     def download_artifact(artifact_id: str):
         artifact = get("artifacts", artifact_id)
-        return FileResponse(artifact["storage_path"], media_type=artifact["content_type"], filename=artifact["name"])
+        download = FileResponse(artifact["storage_path"], media_type=artifact["content_type"], filename=artifact["name"])
+        if "host_identity" not in artifact:
+            return download
+        attempt = get("attempts", artifact["attempt_id"])
+        task = get("tasks", attempt["task_id"])
+        # A host submission is at most 200,000 UTF-8 characters. Send the verified
+        # snapshot itself, including when previewing an unreviewed or historic item.
+        data = governance.host_artifact_bytes(artifact, attempt, task, max_bytes=800_000)
+        return Response(data, media_type=download.media_type, headers={
+            "Content-Disposition": download.headers["content-disposition"], "Cache-Control": "no-store",
+        })
 
     @application.get("/api/v1/projects/{project_id}/artifacts")
     def list_artifacts(project_id: str):
