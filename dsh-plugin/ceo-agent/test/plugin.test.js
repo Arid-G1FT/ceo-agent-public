@@ -88,6 +88,8 @@ test('ordinary kickoff links the request and carries task facts without copying 
   assert.match(host, /kickoff-report.*任务.*条件/u)
   assert.match(host, /纯文字.*declare-text-root.*\{\}.*capability_id/u)
   assert.match(host, /纯文字.*省略.*dispatch_workspace/u)
+  assert.match(host, /同一.*根.*模型.*仅.*text.*复用.*回执/u)
+  assert.match(host, /409.*保留.*草稿.*不.*重试/u)
   assert.match(host, /用户.*职责.*不用.*字段名/u)
 })
 
