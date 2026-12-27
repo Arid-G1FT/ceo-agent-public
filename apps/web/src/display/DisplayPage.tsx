@@ -198,7 +198,7 @@ export default function DisplayPage(){
     </header>
     <output className={'ceo-display-source '+snapshot.state} role={snapshot.state==='denied'||snapshot.state==='stale'?'alert':'status'}>{status}</output>
     <iframe id="warroom-visual" key={JSON.stringify([id,snapshot.state==='denied'])} ref={frame} title="项目作战室画布"
-      srcDoc={frameHtml()} sandbox="allow-scripts" onLoad={()=>{sendMotion();send();}} className={'ceo-display-frame'+(snapshot.agents.length<=5?' compact':'')}/>
+      srcDoc={frameHtml()} sandbox="allow-scripts" onLoad={()=>{sendMotion();send();}} className={'ceo-display-frame'+(snapshot.agents.length<=7?' compact':'')}/>
     <footer className="ceo-display-footer">赛博老爸 / Cyber Daddy · MIT v2.0.0　作战室只用于查看项目记录。暂停动画不影响项目运行。</footer>
     {snapshot.state==='fresh'&&<details className="ceo-display-accessible" open={showList} onToggle={ev=>setShowList(ev.currentTarget.open)}><summary>查看记录列表 · {snapshot.agents.length} 位成员，{snapshot.tasks.length} 件工单</summary>
       <div><h2>项目成员</h2>{snapshot.agents.map(x=><button key={x.id} onClick={()=>{setDetail({kind:'agent',id:x.id});setDetailOpen(true);}}>{x.title} · {x.status} · {x.tasks.length} 件工单</button>)}</div>

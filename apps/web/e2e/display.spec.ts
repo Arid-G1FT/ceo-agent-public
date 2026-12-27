@@ -7,7 +7,7 @@ const projects = [
   {project_id:'p1',title:'Verified Project',status:'ACTIVE',goal:'test'},
   {project_id:'p2',title:'Empty Project',status:'DRAFT',goal:'test'}
 ];
-const rosterFixtures = [3, 12, 25].map(size => {
+const rosterFixtures = [3, 12, 25, 1, 5, 6, 7, 8, 11, 13, 14, 15].map(size => {
   const id = `roster-${size}`;
   return {
     project: {project_id:id,title:`Roster of ${size}`,status:'ACTIVE',goal:'test'},
@@ -83,7 +83,8 @@ test('the paper-white SPIDER shows safe project records and usable controls',asy
   const receiptAnimation=spider.locator('#board[data-motion]');
   await expect(receiptAnimation).toHaveCount(0);
   const stats=spider.locator('#rvStats > div');
-  const active=stats.filter({hasText:'已接手'}).locator('b');
+  const active=stats.filter({hasText:'当前接单'}).locator('b');
+  await expect(spider.locator('#rules')).toContainText('当前接单');
   await expect(stats.filter({hasText:'工单'}).locator('b')).toHaveText('1');
   await expect(active).toHaveText('1');
   await expect(spider.locator('#outBig')).toHaveText('0');
@@ -285,7 +286,8 @@ test('Spider seats match Kernel responsibilities across a 25-person roster, smal
 
   await picker.selectOption('roster-3');
   await assertSeats(small,[[1196,204],[564,344],[708,344]]);
-  await expect(spider.locator('.ceo-seat-page')).toHaveText('3 人 · 第 1 / 1 页');
+  await expect(spider.locator('.ceo-seat-total')).toHaveText('3 位成员');
+  await expect(spider.locator('#cards')).not.toContainText('第 1 / 1 页');
   await expect(next).toHaveCount(0);
   await cards.first().press('Enter');
   await expect(dialog.getByRole('heading',{level:1})).toHaveText(small[0].title);
@@ -293,7 +295,8 @@ test('Spider seats match Kernel responsibilities across a 25-person roster, smal
 
   await picker.selectOption('roster-12');
   await assertSeats(full,twoRows);
-  await expect(spider.locator('.ceo-seat-page')).toHaveText('12 人 · 第 1 / 1 页');
+  await expect(spider.locator('.ceo-seat-total')).toHaveText('12 位成员');
+  await expect(spider.locator('#cards')).not.toContainText('第 1 / 1 页');
   await expect(next).toHaveCount(0);
 
   await picker.selectOption('roster-25');
@@ -303,12 +306,49 @@ test('Spider seats match Kernel responsibilities across a 25-person roster, smal
   await expect(spider.locator('#cards')).toContainText('项目还没有登记成员');
   await expect(cards).toHaveCount(0);
   await expect(spider.locator('#cards [data-seat]')).toHaveCount(0);
-  await expect(spider.locator('.ceo-seat-page')).toHaveCount(0);
+  await expect(spider.locator('.ceo-seat-total')).toHaveCount(0);
   await expect(next).toHaveCount(0);
   await expect(canvas).toBeVisible();
   expect(await stageHits(twoRows)).toEqual(twoRows.map(()=>({seats:[],tip:null})));
   await expect(spider.locator('#tip')).not.toBeVisible();
   await expect(dialog).not.toBeVisible();
+  expect(m.writes).toEqual([]);expect(m.outsides).toEqual([]);
+});
+
+test('the team determines card rows and paging never changes the size of the workroom',async({page})=>{
+  const m=await fixture(page,rosterFixtures);
+  await page.goto('/workspace/display?project=roster-6');
+  const spider=page.frameLocator('iframe').locator('#host-spider');
+  const frame=page.locator('#warroom-visual');
+  const board=spider.locator('#board');
+  const picker=page.getByLabel('大屏项目');
+  const cards=spider.locator('#cards [data-seat]');
+  const next=spider.getByRole('button',{name:/下一页/});
+  for(const size of [6,1,5,7,8,11,12,13,14,15,25]){
+    if(size!==6)await picker.selectOption('roster-'+size);
+    await expect(cards.first().locator('.nm b')).toHaveText('Team '+size+' · 1');
+    await expect(cards).toHaveCount(Math.min(12,size));
+    const compact=size<=7;
+    expect(await board.evaluate(el=>el.classList.contains('compact'))).toBe(compact);
+    expect(await frame.evaluate(el=>el.classList.contains('compact'))).toBe(compact);
+    expect(await cards.evaluateAll(items=>new Set(items.map(c=>c.getBoundingClientRect().top)).size))
+      .toBe(compact?1:2);
+    await expect(spider.locator('#cards .ceo-crawler')).toHaveCount(1);
+    if(size<=12){
+      await expect(spider.locator('.ceo-seat-total')).toHaveText(size+' 位成员');
+      await expect(next).toHaveCount(0);
+    }else{
+      const height=await board.evaluate(el=>el.clientHeight);
+      const pages=Math.ceil(size/12);
+      for(let i=2;i<=pages;i++){
+        await next.press('Enter');
+        await expect(next).toBeFocused();
+        await expect(next).toHaveAccessibleName(size+' 人 · 第 '+i+' / '+pages+' 页，下一页');
+        await expect(cards).toHaveCount(Math.min(12,size-(i-1)*12));
+        expect(await board.evaluate(el=>el.clientHeight)).toBe(height);
+      }
+    }
+  }
   expect(m.writes).toEqual([]);expect(m.outsides).toEqual([]);
 });
 
