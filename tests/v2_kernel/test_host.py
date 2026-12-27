@@ -85,6 +85,33 @@ def test_host_close_loop_idempotency_hashes_and_independent_review(client):
     assert checked.json()["review_note"] == "未经人工抽验"
 
 
+def test_submission_requires_evidence_for_each_artifact_before_closing_attempt(client):
+    _, task, order = setup_work(client)
+    body = result(order)
+    body["artifacts"].append({"name": "index.txt", "content": "简报.md"})
+    body["evidence"].append({"artifact_index": 0, "statement": "第一份文件说明了抽验状态"})
+    url = "/api/v2/host/results"
+    rejected = client.post(url, json=body)
+    assert rejected.status_code == 422
+    assert "each artifact" in rejected.json()["detail"]
+    assert "artifact_index 1" in rejected.json()["detail"]
+    assert not Store().list("host_results")
+    assert not Store().list("artifacts")
+
+    body["evidence"].append({"artifact_index": 1, "statement": "索引列出第一份文件名"})
+    submitted = client.post(url, json=body)
+    assert submitted.status_code == 201, submitted.text
+    saved = submitted.json()
+    assert len(saved["artifact_ids"]) == 2
+    assert client.post(url, json=body).json() == saved
+    capability(client, "reviewer")
+    review = {"identity": identity("reviewer"), "evidence_refs": saved["evidence_ids"],
+              "conclusion": "PASSED", "trace_id": "checked", "idempotency_key": "checked"}
+    checked = client.post(f"/api/v2/host/attempts/{order['attempt_id']}/review", json=review)
+    assert checked.status_code == 201, checked.text
+    assert Store().get("tasks", task["task_id"])["status"] == "DONE"
+
+
 def test_native_v2_declare_and_review_payload_shapes(client):
     _, task, order = setup_work(client)
     declaration = Store().list("host_capabilities")[0]["declaration"]

@@ -547,8 +547,8 @@ def submit_result(body: ExecutionResult):
         raise HTTPException(422, "evidence artifact index out of range")
     if body.status == "SUBMITTED" and (not body.artifacts or not body.evidence):
         raise HTTPException(422, "submitted result requires artifacts and evidence")
-    if any(a.supersedes for a in body.artifacts) and (body.status != "SUBMITTED" or
-            {e.artifact_index for e in body.evidence} != set(range(len(body.artifacts)))):
+    missing = set(range(len(body.artifacts))) - {item.artifact_index for item in body.evidence}
+    if any(a.supersedes for a in body.artifacts) and (body.status != "SUBMITTED" or missing):
         raise HTTPException(422, "a revision requires a submitted result with complete evidence")
     db = Store()
     key = f"{body.attempt_id}:{body.idempotency_key}"
@@ -560,6 +560,9 @@ def submit_result(body: ExecutionResult):
             if previous[0]["fingerprint"] != fingerprint(data):
                 raise HTTPException(409, "result idempotency conflict")
             return previous[0]["response"]
+        # A reviewer cannot accept a missing link. Leave the original lease open for correction.
+        if body.status == "SUBMITTED" and missing:
+            raise HTTPException(422, f"each artifact requires evidence. Missing evidence for artifact_index {min(missing)}")
         case = planning.case_for(db, get(db, "tasks", attempt["task_id"])["project_id"])
         if case and "engineering" in case and body.status == "SUBMITTED":
             from .workbench_roles import require_channel
