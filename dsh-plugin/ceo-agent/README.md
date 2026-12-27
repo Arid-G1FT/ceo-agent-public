@@ -12,7 +12,9 @@ V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` �
 
 1. 复用当前真实会话映射和线程。首次映射时由 `ceo_agent_host` 的 `identity` 取得身份，再用 `session {harness, provider_session_id}`。`threads {session_id}` 列出现有线程，`thread-read {thread_id}` 读取对话。需要新线程时才用 `thread {session_id, title?}`。需要恢复用户偏好或记忆时，可使用 `profile` 和 `memories`。
 2. `send {session_id, thread_id, content, dedupe_key}` 保存用户原话和换行。收到 `SAVED_AWAITING_REPLY` 表示本机已保存这条消息，仍需当前宿主回复。保留回执中的 `message_id`，无需重发。底层 API 状态为 `UNCONFIGURED`。需要核对原话时用 `thread-read`。使用 `respond {message_id, session_id, content, dedupe_key, proposal}` 记录回复，`proposal` 包含 `route`、`reason`、`payload`。同一请求重试沿用原 `dedupe_key`。不同消息分别用不同的键。
-3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。原需求仍待回复时，登记项目要用原需求的 `message_id`，不要改用后来同意开工那句话的编号。如果原消息已经回复过，不能再次回复它。遇到新消息明确要求按之前的条件建项目，核对原要求，再回复这条新消息。指代不清时先问清楚。项目目标和限制要留住影响交付的业务条件。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
+3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。原需求仍待回复时，登记项目要用原需求的 `message_id`，不要改用后来同意开工那句话的编号。如果原消息已经回复过，不能再次回复它。遇到新消息明确要求按之前的条件建项目，核对原要求，再回复这条新消息。指代不清时先问清楚。项目目标要留住影响交付的业务条件。所有执行者领取任务都能看到 `constraints`，这里只写共享约束。特定岗位所需的材料放进对应任务描述。交付清单只列用户要的成果，团队内部的核对步骤另记。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
+
+**一次确认如何开工。** 先展示分工和权限。用户仅同意原方案时，确认记录留在宿主对话。只为原需求调用一次 `send`，已保存就复用回执，用对应的 `message_id` 登记草稿。不要再为一句“同意”创建另一条待办。如果用户同时修改了条件，需核对并确认变化后的范围。
 
 **确认每位执行者能看到什么。** 子任务不会自动收到原聊天。把各自需要的事实、适用条件和交付要求放进相应任务的 `description`，不要转发整段对话或无关材料。派发前按同一版开工报告逐项核对。如果用户要求两份不同受众的文稿，请分别写明哪些内容只能出现在内部稿。
 
@@ -20,7 +22,7 @@ V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` �
 
 可选本地 L1 诊断：机主通过 DSH 的插件配置设置 `nativeObservations: true` 后，从新建原生会话调用 `ceo_agent_host` 的 `action=l1-native-events,payload={}`。仅观察当前存活 Session 对象的连续提交事件，返回同一会话上一个已结束轮次的事件配对计数（包括失败或未派发的调用，并非实际执行次数）。仅复用宿主公开 `@deepseek-ai/dsh-token-meter/client` 的 `deriveTurnTokenUsage`，将必要的生命周期和用量字段交给其计算，缺少导出、重试不完整、事件矛盾或用量未知时不估算。计量是本机未认证观察；不保存原文、提供方名、模型名或上传历史。未知、断序、未观察到创建、错误来源或当前工具回调无法配对时返回 `UNAVAILABLE`。原生事件并非真实提供方或持久化证明，统计不能用于计费、派工、领取、提交、复核；没有可信席位，正式写入回执明确不可用。旧插件运行和审批链路保持不变。
 
-当前会话和各 Worker 的模型由 DSH 决定，Kernel 不选模型。`identity` 只观测原生 Agent 身份，不证明实际模型；有 DSH 运行回执才可确认，若不可得则标未验证。
+`ceo_agent_status` 的 `provider` 仅反映旧版 Kimi Code CLI 的账本。请在 DSH 中核对当前模型额度和费用。当前会话和各 Worker 的模型由 DSH 决定，Kernel 不选模型。`identity` 只观测原生 Agent 身份，不证明实际模型；有 DSH 运行回执才可确认，若不可得则标未验证。
 
 合同见工程 `docs/v2-contracts.md` 和 `packages/contracts/v2.py`。Codex插件Skill的V2流程同样适用于DSH，但填写实际harness=dsh及原生session/agent回执；不可编造、不可用Codex模型替代DSH产物。权限PARTIAL/NATIVE_UNGOVERNED；用量不可得UNAVAILABLE。本机消息接口在 `503 UNCONFIGURED` 中给出匹配的线程与消息编号时，DSH 才将其显示为已保存、待回复。其他错误仍按原样报告。当前宿主负责 `respond`，不自动改用独立 Kimi。
 
