@@ -99,6 +99,8 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.match(workerGuide,/SUBMITTED.*BLOCKED.*FAILED.*CANCELLED/)
     assert.match(workerGuide,/artifacts.*name.*content.*evidence.*artifact_index.*statement/)
     assert.match(workerGuide,/zero-based/)
+    assert.match(workerGuide,/SUBMITTED requires.*nonempty.*at least one evidence entry per artifact/)
+    assert.match(workerGuide,/plain filename/)
     assert.match(workerGuide,/omit cleanup_status.*UNAVAILABLE.*PENDING.*CLEANED.*evidence/i)
     assert.doesNotMatch(workerGuide,/PASSED/)
     assert.equal((await run(child,'declare',{})).isError,false)
