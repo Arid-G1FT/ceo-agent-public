@@ -251,6 +251,24 @@ def test_ordinary_revision_read_and_review_follow_authorized_seat(client,tmp_pat
         assert current["latest_delivery"]=={"attempt_id":order["attempt_id"],"status":"SUBMITTED","artifact_ids":[artifact]}
 
 
+def test_ordinary_revision_read_snapshot_preserves_command_lock(tmp_path,monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    db=Store(tmp_path/"snapshot.db")
+    with db.transaction(read_snapshot=True):
+        assert db._local.db.in_transaction
+    assert db._local.db is None
+    wire=Mock(in_transaction=False)
+    monkeypatch.setattr(db,"backend","postgres")
+    monkeypatch.setattr(db,"connect",lambda:nullcontext(wire))
+    with db.transaction(read_snapshot=True):
+        wire.execute.assert_called_once_with("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    assert db._local.db is None
+    wire.reset_mock()
+    with db.transaction():
+        wire.execute.assert_called_once_with("BEGIN IMMEDIATE")
+
+
 def test_scope_drift_before_submission_cannot_write_and_replay_afterwards_is_read_only(client,tmp_path):
     root=declare(client,"root")
     for complete in (False,True):

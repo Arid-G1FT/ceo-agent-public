@@ -461,10 +461,8 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
         if not with_delivery:
             return db.list("tasks", "project_id", project_id)
         # A pending submission and a failed attempt with no output can both be
-        # UNVERIFIED. Read their delivery pointers in one local read snapshot.
-        with db.transaction():
-            if not db._local.db.in_transaction:
-                db._local.db.execute("BEGIN")
+        # UNVERIFIED. Read their delivery pointers in one consistent snapshot.
+        with db.transaction(read_snapshot=True):
             tasks = db.list("tasks", "project_id", project_id)
             for task in tasks:
                 if task["status"] not in ("DONE", "UNVERIFIED") or not task.get("attempt_ids"):

@@ -84,12 +84,18 @@ class Store:
             db.close()
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, read_snapshot=False):
         if getattr(self._local, "db", None) is not None:
             yield self
             return
         with self.connect() as db:
-            if self.backend == "postgres":
+            if read_snapshot:
+                # Keep related reads consistent without taking the command writer lock.
+                if self.backend == "postgres":
+                    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                elif not db.in_transaction:
+                    db.execute("BEGIN")
+            elif self.backend == "postgres":
                 # Acquire the command lock before reads that determine later writes.
                 db.execute("BEGIN IMMEDIATE")
             self._local.db = db
