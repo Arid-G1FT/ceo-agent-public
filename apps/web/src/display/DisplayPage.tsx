@@ -6,7 +6,7 @@ import { emptyDisplay, projectDisplay, type DisplaySnapshot } from './snapshot';
 import vendor from './cyberdaddy-v2.html?raw';
 import scriptUrl from './cyberdaddy-v2.js?url';
 import './display.css';
-import { available, href, token } from '../directory/model';
+import { assetProof, available, href, token } from '../directory/model';
 import { destination, managerDestination, WarroomBrand, WarroomNavigation } from './WarroomShell';
 
 type Detail = { kind: 'task' | 'agent' | 'event'; id: string };
@@ -17,6 +17,24 @@ const frameHtml = () => {
   const url=new URL(scriptUrl,window.location.origin).href;
   return vendor.replace('CEO_SCRIPT_URL',url).replace('CEO_SCRIPT_POLICY',url);
 };
+
+// An accepted order can have no file or several. Never pick a file by list order.
+function singleDelivery(file:FileData, taskId:string) {
+  const {project, tasks, artifacts, draft}=file;
+  const run=tasks.find(row=>row.task_id===taskId&&!row.archived)?.currentRun;
+  if(!run?.attempt_id||run.task_id!==taskId||!Array.isArray(run.artifact_ids)||run.artifact_ids.length!==1)return;
+  const id=run.artifact_ids[0];
+  if(typeof id!=='string'||!/^[-\w]+$/.test(id))return;
+  const matches=artifacts.filter(a=>a?.artifact_id===id);
+  if(matches.length!==1||matches[0].attempt_id!==run.attempt_id||
+    (matches[0].project_id!==undefined&&matches[0].project_id!==project.project_id))return;
+  if(project.engineering||draft){
+    if(!draft||draft.project_id!==project.project_id)return;
+    const proof=assetProof(draft,id,run.attempt_id);
+    if(!proof?.reviewed||proof.task!==taskId)return;
+  }
+  return href(project.project_id,'asset',id,draft?token(draft):'');
+}
 
 export default function DisplayPage(){
   const [params,setParams] = useSearchParams();
@@ -158,8 +176,15 @@ export default function DisplayPage(){
   }
   const a=detail?.kind==='agent'?snapshot.agents.find(x=>x.id===detail.id):undefined;
   const t=detail?.kind==='task'?snapshot.tasks.find(x=>x.id===detail.id):undefined;
+  const owners=t?.node?snapshot.agents.filter(x=>x.id===t.node):[];
+  const owner=owners.length===1?owners[0]:undefined;
+  const ownerName=owner&&owner.title!==owner.id&&!owner.title.startsWith('身份 …')?owner.title:undefined;
   const e=detail?.kind==='event'?snapshot.events.find(x=>x.id===detail.id):undefined;
   const base=id?'?project='+encodeURIComponent(id):'';
+  const delivery=t?.accepted&&file.data?.project.project_id===id?singleDelivery(file.data,t.id):undefined;
+  const deliveryLink=<NavLink to={delivery||'/delivery'+base}>
+    {delivery?'查看这份交付':t?.accepted?'查看项目全部交付':'交付成果与证据'}
+  </NavLink>;
   // Use the original directory's current-round focus verifier when an exact active
   // engineering order can be opened. Closed/archived tasks stay evidence only.
   const draft=snapshot.state==='fresh'?file.data?.draft:undefined;
@@ -225,9 +250,12 @@ export default function DisplayPage(){
         </section>}
       </>}
       {t&&<>
-        <section className="display-record-section"><h2>工单进展</h2><p>{t.status}</p></section>
-        <section className="display-record-section"><h2>验收情况</h2><p>{t.review||'暂无已核实的验收结果'}</p></section>
-        <section className="display-record-section"><h2>{t.accepted?'验收结果':t.active?'当前进展':'卡在哪一步'}</h2><p>{t.checkpoint}</p></section>
+        <section className="display-record-section"><h2>谁负责</h2><p>{ownerName||'负责成员待确认'}</p></section>
+        <section className="display-record-section"><h2>工单进展</h2>
+          <p>{t.status}</p>
+          {!t.accepted&&<p>{t.checkpoint}</p>}
+          {!t.accepted&&t.review!==t.status&&<p className="muted">{t.review||'暂无已核实的验收结果'}</p>}
+        </section>
       </>}
       {e&&<section className="display-record-section"><h2>发生了什么</h2>
         {e.title!==e.type&&<p>{e.title}</p>}
@@ -241,11 +269,12 @@ export default function DisplayPage(){
         {!snapshot.events.length&&<p>项目暂时没有动态</p>}</>}
       <h2 className="display-record-next">接下来可以查看</h2>
       <div className="warroom-detail-actions">
+        {t?.accepted&&deliveryLink}
         <NavLink to={taskLink}>{t?'打开完整工单':'打开项目和工单'}</NavLink>
         <NavLink to={'/decisions'+base}>待我决定</NavLink>
         {managerLink?<NavLink to={managerLink}>本项目负责人对话</NavLink>:
           <span className="muted">负责人对话入口待确认。 <NavLink to={'/briefing'+base}>查看项目联络</NavLink></span>}
-        <NavLink to={'/delivery'+base}>交付成果与证据</NavLink>
+        {!t?.accepted&&deliveryLink}
       </div>
       {detailOpen&&(agentProfile||t||e)&&<details className="display-record-technical" key={`${detail?.kind}:${detail?.id}`}>
         <summary>技术详情</summary>

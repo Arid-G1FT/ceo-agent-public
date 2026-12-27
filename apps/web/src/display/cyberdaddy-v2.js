@@ -1811,7 +1811,7 @@ if (CEO_LIVE) {
     ceoTxt(verdictEl.children[1],'');
     reviewed.slice(0,3).forEach(t=>{
       const row=ceoEl('tr');
-      for(const value of [t.title,t.review,t.status])row.append(ceoEl('td',value));
+      for(const value of [t.title,t.review,t.status===t.review?'查看工单':t.status])row.append(ceoEl('td',value));
       ceoClick(row,'task',t.id);rtabEl.append(row);
     });
     chkEl.append(ceoEl('li',lastReview?lastReview.type:reviewed.length?'点选工单查看复核情况':'暂时没有可查看的复核结果'));

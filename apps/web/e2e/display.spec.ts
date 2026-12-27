@@ -163,6 +163,9 @@ test('the paper-white SPIDER shows safe project records and usable controls',asy
   await expect(spider.locator('#outBig')).toHaveText('1');
   await expect(order.locator('.str')).toHaveText('Build <hello> workflow');
   await expect(order.locator('.cm')).toHaveText('· 已验收');
+  const reviewed=spider.locator('#rtab tr[role=button]');
+  await expect(reviewed).toHaveCount(1);
+  await expect(reviewed.locator('td')).toHaveText(['Build <hello> workflow','已验收','查看工单']);
   // Actual frame, no external assets or mutating calls, no synthetic traffic.
   await expect(spider.locator('#feed li[role=button]')).toHaveCount(2);
   await expect(spider.locator('#feedMeta')).toHaveText('2 条记录');
