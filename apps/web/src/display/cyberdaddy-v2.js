@@ -1686,9 +1686,9 @@ if (CEO_LIVE) {
       c.fillStyle=slot.col;c.fillRect(6+i*8.6,72-h,6,h);
       c.fillStyle=a.active?C.cyan:C.line;c.fillRect(6+i*8.6,79,6,4);
     });
-    c.fillStyle=C.mute;c.fillText('已接手工单  '+shown.filter(({a})=>a.active).length+' 人',6,103);c.restore();
+    c.fillStyle=C.mute;c.fillText('本页当前接单  '+shown.filter(({a})=>a.active).length+' 人',6,103);c.restore();
     c.font='700 9px '+MONO;
-    c.fillStyle=C.cyan;c.fillText('工单 '+co.total+'   已接手 '+co.active,1194,114);c.fillText('已验收 '+co.accepted+'   成员 '+co.nodes,1194,130);
+    c.fillStyle=C.cyan;c.fillText('工单 '+co.total+'   当前接单 '+co.active,1194,114);c.fillText('已验收 '+co.accepted+'   成员 '+co.nodes,1194,130);
     c.fillStyle=C.ink;c.fillText('最近动态',1246,311);
     CEO_DATA.events.slice(0,13).forEach((e,i)=>{
       const y=323+i*16;
@@ -1744,7 +1744,7 @@ if (CEO_LIVE) {
     drawGears(c);drawWheelMarks(c);flyLabels=[];
     if(!ceoFresh())return;
     drawShots(c,dt);
-    const co=CEO_DATA.counts,groups=[['已接手',co.active,C.cyan],['其他工单',co.waiting,C.warn],['已验收',co.accepted,C.good]];
+    const co=CEO_DATA.counts,groups=[['当前接单',co.active,C.cyan],['其他工单',co.waiting,C.warn],['已验收',co.accepted,C.good]];
     groups.forEach(([label,count,col],i)=>{
       const {x,y}=hubs[i];
       c.strokeStyle=col;c.globalAlpha=count?1:.3;c.lineWidth=count?2:1;
@@ -1804,7 +1804,7 @@ if (CEO_LIVE) {
     ceoTxt($('#rvWf'),fresh?co.accepted+' 已验收':'—');
     ceoTxt($('#rvBy'),lastReview?.time||'—');
     statsEl.replaceChildren();chkEl.replaceChildren();rtabEl.replaceChildren();
-    for(const [label,value] of [['工单',co.total],['已接手',co.active],['已验收',co.accepted],['输入用量',usage?.input],['已统计',usage?.coverage]]){
+    for(const [label,value] of [['工单',co.total],['当前接单',co.active],['已验收',co.accepted],['输入用量',usage?.input],['已统计',usage?.coverage]]){
       const row=ceoEl('div');row.append(ceoEl('span',label),ceoEl('b',fresh?(typeof value==='string'?value:ceoFmt(value)):'—'));statsEl.append(row);
     }
     ceoTxt(verdictEl.children[0],lastReview?.motion==='return'?'最近复核已退回':reviewed.length?'有复核记录':'—');
@@ -1822,7 +1822,7 @@ if (CEO_LIVE) {
       rulesEl.append(row);
     }
     rulesEl.append(ceoEl('div','工单状态','hd'));
-    line('已接手','工单数',fresh?co.active:'—','ok');
+    line('当前接单','工单数',fresh?co.active:'—','ok');
     line('已确认开工','工单数',fresh?d.tasks.filter(t=>t.workPhase==='RUNNING').length:'—','ok');
     line('有复核记录','工单数',fresh?reviewed.length:'—','ok');
     line('已验收','工单数',fresh?co.accepted:'—','ok');
@@ -1875,8 +1875,13 @@ if (CEO_LIVE) {
 
   function renderSeats(total,fresh){
     const focused=SR.activeElement, focusedId=focused?.dataset.seat;
-    cardsEl.replaceChildren();cardsById.clear();
-    for(const {a,slot} of shown){
+    // The outer frame also uses the full team size. Paging must not move the room.
+    board.classList.toggle('compact',total<=7);
+    const people=ceoEl('div',null,'ceo-people');
+    cardsEl.replaceChildren(people);cardsById.clear();
+    const columns=shown.length<=7?shown.length:Math.ceil(shown.length/2);
+    for(const [i,{a,slot}] of shown.entries()){
+      if(i%columns===0)people.append(ceoEl('div'));
       const el=ceoEl('article',null,'card '+(a.active?'work':'idle'));
       el.dataset.seat=a.id;
       el.style.setProperty('--c',slot.col);
@@ -1894,24 +1899,22 @@ if (CEO_LIVE) {
       el.onpointerenter=el.onfocus=()=>highlightSeat(a.id);
       el.onpointerleave=el.onblur=()=>highlightSeat();
       el.toggleAttribute('data-seat-highlight',hoverAg===slot.i);
-      cardsById.set(a.id,el);cardsEl.append(el);
+      cardsById.set(a.id,el);people.lastElementChild.append(el);
     }
-    if(!shown.length)cardsEl.append(ceoEl('article',fresh?'项目还没有登记成员':ceoStatus(),'card'));
-    if(fresh)cardsEl.append(crawler);
+    if(!shown.length)people.append(ceoEl('article',fresh?'项目还没有登记成员':ceoStatus(),'card'));
     const pages=Math.ceil(total/pageSize);
-    if(fresh&&pages){
-      const pageLabel=total+' 人 · 第 '+(page+1)+' / '+pages+' 页';
+    if(fresh){
+      const tools=ceoEl('div',null,'ceo-team-tools');
+      tools.append(crawler);
       if(pages>1){
+        const pageLabel=total+' 人 · 第 '+(page+1)+' / '+pages+' 页';
         ceoTxt(next,pageLabel+' · 下一页');next.setAttribute('aria-label',pageLabel+'，下一页');
-        cardsEl.append(next);
-      }else{
-        cardsEl.append(ceoEl('span',pageLabel,'card ceo-seat-page'));
+        tools.append(next);
+      }else if(total){
+        tools.append(ceoEl('span',total+' 位成员','card ceo-seat-total'));
       }
+      cardsEl.append(tools);
     }
-    const columns=Math.min(7,cardsEl.children.length);
-    board.classList.toggle('compact',cardsEl.children.length<=7);
-    cardsEl.style.setProperty('--ceo-seat-columns',String(columns));
-    cardsEl.style.setProperty('--ceo-seat-rows',String(Math.ceil(cardsEl.children.length/columns)));
     if(focused===next&&cardsEl.contains(next))next.focus({preventScroll:true});
     if(focusedId)cardsById.get(focusedId)?.focus({preventScroll:true});
   }
