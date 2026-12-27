@@ -455,9 +455,23 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
             return task
 
     @application.get("/api/v1/projects/{project_id}/tasks")
-    def list_tasks(project_id: str):
+    def list_tasks(project_id: str, with_delivery: bool = False):
         project_or_404(project_id)
-        return store().list("tasks", "project_id", project_id)
+        db = store()
+        if not with_delivery:
+            return db.list("tasks", "project_id", project_id)
+        # A pending submission and a failed attempt with no output can both be
+        # UNVERIFIED. Read their delivery pointers in one consistent snapshot.
+        with db.transaction(read_snapshot=True):
+            tasks = db.list("tasks", "project_id", project_id)
+            for task in tasks:
+                if task["status"] not in ("DONE", "UNVERIFIED") or not task.get("attempt_ids"):
+                    continue
+                attempt = host.get(db, "attempts", task["attempt_ids"][-1])
+                if attempt["task_id"] != task["task_id"]:
+                    raise HTTPException(409, "attempt does not belong to the task")
+                task["latest_delivery"] = {k: attempt[k] for k in ("attempt_id", "status", "artifact_ids")}
+            return tasks
 
     @application.get("/api/v1/tasks/{task_id}")
     def get_task(task_id: str):
