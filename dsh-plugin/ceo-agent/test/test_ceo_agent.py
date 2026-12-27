@@ -44,7 +44,7 @@ class CeoAgentPluginTest(unittest.TestCase):
                        {"status": "PROVIDER_ERROR"}, {"thread_id": None}):
             with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "HTTP 503"):
                 send(json.dumps({"detail": {**saved, **change}}).encode())
-        for invalid in (b"not json", b"null", b'{"detail": []}'):
+        for invalid in (b"not json", b"null", b'{"detail": []}', receipt.replace(b"internal detail", b"\xff")):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "HTTP 503"):
                 send(invalid)
         with self.assertRaisesRegex(RuntimeError, "HTTP 409"):

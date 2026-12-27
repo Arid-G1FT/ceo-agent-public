@@ -43,7 +43,7 @@ def saved_message(detail, thread_id):
     if not isinstance(thread_id, str) or not thread_id:
         return None
     try:
-        envelope = json.loads(detail)
+        envelope = json.loads(detail.decode("utf-8"))
         receipt = envelope.get("detail") if isinstance(envelope, dict) else None
         if not isinstance(receipt, dict) or receipt.get("status") != "UNCONFIGURED" or receipt.get("thread_id") != thread_id:
             return None
@@ -68,12 +68,13 @@ def request(method, path, body=None):
         with urllib.request.urlopen(call, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
+        raw = error.read()
         if (method == "POST" and path == "/api/v2/coordinator/messages" and error.code == 503
                 and error.geturl() == call.full_url and isinstance(body, dict)):
-            receipt = saved_message(detail, body.get("thread_id"))
+            receipt = saved_message(raw, body.get("thread_id"))
             if receipt:
                 return receipt
+        detail = raw.decode("utf-8", errors="replace")
         raise RuntimeError(f"CEO Agent API HTTP {error.code}: {detail}") from error
     except urllib.error.URLError as error:
         raise RuntimeError("CEO Agent 尚未启动或本机 API 不可达") from error
