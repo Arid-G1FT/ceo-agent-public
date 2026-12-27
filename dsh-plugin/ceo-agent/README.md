@@ -11,8 +11,10 @@ DSH每个执行者/Reviewer先调用 `ceo_agent_host` 的 `action=identity,paylo
 V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` 保存对话。调用时将下列字段序列化到 `payload`。
 
 1. 复用当前真实会话映射和线程。首次映射时由 `ceo_agent_host` 的 `identity` 取得身份，再用 `session {harness, provider_session_id}`。`threads {session_id}` 列出现有线程，`thread-read {thread_id}` 读取对话。需要新线程时才用 `thread {session_id, title?}`。需要恢复用户偏好或记忆时，可使用 `profile` 和 `memories`。
-2. `send {session_id, thread_id, content, dedupe_key}` 保存用户原话。返回 `UNCONFIGURED` 时原话仍已保存，从 `thread-read` 取回 `message_id`，由当前宿主生成回复。使用 `respond {message_id, session_id, content, dedupe_key, proposal}` 记录回复，`proposal` 包含 `route`、`reason`、`payload`。同一请求重试沿用原 `dedupe_key`。
-3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
+2. `send {session_id, thread_id, content, dedupe_key}` 保存用户原话和换行。收到 `SAVED_AWAITING_REPLY` 表示本机已保存这条消息，仍需当前宿主回复。保留回执中的 `message_id`，无需重发。底层 API 状态为 `UNCONFIGURED`。需要核对原话时用 `thread-read`。使用 `respond {message_id, session_id, content, dedupe_key, proposal}` 记录回复，`proposal` 包含 `route`、`reason`、`payload`。同一请求重试沿用原 `dedupe_key`。不同消息分别用不同的键。
+3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。登记时回复原需求的 `message_id`，不要改用后来同意开工那句话的编号。项目目标和限制要留住影响交付的业务条件。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
+
+**确认每位执行者能看到什么。** 子任务不会自动收到原聊天。把各自需要的事实、适用条件和交付要求放进相应任务的 `description`，不要转发整段对话或无关材料。派发前按同一版开工报告逐项核对。如果用户要求两份不同受众的文稿，请分别写明哪些内容只能出现在内部稿。
 
 原生 Agent Teams 物化节点，Worker 自行 declare、claim、执行、submit，独立的只读 Reviewer 自行 declare、review。`AGENT_SELF_REVIEW` 不能作为 V2 独立验收。
 
@@ -20,7 +22,7 @@ V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` �
 
 当前会话和各 Worker 的模型由 DSH 决定，Kernel 不选模型。`identity` 只观测原生 Agent 身份，不证明实际模型；有 DSH 运行回执才可确认，若不可得则标未验证。
 
-合同见工程 `docs/v2-contracts.md` 和 `packages/contracts/v2.py`。Codex插件Skill的V2流程同样适用于DSH，但填写实际harness=dsh及原生session/agent回执；不可编造、不可用Codex模型替代DSH产物。权限PARTIAL/NATIVE_UNGOVERNED；用量不可得UNAVAILABLE。503 UNCONFIGURED仍已保存消息，宿主自己respond，不回退独立Kimi。
+合同见工程 `docs/v2-contracts.md` 和 `packages/contracts/v2.py`。Codex插件Skill的V2流程同样适用于DSH，但填写实际harness=dsh及原生session/agent回执；不可编造、不可用Codex模型替代DSH产物。权限PARTIAL/NATIVE_UNGOVERNED；用量不可得UNAVAILABLE。本机消息接口在 `503 UNCONFIGURED` 中给出匹配的线程与消息编号时，DSH 才将其显示为已保存、待回复。其他错误仍按原样报告。当前宿主负责 `respond`，不自动改用独立 Kimi。
 
 从源码树运行时，插件根据自身位置定位工程根。安装到宿主目录或其他仓外位置时，在启动 DSH 前设置 `CEO_AGENT_HOME` 指向完整工程根。可用 `CEO_AGENT_PYTHON` 指定 Python 解释器。
 

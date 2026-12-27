@@ -65,6 +65,18 @@ test('native kickoff distinguishes tool permissions from model use and orders th
   assert.match(guide, /同一.*范围.*无需重复/u)
 })
 
+test('ordinary kickoff links the request and carries task facts without copying the conversation', () => {
+  const guide = name => registry().find(tool => tool.name === name).parameters.properties.payload.description
+  const chat = guide('ceo_agent_coordinator')
+  assert.match(chat, /SAVED_AWAITING_REPLY.*message_id.*不.*重发/u)
+  assert.match(chat, /原需求.*message_id.*不能.*同意句/u)
+  assert.match(chat, /goal.*业务条件/u)
+  const host = guide('ceo_agent_host')
+  assert.match(host, /description.*执行.*复核.*必要.*条件/u)
+  assert.match(host, /不.*整段对话/u)
+  assert.match(host, /kickoff-report.*任务.*条件/u)
+})
+
 test('coordinator schema exposes the native conversation and draft project path', () => {
   const tool = registry().find(item => item.name === 'ceo_agent_coordinator')
   const { action, payload } = tool.parameters.properties

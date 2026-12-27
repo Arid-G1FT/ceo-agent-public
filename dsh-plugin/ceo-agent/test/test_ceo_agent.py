@@ -2,7 +2,9 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest.mock import call, patch
 
 
@@ -13,6 +15,43 @@ SPEC.loader.exec_module(ceo_agent)
 
 
 class CeoAgentPluginTest(unittest.TestCase):
+    def test_send_recognizes_only_the_saved_message_for_this_thread(self):
+        thread = "10000000-0000-4000-8000-000000000001"
+        mid = "20000000-0000-4000-8000-000000000002"
+        body = {"session_id": "local", "thread_id": thread, "content": "周日闭馆", "dedupe_key": "req"}
+        saved = {"status": "UNCONFIGURED", "message_id": mid, "thread_id": thread, "message": "internal detail"}
+
+        def send(detail, *, code=503, action="send"):
+            def fail(call, **kwargs):
+                raise HTTPError(call.full_url, code, "Unavailable", {}, BytesIO(detail))
+            with patch("urllib.request.urlopen", side_effect=fail) as post:
+                result = ceo_agent.v2_request("coordinator", action, body)
+                post.assert_called_once()
+                self.assertEqual(json.loads(post.call_args.args[0].data), body)
+                return result
+
+        receipt = json.dumps({"detail": saved}).encode()
+        self.assertEqual(send(receipt), {
+            "status": "SAVED_AWAITING_REPLY", "api_status": "UNCONFIGURED",
+            "message_id": mid, "thread_id": thread,
+        })
+        with patch("urllib.request.urlopen") as post:
+            answered = {"status": "RESPONDED", "message_id": mid, "content": "已经回复"}
+            post.return_value.__enter__.return_value.read.return_value = json.dumps(answered).encode()
+            self.assertEqual(ceo_agent.v2_request("coordinator", "send", body), answered)
+            post.assert_called_once()
+        for change in ({"thread_id": mid}, {"message_id": None}, {"message_id": "bad"},
+                       {"status": "PROVIDER_ERROR"}, {"thread_id": None}):
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+                send(json.dumps({"detail": {**saved, **change}}).encode())
+        for invalid in (b"not json", b"null", b'{"detail": []}'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+                send(invalid)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 409"):
+            send(receipt, code=409)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            send(receipt, action="thread")
+
     def test_scoped_lists_expose_only_their_actual_loopback_details(self):
         project = "10000000-0000-4000-8000-000000000001"
         with patch.dict("os.environ", {"CEO_AGENT_BASE_URL":"http://127.0.0.1:8137"}):

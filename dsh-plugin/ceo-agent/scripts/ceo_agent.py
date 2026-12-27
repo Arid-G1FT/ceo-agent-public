@@ -38,6 +38,23 @@ def api_base(value=None):
     return base
 
 
+def saved_message(detail, thread_id):
+    # A native host still owes a reply. Only acknowledge a receipt for this send.
+    if not isinstance(thread_id, str) or not thread_id:
+        return None
+    try:
+        envelope = json.loads(detail)
+        receipt = envelope.get("detail") if isinstance(envelope, dict) else None
+        if not isinstance(receipt, dict) or receipt.get("status") != "UNCONFIGURED" or receipt.get("thread_id") != thread_id:
+            return None
+        mid = receipt.get("message_id")
+        if not isinstance(mid, str) or str(UUID(mid)) != mid:
+            return None
+    except ValueError:
+        return None
+    return {"status": "SAVED_AWAITING_REPLY", "api_status": "UNCONFIGURED", "message_id": mid, "thread_id": thread_id}
+
+
 def request(method, path, body=None):
     if not path.startswith("/"):
         raise ValueError("API path must be absolute")
@@ -52,6 +69,11 @@ def request(method, path, body=None):
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")
+        if (method == "POST" and path == "/api/v2/coordinator/messages" and error.code == 503
+                and error.geturl() == call.full_url and isinstance(body, dict)):
+            receipt = saved_message(detail, body.get("thread_id"))
+            if receipt:
+                return receipt
         raise RuntimeError(f"CEO Agent API HTTP {error.code}: {detail}") from error
     except urllib.error.URLError as error:
         raise RuntimeError("CEO Agent 尚未启动或本机 API 不可达") from error

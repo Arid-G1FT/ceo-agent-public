@@ -193,19 +193,19 @@ export function apply(ctx, config = {}) {
   const coordinatorGuide = [
     'payload 是 JSON 对象字符串。先复用当前的原生会话映射和已有对话线程，缺少映射时用 ceo_agent_host 的 identity 获取身份，再调用 session {harness, provider_session_id}。',
     'status {} 查状态，threads {session_id} 列已有线程，thread {session_id, title?} 只在需要新线程时调用，thread-read {thread_id} 读取原话。',
-    'send {session_id, thread_id, content, dedupe_key} 记录用户原话。UNCONFIGURED 时原话仍已保存，从 thread-read 取 message_id，由当前宿主回答。',
-    'respond {message_id, session_id, content, dedupe_key, proposal} 记录对原消息的回复。proposal 含 route、reason、payload。对同一请求重试时保持原 dedupe_key。',
+    'send {session_id, thread_id, content, dedupe_key} 原样保存本次需求，保留换行。收到 SAVED_AWAITING_REPLY 表示 API 返回 UNCONFIGURED，原话已保存。记下 message_id，由当前宿主回答，不必重发。需要核对时用 thread-read。',
+    'respond {message_id, session_id, content, dedupe_key, proposal} 记录对原消息的回复。登记项目请回复原需求的 message_id，不能用后面的同意句代替。不同消息各用独立的 dedupe_key。proposal 含 route、reason、payload。对同一请求重试时保持原 dedupe_key。',
     '普通回答用 direct_answer，proposal.payload 为 {} 空对象。先用 ceo_agent_projects 查看本机项目并复用用户指向的项目。',
-    '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
+    '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。goal 和 constraints 保留影响交付的业务条件。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
   ].join(' ')
   const nativePlanGuide = '普通 L1 先在对话中向用户说明分工与依赖、独立复核、宿主与模型、工作目录、读写范围和可能消耗的模型额度。仅获授权规划时不得调用 plan，它会冻结分工并启用项目。'
     + '说明 DSH 当前选择的模型，无法确认时说未核实。工单禁止联网只约束执行工具。对话、执行和复核使用的模型仍可能由远程服务提供并计费。不要凭本地项目或会话身份承诺离线或免费。'
     + '用户明确批准这份开工范围后才可调用 plan {project_id, nodes, tasks, root_capability_id, dispatch_workspace?}，绑定真实根会话的能力。'
     + '每个节点含 key、title、profile、mission、reason、permissions。根用 router 或 project_manager，执行用 workflow_worker 或 explore_worker。子节点用 parent 指向上级 key，权限不能超过上级。'
-    + '每项任务含 key、node（执行节点 key）、title、description、dependencies（前置任务 key 数组）、charter。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
+    + '每项任务含 key、node（执行节点 key）、title、description、dependencies（前置任务 key 数组）、charter。把该项执行和复核所需的必要事实与条件写进 description，子任务看不到原聊天。不要复制整段对话或无关材料。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
     + '文件任务还需要根和执行者具备 files，绑定用户选定的规范绝对目录 dispatch_workspace。用相对路径限制范围，如 charter={"harness":"dsh","tools":["text","files"],"read":["materials"],"write":["deliveries"],"network":"deny"}，按授权替换示例。计划写文件前确认目标文件的父目录已存在。缺失时先说明需要准备的目录，不扩大权限。工具名和 read:路径 等标签不能代替以上声明。'
     + '把任务交给非根执行者。在执行者的上级或祖先下安排唯一只读 independent_reviewer。协调根和独立复核者不单独派任务。计划未通过时，在原项目草稿中修正，不扩大权限。'
-    + '计划通过后用 kickoff-report {project_id} 展示本机报告链接和版本 revision，逐项核对分工、读写范围和模型额度。与用户确认的开工范围不一致或审批不足时停止。确认本次批准覆盖该版本后才能 dispatch-next {project_id}。同一项目的本次批准仍有效且覆盖完整范围时，无需重复询问。生成报告不代表获批。'
+    + '计划通过后用 kickoff-report {project_id} 展示本机报告链接和版本 revision，逐项核对分工、任务描述中的业务条件、读写范围和模型额度。与用户确认的开工范围不一致或审批不足时停止。确认本次批准覆盖该版本后才能 dispatch-next {project_id}。同一项目的本次批准仍有效且覆盖完整范围时，无需重复询问。生成报告不代表获批。'
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
       ? 'V2 持久对话、用户记忆和本机项目草稿登记。当前宿主模型生成回复，禁止隐式 Kimi 调用。'
