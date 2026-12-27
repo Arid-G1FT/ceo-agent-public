@@ -47,11 +47,11 @@ function installMock(overrides: Record<string, unknown> = {}) {
   return fetchMock;
 }
 
-function renderWorkspace(section: string, otherProject = false) {
+function renderWorkspace(section: string, otherProject = false, engineering = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/workspace/${section}?project=${projectId}`]}>
     {otherProject && <Link to={`/workspace/${section}?project=p2`}>切到项目 B</Link>}
-    <Routes><Route path="/workspace/:section" element={<WorkspacePage />} /></Routes>
+    <Routes><Route path="/workspace/:section" element={<WorkspacePage engineering={engineering} />} /></Routes>
   </MemoryRouter></QueryClientProvider>);
   return { ...view, client };
 }
@@ -75,6 +75,93 @@ function openCollaborationDetails() {
 }
 
 describe('advanced workspace', () => {
+  function engineeringTeam() {
+    const parent = { ...node, runtime_profile: 'router', title: '共同上级' };
+    const prior = { ...node, runtime_profile: 'workflow_worker', title: '旧轮校对', node_id: 'past', parent_node_id: 'n1' };
+    const next = { ...prior, node_id: 'next', title: '本轮撰稿' };
+    const oldTask = { task_id: 'old', node_id: prior.node_id, project_id: 'p1', title: '上一轮的校样', status: 'DONE' };
+    const newTask = { ...oldTask, task_id: 'new', node_id: next.node_id, title: '第二轮的稿件', status: 'READY' };
+    const project = { project_id: 'p1', status: 'DRAFT', title: '样张制作', metadata: { engineering: {} } };
+    const board = { project_status: project.status, messages: [], requests: [], orders: [] as { task_id: string }[] };
+    const draft = { project_id: project.project_id, stage: 'BASELINE', iteration: { id: 'two', history: [{ status: 'COMPLETED', orders: 1 }] }, board };
+    const roles = [parent, prior];
+    const tickets = [oldTask];
+    const urls = {
+      '/api/v1/projects/p1': project,
+      '/api/v1/projects/p1/responsibilities': roles,
+      '/api/v1/projects/p1/tasks': tickets,
+      '/api/v1/workbench/projects/p1': draft,
+    };
+    function activate() {
+      draft.stage = project.status = board.project_status = 'ACTIVE';
+      board.orders.push({ task_id: 'new' });
+      roles.push(next);
+      tickets.push(newTask);
+    }
+    return { urls, draft, activate };
+  }
+
+  it('keeps past members and orders out of a new engineering round before dispatch', async () => {
+    const { urls } = engineeringTeam();
+    const calls = installMock(urls);
+    renderWorkspace('organization', false, true);
+    expect(await screen.findByText(/本轮还没有派发工单/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: '查看本轮计划' }).getAttribute('href')).toBe('/briefing?project=p1');
+    expect(screen.queryByText('旧轮校对')).toBeNull();
+    expect(screen.queryByText('共同上级')).toBeNull();
+    expect(calls.mock.calls.map(([url]) => String(url)).join(' ')).not.toMatch(/artifacts|attempts|events|decisions/);
+  });
+
+  it('keeps a shared supervisor and only current tasks, then clears the chart on an inconsistent refresh', async () => {
+    const { urls, draft, activate } = engineeringTeam();
+    activate();
+    installMock(urls);
+    const { client } = renderWorkspace('organization', false, true);
+    const worker = await screen.findByRole('button', { name: '本轮撰稿' });
+    expect(screen.getByRole('button', { name: '共同上级' })).toBeTruthy();
+    expect(screen.queryByText('旧轮校对')).toBeNull();
+    fireEvent.click(worker);
+    expect(screen.getByText('第二轮的稿件')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '工单顺序' }));
+    expect(screen.getByRole('button', { name: '第二轮的稿件' })).toBeTruthy();
+    expect(screen.queryByText('上一轮的校样')).toBeNull();
+    draft.iteration.history[0].orders = 2;
+    await act(async () => { await client.invalidateQueries({ queryKey: ['workbench', 'p1'] }); });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('第二轮的稿件')).toBeNull();
+    expect(screen.queryByText(/本轮还没有派发工单/)).toBeNull();
+  });
+
+  it.each(['missing', 'foreign', 'mismatch', 'failed'])('does not infer a current team from a %s board', async mode => {
+    const { urls, draft } = engineeringTeam();
+    if (mode === 'foreign') draft.project_id = 'p2';
+    if (mode === 'mismatch') draft.board.project_status = 'ACTIVE';
+    installMock({ ...urls, '/api/v1/workbench/projects/p1': mode === 'missing' ? { ...draft, board: null }
+      : mode === 'failed' ? () => response({}, 503) : draft });
+    renderWorkspace('organization', false, true);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('旧轮校对')).toBeNull();
+    expect(screen.queryByText(/本轮还没有派发工单/)).toBeNull();
+  });
+
+  it('does not show old roles while the engineering round is loading or after the project changes', async () => {
+    const { urls, draft } = engineeringTeam();
+    const pending = deferredResponse();
+    const calls = installMock({ ...urls, '/api/v1/workbench/projects/p1': () => pending.pending,
+      '/api/v1/projects/p2': { ...urls['/api/v1/projects/p1'], project_id: 'p2' },
+      '/api/v1/projects/p2/tasks': [], '/api/v1/projects/p2/responsibilities': [],
+      '/api/v1/workbench/projects/p2': { ...draft, project_id: 'p2', iteration: undefined },
+    });
+    renderWorkspace('organization', true, true);
+    await waitFor(() => expect(request(calls, '/api/v1/workbench/projects/p1')).toBeTruthy());
+    expect(screen.queryByText('旧轮校对')).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: '切到项目 B' }));
+    const plan = await screen.findByRole('link', { name: '查看本轮计划' });
+    await act(async () => pending.respond(draft));
+    expect(plan.getAttribute('href')).toBe('/briefing?project=p2');
+    expect(screen.queryByText('旧轮校对')).toBeNull();
+  });
+
   it('shows responsibility hierarchy and a textual DAG from real records', async () => {
     installMock();
     renderWorkspace('organization');

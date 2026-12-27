@@ -156,14 +156,14 @@ function proposalSeats(draft?: Draft): Seat[] {
 }
 
 export async function readSeats(id: string, signal: AbortSignal) {
-  const nodes = items(await get<Seat[]>('/projects/' + encodeURIComponent(id) + '/responsibilities', signal));
+  const nodes = items(await get<(Seat & { status: string; version: number })[]>('/projects/' + encodeURIComponent(id) + '/responsibilities', signal));
   if (nodes.some(n => !n.node_id || !n.runtime_profile || (n.project_id && n.project_id !== id))
       || new Set(nodes.map(n => n.node_id)).size !== nodes.length) throw invalid();
   return nodes;
 }
 
 // Board orders belong to the current round. /tasks and /responsibilities span the whole project.
-function ancestors(nodes: Seat[], tasks: Ticket[]) {
+function ancestors(nodes: Seat[], tasks: Task[]) {
   const byId = new Map(nodes.map(n => [n.node_id, n]));
   const result = new Set<string>();
   for (const task of tasks) {
@@ -200,6 +200,40 @@ async function readRuns(tasks: Task[], signal: AbortSignal) {
   return runs;
 }
 
+// Both maps use the same round boundaries. The task and responsibility APIs include older rounds.
+function roundScope<T extends Seat>(current: OfficeProject, draft: Draft | undefined, nodes: T[], orders: Task[]) {
+  const id = current.project_id;
+  const board = draft?.board;
+  const bindings = new Map(board?.orders.map(o => [o.task_id, o]));
+  const rounds = draft?.iteration?.history ?? [];
+  if (rounds.some(h => h.status !== 'COMPLETED' || !Number.isSafeInteger(h.orders) || h.orders < 0)) throw invalid();
+  const earlier = rounds.reduce((sum, h) => sum + h.orders, 0);
+  if (orders.some(t => t.project_id !== id || !t.task_id || !t.status) ||
+      new Set(orders.map(t => t.task_id)).size !== orders.length || (earlier && !board)) throw invalid();
+  if (board && (bindings.size + earlier !== orders.length || bindings.size !== board.orders.length
+      || board.orders.some(o => !orders.some(t => t.task_id === o.task_id))
+      || board.project_status !== current.status || !Array.isArray(board.messages) || !Array.isArray(board.requests))) throw invalid();
+  const previous = ancestors(nodes, orders.filter(t => board && !bindings.has(t.task_id)));
+  const currentIds = ancestors(nodes, orders.filter(t => !board || bindings.has(t.task_id)));
+  const earlierNodes = nodes.filter(n => previous.has(n.node_id) && !currentIds.has(n.node_id));
+  const seats = nodes.filter(n => !earlierNodes.includes(n));
+  return { bindings, earlierNodes, seats };
+}
+
+// A team map needs round membership, without loading private files or execution evidence.
+export async function readEngineeringTeam(id: string, signal: AbortSignal) {
+  const path = '/projects/' + encodeURIComponent(id);
+  const [project, draft, nodes, orders] = await Promise.all([
+    get<Project>(path, signal).then(projectSummary), get<Draft>('/workbench' + path, signal),
+    readSeats(id, signal), get<Task[]>(path + '/tasks', signal).then(items),
+  ]);
+  if (project.project_id !== id || !project.engineering || draft.project_id !== id || !draft.stage || !draft.board ||
+      nodes.some(n => !n.status || n.project_id !== id)) throw invalid();
+  const { bindings, seats } = roundScope(project, draft, nodes, orders);
+  if (orders.some(t => !bindings.has(t.task_id) && t.status !== 'DONE')) throw invalid();
+  return { nodes: seats, tasks: orders.filter(t => bindings.has(t.task_id)) };
+}
+
 // Commit one complete read. Never use an empty list as the fallback for a failed request.
 export async function readFile(project: OfficeProject, signal: AbortSignal): Promise<FileData> {
   const id = project.project_id;
@@ -216,15 +250,7 @@ export async function readFile(project: OfficeProject, signal: AbortSignal): Pro
       || decisions.some(d => d.project_id !== id)) throw invalid();
 
   const board = draft?.board;
-  const bindings = new Map(board?.orders.map(o => [o.task_id, o]));
-  const rounds = draft?.iteration?.history ?? [];
-  if (rounds.some(h => h.status !== 'COMPLETED' || !Number.isSafeInteger(h.orders) || h.orders < 0)) throw invalid();
-  const earlier = rounds.reduce((sum, h) => sum + h.orders, 0);
-  if (orders.some(t => t.project_id !== id || !t.task_id || !t.status) ||
-      new Set(orders.map(t => t.task_id)).size !== orders.length || (earlier && !board)) throw invalid();
-  if (board && (bindings.size + earlier !== orders.length || bindings.size !== board.orders.length
-      || board.orders.some(o => !orders.some(t => t.task_id === o.task_id))
-      || board.project_status !== current.status || !Array.isArray(board.messages) || !Array.isArray(board.requests))) throw invalid();
+  const { bindings, earlierNodes, seats } = roundScope(current, draft, nodes, orders);
   const attempts = await readRuns(orders, signal);
   const tasks = orders.map(task => {
     const order = bindings.get(task.task_id);
@@ -249,10 +275,6 @@ export async function readFile(project: OfficeProject, signal: AbortSignal): Pro
         !(draft?.iteration && order.phase === 'DONE' && verifiedAcceptance)))) throw invalid();
     return { ...task, runs, currentRun, order, archived, verifiedAcceptance };
   });
-  const previous = ancestors(nodes, tasks.filter(t => t.archived));
-  const currentIds = ancestors(nodes, tasks.filter(t => !t.archived));
-  const earlierNodes = nodes.filter(n => previous.has(n.node_id) && !currentIds.has(n.node_id));
-  const seats = nodes.filter(n => !earlierNodes.includes(n));
   const checked = new Date().toISOString();
   const file = { project: current, tasks, draft, earlierNodes, nodes: seats.length ? seats : proposalSeats(draft),
     events, decisions, artifacts, checked };

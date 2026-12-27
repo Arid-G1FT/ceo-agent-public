@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ResponsibilityMap, { responsibilityTitle, type NodeRecord, type TaskRecord } from './ResponsibilityMap';
 import { api, ApiError, asList, errorMessage } from './api';
 import { taskState } from './recordLabels';
+import { readEngineeringTeam } from './office/records';
 import './WorkspaceReading.css';
 
 const everyday = [
@@ -69,6 +70,21 @@ function QueryError({ error, label }: { error: unknown; label: string }) {
 
 function Empty({ children }: { children: ReactNode }) {
   return <p className="workspace-empty">{children}</p>;
+}
+
+function EngineeringOrganization({ projectId }: { projectId: string }) {
+  const team = useQuery({
+    queryKey: ['workbench', projectId, 'current-team'],
+    queryFn: ({ signal }) => readEngineeringTeam(projectId, signal),
+    retry: false, staleTime: 0, refetchOnMount: 'always',
+  });
+  if (team.error) return <QueryError error={team.error} label="核对本轮分工" />;
+  if (!team.isFetchedAfterMount || !team.data) return <Empty>正在核对本轮分工…</Empty>;
+  const { nodes, tasks } = team.data;
+  if (!nodes.length && !tasks.length) return <Empty>
+    本轮还没有派发工单。<Link to={'/briefing?' + new URLSearchParams({ project: projectId })}>查看本轮计划</Link>
+  </Empty>;
+  return <ResponsibilityMap nodes={nodes} tasks={tasks} />;
 }
 
 function Organization({ projectId }: { projectId: string }) {
@@ -451,7 +467,7 @@ function Settings() {
   </div>;
 }
 
-export default function WorkspacePage() {
+export default function WorkspacePage({ engineering = false }: { engineering?: boolean }) {
   const { section = 'organization' } = useParams();
   const [params] = useSearchParams();
   const projectId = params.get('project') || '';
@@ -472,7 +488,9 @@ export default function WorkspacePage() {
     </nav>
     <div className="page-heading"><div><h1>{page.title}</h1><p className="page-description">{page.description}</p></div></div>
     {!projectId ? <Empty><Link to="/workspace/directory">打开项目目录</Link>并选择一个项目后，即可在这里查看相关内容。</Empty> : <Fragment key={projectId}>
-      {section === 'organization' && <Organization projectId={projectId} />}
+      {section === 'organization' && (engineering
+        ? <EngineeringOrganization projectId={projectId} />
+        : <Organization projectId={projectId} />)}
       {section === 'collaboration' && <Collaborations projectId={projectId} />}
       {section === 'routines' && <Routines projectId={projectId} />}
       {section === 'memory' && <Memories projectId={projectId} />}

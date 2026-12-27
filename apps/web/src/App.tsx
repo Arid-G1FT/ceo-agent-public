@@ -978,7 +978,9 @@ function Console() {
         <Route path="/decisions" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="decision"/> : engineering || <DecisionsPage key={projectId} projectId={projectId}/>} />
         <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId} engineering={!!project?.metadata?.engineering}/>} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />
-        <Route path="/workspace/:section" element={<WorkspacePage />} />
+        <Route path="/workspace/:section" element={projectsQuery.isLoading
+          ? <p role="status">正在读取项目…</p>
+          : <WorkspacePage engineering={!!project?.metadata?.engineering} />} />
         <Route path="*" element={<Navigate to={displayPath} replace />} />
       </Routes>}
     </main>
