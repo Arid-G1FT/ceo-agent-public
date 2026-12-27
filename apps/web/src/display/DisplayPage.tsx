@@ -6,7 +6,7 @@ import { emptyDisplay, projectDisplay, type DisplaySnapshot } from './snapshot';
 import vendor from './cyberdaddy-v2.html?raw';
 import scriptUrl from './cyberdaddy-v2.js?url';
 import './display.css';
-import { available, href, token } from '../directory/model';
+import { assetProof, available, href, token } from '../directory/model';
 import { destination, managerDestination, WarroomBrand, WarroomNavigation } from './WarroomShell';
 
 type Detail = { kind: 'task' | 'agent' | 'event'; id: string };
@@ -17,6 +17,24 @@ const frameHtml = () => {
   const url=new URL(scriptUrl,window.location.origin).href;
   return vendor.replace('CEO_SCRIPT_URL',url).replace('CEO_SCRIPT_POLICY',url);
 };
+
+// An accepted order can have no file or several. Never pick a file by list order.
+function singleDelivery(file:FileData, taskId:string) {
+  const {project, tasks, artifacts, draft}=file;
+  const run=tasks.find(row=>row.task_id===taskId&&!row.archived)?.currentRun;
+  if(!run?.attempt_id||run.task_id!==taskId||!Array.isArray(run.artifact_ids)||run.artifact_ids.length!==1)return;
+  const id=run.artifact_ids[0];
+  if(typeof id!=='string'||!/^[-\w]+$/.test(id))return;
+  const matches=artifacts.filter(a=>a?.artifact_id===id);
+  if(matches.length!==1||matches[0].attempt_id!==run.attempt_id||
+    (matches[0].project_id!==undefined&&matches[0].project_id!==project.project_id))return;
+  if(project.engineering||draft){
+    if(!draft||draft.project_id!==project.project_id)return;
+    const proof=assetProof(draft,id,run.attempt_id);
+    if(!proof?.reviewed||proof.task!==taskId)return;
+  }
+  return href(project.project_id,'asset',id,draft?token(draft):'');
+}
 
 export default function DisplayPage(){
   const [params,setParams] = useSearchParams();
@@ -163,7 +181,10 @@ export default function DisplayPage(){
   const ownerName=owner&&owner.title!==owner.id&&!owner.title.startsWith('身份 …')?owner.title:undefined;
   const e=detail?.kind==='event'?snapshot.events.find(x=>x.id===detail.id):undefined;
   const base=id?'?project='+encodeURIComponent(id):'';
-  const deliveryLink=<NavLink to={'/delivery'+base}>交付成果与证据</NavLink>;
+  const delivery=t?.accepted&&file.data?.project.project_id===id?singleDelivery(file.data,t.id):undefined;
+  const deliveryLink=<NavLink to={delivery||'/delivery'+base}>
+    {delivery?'查看这份交付':t?.accepted?'查看项目全部交付':'交付成果与证据'}
+  </NavLink>;
   // Use the original directory's current-round focus verifier when an exact active
   // engineering order can be opened. Closed/archived tasks stay evidence only.
   const draft=snapshot.state==='fresh'?file.data?.draft:undefined;

@@ -253,6 +253,10 @@ it('puts a member’s responsibilities and current work before optional technica
 it('shows one verified result, its owner and a project-scoped next step without claiming uncertain work',async()=>{
   const run={provider:'host',status:'COMPLETED'};
   const task={project_id:'p1',status:'DONE',archived:false,runs:[run],currentRun:run};
+  const delivered=(id:string,...ids:string[])=>({
+    ...task,task_id:id,node_id:'n1',title:'交付 '+id,verifiedAcceptance:true,
+    currentRun:{...run,task_id:id,attempt_id:'run-'+id,artifact_ids:ids},
+  });
   const file={
     project:{project_id:'p1',title:'校对项目',status:'ACTIVE'},checked:'2026-12-22T11:00:00Z',
     nodes:[{node_id:'n1',title:'排版校对',runtime_profile:'workflow_worker'},
@@ -260,11 +264,22 @@ it('shows one verified result, its owner and a project-scoped next step without 
       {node_id:'internal-node',title:'internal-node',runtime_profile:'workflow_worker'}],
     tasks:[
       {...task,task_id:'finished',node_id:'n1',title:'核对目录',verifiedAcceptance:true},
+      delivered('single','report'),
+      delivered('many','left','right'),
+      delivered('mismatch','old'),
+      delivered('other','foreign'),
       {...task,task_id:'uncertain',node_id:'n2',title:'核对注释',verifiedAcceptance:false},
       {...task,task_id:'waiting',node_id:'unlisted',title:'核对页数',status:'UNVERIFIED',verifiedAcceptance:false},
       {...task,task_id:'unconfirmed',node_id:'internal-node',title:'核对标题',status:'UNVERIFIED',
         currentRun:{...run,review:{status:'APPROVED'}},verifiedAcceptance:false},
-    ],events:[],decisions:[],earlierNodes:[],artifacts:[],
+    ],events:[],decisions:[],earlierNodes:[],artifacts:[
+      {artifact_id:'first',project_id:'p1',attempt_id:'run-first'},
+      {artifact_id:'report',project_id:'p1',attempt_id:'run-single'},
+      {artifact_id:'left',project_id:'p1',attempt_id:'run-many'},
+      {artifact_id:'right',project_id:'p1',attempt_id:'run-many'},
+      {artifact_id:'old',project_id:'p1',attempt_id:'run-previous'},
+      {artifact_id:'foreign',project_id:'p2',attempt_id:'run-other'},
+    ],
   } as unknown as FileData;
   vi.mocked(readProjects).mockResolvedValue([file.project]);
   vi.mocked(readFile).mockResolvedValue(file);
@@ -291,6 +306,15 @@ it('shows one verified result, its owner and a project-scoped next step without 
     expect(record.getAllByRole('link')[0].getAttribute('href')).toBe('/delivery?project=p1');
     expect(record.getByRole('link',{name:'打开完整工单'}).getAttribute('href')).toBe('/briefing?project=p1&task=finished');
     expect(dialog.textContent).not.toMatch(/验收结果已核实|workflow_worker/);
+    select('single');
+    const first=record.getAllByRole('link')[0];
+    expect(first.getAttribute('href')).toBe('/delivery?project=p1&focus=asset&id=report&round=');
+    expect(first.textContent).toBe('查看这份交付');
+    for(const id of ['many','mismatch','other']){
+      select(id);
+      expect(record.getByRole('link',{name:'查看项目全部交付'}).getAttribute('href')).toBe('/delivery?project=p1');
+      expect(record.queryByText('查看这份交付')).toBeNull();
+    }
     for(const [id,status] of [['uncertain','验收待确认'],['waiting','等待复核'],['unconfirmed','复核结果待确认']]){
       select(id);
       expect(record.getByText(status)).toBeTruthy();
