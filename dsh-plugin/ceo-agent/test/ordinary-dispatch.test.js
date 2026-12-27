@@ -40,8 +40,14 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
       if(action==='dispatch-observed')return {status:'STARTED',child_id:id}
       if(action==='declare')return {capability_id:'child-cap'}
       if(action==='claim')return {attempt_id:'a',identity:payload.identity,lease_id:'l',fencing_token:'f',
+        task_input:{description:'fixture assignment'},stop_conditions:['cancelled'],
         upstream_artifacts:[{artifact_id:'old',version:'1',name:'note.txt',sha256:'a'.repeat(64)}]}
       if(action==='consume')return {artifact_id:'old',version:'1',name:'note.txt',sha256:'a'.repeat(64),content:'first edition'}
+      if(action==='submit') {
+        assert.equal(payload.identity.agent_id,id);assert.equal(payload.attempt_id,'a')
+        assert.equal(payload.lease_id,'l');assert.equal(payload.fencing_token,'f')
+        return {status:payload.status}
+      }
       if(action==='dispatch-file-check') {
         assert.equal(payload.identity.agent_id,id);assert.equal(payload.dispatch_id,'reservation');assert.equal(payload.lease_id,'l')
         assert.equal(payload.native_workspace,workspace)
@@ -51,7 +57,7 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
       throw Error('unexpected action')
     })
     ctx.tools.register(defineTool({name:'ceo_agent_host',description:'fixture native tool',parameters:{action:{type:'string',required:true},payload:{type:'string',required:true}},
-      output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'fixture'}]},
+      output:{schema:{type:'object',additionalProperties:true},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},
       execute:(args,exec)=>auto.owns(exec.agent)?auto.child(exec.agent,args.action,JSON.parse(args.payload),exec):auto.next(exec.agent,JSON.parse(args.payload),exec)}))
     for (const name of ['read','write','edit'])ctx.tools.register(defineTool({
       name,description:'inert native file-call fixture',parameters:{file_path:{type:'string',required:true}},
@@ -109,7 +115,14 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,true)
     const read={artifact_id:'old'}
     assert.equal((await run(child,'consume',read)).isError,true)
-    assert.equal((await run(child,'claim',{})).isError,false)
+    const claim=await run(child,'claim',{})
+    assert.equal(claim.isError,false)
+    assert.deepEqual(JSON.parse(claim.content[0].text),claim.value)
+    assert.equal(claim.value.task_input.description,'fixture assignment')
+    assert.deepEqual(claim.value.stop_conditions,['cancelled'])
+    assert.equal(claim.value.upstream_artifacts[0].artifact_id,'old')
+    assert.equal(Object.hasOwn(claim.value,'lease_id'),false)
+    assert.equal(Object.hasOwn(claim.value,'fencing_token'),false)
     assert.equal(calls.at(-1).payload.identity.agent_id,id)
     assert.equal(calls.at(-1).payload.idempotency_key,'reservation')
     const beforeRead=calls.length
@@ -128,6 +141,14 @@ test('actual native ToolsService calls select Kernel intent, deny copied root or
     assert.equal(nativeWrites,0)
     assert.equal((await runTool(child,'write',{file_path:'src/output.txt'})).isError,false)
     assert.equal(nativeWrites,1)
+    const submission={status:'SUBMITTED',summary:'ready',artifacts:[{name:'note.txt',content:'fixture'}],
+      evidence:[{artifact_index:0,statement:'produced test note'}]}
+    const beforeSubmit=calls.length
+    for (const key of ['lease_id','fencing_token']) {
+      assert.equal((await run(child,'submit',{...submission,[key]:'forged'})).isError,true)
+    }
+    assert.equal(calls.length,beforeSubmit)
+    assert.equal((await run(child,'submit',submission)).value.status,'SUBMITTED')
 
     // Existing native object after plugin reload has the reserved ID but no live reservation map.
     const orphan={...child,id:'ceo-l1-orphan',session:ctx.sessions.create('ceo-l1-orphan')}
