@@ -75,6 +75,8 @@ test('ordinary kickoff links the request and carries task facts without copying 
   assert.match(chat, /新条件.*确认/u)
   assert.match(chat, /goal.*业务条件/u)
   assert.match(chat, /constraints.*所有.*共享.*任务描述/u)
+  assert.match(chat, /内部.*具体.*不.*共享/u)
+  assert.match(chat, /读.*写.*工具联网.*发送/u)
   assert.match(chat, /expected_deliverables.*用户.*内部复核/u)
   const status = registry().find(tool => tool.name === 'ceo_agent_status')
   assert.match(status.description, /provider.*Kimi.*不.*DSH/u)
@@ -84,6 +86,9 @@ test('ordinary kickoff links the request and carries task facts without copying 
   assert.match(host, /description.*执行.*复核.*必要.*条件/u)
   assert.match(host, /不.*整段对话/u)
   assert.match(host, /kickoff-report.*任务.*条件/u)
+  assert.match(host, /纯文字.*declare-text-root.*\{\}.*capability_id/u)
+  assert.match(host, /纯文字.*省略.*dispatch_workspace/u)
+  assert.match(host, /用户.*职责.*不用.*字段名/u)
 })
 
 test('coordinator schema exposes the native conversation and draft project path', () => {

@@ -83,6 +83,10 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
       }
       if (name === 'ceo_agent_host') {
         const payload = JSON.parse(args.payload || '{}')
+        if (args.action === 'declare-text-root') {
+          if (!autoDispatch) throw new Error('native dispatch unavailable')
+          return autoDispatch.declareTextRoot(exec.agent,payload,exec)
+        }
         if (args.action === 'dispatch-next') {
           if (!autoDispatch) throw new Error('native dispatch unavailable')
           return autoDispatch.next(exec.agent,payload,exec)
@@ -197,10 +201,11 @@ export function apply(ctx, config = {}) {
     '首次开工范围确认后，原需求只用 send 登记一次，已保存就复用回执。单纯表示同意的回复留在宿主对话，不另用 send 创建待办。若有新条件，先核对变化并确认新范围。',
     'respond {message_id, session_id, content, dedupe_key, proposal} 记录对原消息的回复。登记项目时，原需求仍待回复就使用它的 message_id，不能用后面的同意句代替。原消息已回复则不得重复作答。新消息明确要求按原条件建项目时，核对所指需求后回复新消息，指代不清先问用户。不同消息各用独立的 dedupe_key。proposal 含 route、reason、payload。对同一请求重试时保持原 dedupe_key。',
     '普通回答用 direct_answer，proposal.payload 为 {} 空对象。先用 ceo_agent_projects 查看本机项目并复用用户指向的项目。',
-    '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。goal 保留影响交付的业务条件。constraints 会随领取发给所有执行者，只放共享约束。特定岗位所需的材料放进对应任务描述。expected_deliverables 只列用户要的成果，内部复核不另算交付。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
+    '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。goal 保留影响交付的业务条件。constraints 会随领取发给所有执行者。逐项保留共享约束，分清读、写、工具联网和对外发送。内部材料的具体内容不能写进共享字段，只写入相应任务描述。expected_deliverables 只列用户要的成果，内部复核不另算交付。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
   ].join(' ')
-  const nativePlanGuide = '普通 L1 先在对话中向用户说明分工与依赖、独立复核、宿主与模型、工作目录、读写范围和可能消耗的模型额度。仅获授权规划时不得调用 plan，它会冻结分工并启用项目。'
+  const nativePlanGuide = '普通 L1 先在对话中向用户说明分工与依赖、独立复核、宿主与模型、工作目录、读写范围和可能消耗的模型额度。用职责说明谁做什么，不用接口字段名。仅获授权规划时不得调用 plan，它会冻结分工并启用项目。'
     + '说明 DSH 当前选择的模型，无法确认时说未核实。工单禁止联网只约束执行工具。对话、执行和复核使用的模型仍可能由远程服务提供并计费。不要凭本地项目或会话身份承诺离线或免费。说明 DSH 额度时不要引用 Kimi 计数。'
+    + '经用户确认后，纯文字项目的普通根用 declare-text-root {} 登记本会话能力。使用返回的 capability_id 作为 root_capability_id。纯文字计划省略 dispatch_workspace，任务用 charter={"harness":"dsh","tools":["text"],"read":[],"write":[],"network":"deny"}。'
     + '用户明确批准这份开工范围后才可调用 plan {project_id, nodes, tasks, root_capability_id, dispatch_workspace?}，绑定真实根会话的能力。'
     + '每个节点含 key、title、profile、mission、reason、permissions。根用 router 或 project_manager，执行用 workflow_worker 或 explore_worker。子节点用 parent 指向上级 key，权限不能超过上级。'
     + '每项任务含 key、node（执行节点 key）、title、description、dependencies（前置任务 key 数组）、charter。把该项执行和复核所需的必要事实与条件写进 description，子任务看不到原聊天。不要复制整段对话或无关材料。仅声明真实可用的能力。文本用 text，根会话 declare.tools、执行和复核节点 permissions 及执行任务显式指定的 charter.tools 都要包含它。'
@@ -210,7 +215,7 @@ export function apply(ctx, config = {}) {
   for (const kind of ['coordinator', 'host']) {
     ctx.tools.register(tool(`ceo_agent_${kind}`, kind === 'coordinator'
       ? 'V2 持久对话、用户记忆和本机项目草稿登记。建项目只登记原需求，单纯同意开工不另发 send。当前宿主模型生成回复，禁止隐式 Kimi 调用。'
-      : 'l1-native-events ({}) reads previous local native turn diagnostics only (opt-in); no authority. engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. dispatch-next ({project_id}) starts the next Kernel-selected native role on an explicitly bound ordinary L1 plan; no caller-selected roles. Explicit same-ticket retry only: dispatch-next ({project_id,retry_task_id,retry_attempt_id}) names the exact latest ended attempt; Kernel decides eligibility. After a lost native Reviewer, explicit dispatch-next ({project_id,recover_reviewer_dispatch_id,recover_reviewer_child_id,recover_reviewer_attempt_id}) may recover the same pending review only if the prior child is absent from the live native registry; never repeat worker work. Explicit final QA rework: dispatch-next ({project_id,rework:{task_id,attempt_id,review_id,qa_attempt_id,qa_review_id}}) reopens only the exact accepted prerequisite of a failed sole-consumer QA leaf within its frozen scope; no new task or permission. V2 宿主 Work Order/Result/独立 Review；action=identity 读取当前 DSH 会话身份，不能证明模型或费用。绑定计划后用 action=kickoff-report 只读核对该版本，读取不代表批准。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
+      : 'l1-native-events ({}) reads previous local native turn diagnostics only (opt-in); no authority. engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. dispatch-next ({project_id}) starts the next Kernel-selected native role on an explicitly bound ordinary L1 plan; no caller-selected roles. Explicit same-ticket retry only: dispatch-next ({project_id,retry_task_id,retry_attempt_id}) names the exact latest ended attempt; Kernel decides eligibility. After a lost native Reviewer, explicit dispatch-next ({project_id,recover_reviewer_dispatch_id,recover_reviewer_child_id,recover_reviewer_attempt_id}) may recover the same pending review only if the prior child is absent from the live native registry; never repeat worker work. Explicit final QA rework: dispatch-next ({project_id,rework:{task_id,attempt_id,review_id,qa_attempt_id,qa_review_id}}) reopens only the exact accepted prerequisite of a failed sole-consumer QA leaf within its frozen scope; no new task or permission. 普通 L1 纯文字根登记用 declare-text-root ({})，不派工。V2 宿主 Work Order/Result/独立 Review；action=identity 读取当前 DSH 会话身份，不能证明模型或费用。绑定计划后用 action=kickoff-report 只读核对该版本，读取不代表批准。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
       action: { type: 'string', required: true, description: kind === 'coordinator'
         ? '对话和项目登记使用 status、session、threads、thread、thread-read、send、respond。'
         : branches ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'

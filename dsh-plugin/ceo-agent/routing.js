@@ -286,6 +286,27 @@ export function ordinaryDispatch(ctx, invoke) {
     } catch (error) { return {kind:'deny',reason:error.message} }
   })
 
+  function declareTextRoot(parent,payload,exec) {
+    insist(payload && typeof payload==='object' && !Array.isArray(payload) && Object.keys(payload).length===0,
+      'declare-text-root requires an empty object. Use declare for the full manual contract.')
+    const subagents=ctx.get('subagents')
+    insist(typeof parent?.id==='string' && parent.id.trim() && parent.session?.id===parent.id &&
+      !parent.id.startsWith(prefix) && !isOrdinaryDispatchChild(parent) && actual(parent) &&
+      subagents?.rootOf?.(parent)===parent, '无法核实当前根会话，尚未登记。')
+    const depth=subagents.resolveMaxDepth?.(), spawn=subagents.getProvider?.('spawn')
+    insist(Number.isSafeInteger(depth) && depth>0 && typeof subagents.startActivation==='function' &&
+      spawn?.name==='spawn' && typeof spawn.prepareContinuable==='function',
+      '当前会话无法确认可创建原生子任务，尚未登记。')
+    const selection=parent.model?.current?.()
+    insist(typeof selection?.provider==='string' && selection.provider.trim() &&
+      typeof selection.model==='string' && selection.model.trim(), '无法核实当前模型，尚未登记。')
+    // A capability describes this root. Only an approved plan can bind a project.
+    return call('declare',{identity:identity(parent),model:selection.model,tools:['text'],
+      sessions:'SUPPORTED',subagents:'SUPPORTED',cancel:'UNVERIFIED',resume:'UNVERIFIED',events:'UNVERIFIED',
+      workspace:'当前对话（仅文本）',permission_coverage:'PARTIAL',permission_gaps:['NATIVE_UNGOVERNED'],
+      source_refs:['ToolRunContext.agent.id','dsh:agent.model.current','dsh:subagents.startActivation']},exec.signal)
+  }
+
   async function next(parent,payload,exec) {
     const retry=payload?.retry_task_id!==undefined || payload?.retry_attempt_id!==undefined
     const recoveryKeys=['recover_reviewer_dispatch_id','recover_reviewer_child_id','recover_reviewer_attempt_id']
@@ -374,7 +395,7 @@ export function ordinaryDispatch(ctx, invoke) {
     return call(action,{...payload,identity:ident,attempt_id:c.review.attempt_id,
       evidence_refs:c.review.evidence.map(e=>e.evidence_id),idempotency_key:c.dispatch_id,trace_id:exec.callId},exec.signal)
   }
-  return {next, child, owns:isOrdinaryDispatchChild}
+  return {next, declareTextRoot, child, owns:isOrdinaryDispatchChild}
 }
 
 // This is a model-facing native tool constraint, not a hostile-OS filesystem sandbox.

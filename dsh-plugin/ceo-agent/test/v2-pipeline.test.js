@@ -13,6 +13,11 @@ test('V2 coordinator and host use the actual Cordis Native tool pipeline', { tim
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk
     calls.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : {} })
+    if (req.url === '/api/v2/host/capabilities' && calls.at(-1).body.model === 'already-bound') {
+      res.writeHead(409, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ detail: 'identity already has another capability declaration' }))
+      return
+    }
     if (req.url === '/api/v2/host/tasks/not-ready/claim') {
       res.writeHead(409, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ detail: 'native claim blocked' }))
@@ -178,6 +183,74 @@ test('V2 coordinator and host use the actual Cordis Native tool pipeline', { tim
     const { attempt_id, ...reviewBody } = reviewed
     assert.equal(calls.at(-1).url, '/api/v2/host/attempts/' + attempt_id + '/review')
     assert.deepEqual(calls.at(-1).body, reviewBody)
+
+    // The ordinary text shortcut can only describe this live DSH root.
+    const root = { ...agent, session: { id: agent.id }, model: { current: () => route } }
+    let route = { provider: 'fixture', model: 'text-model' }
+    let live = root, parent = root, depth = 1, activations = 0
+    const spawn = { name: 'spawn', prepareContinuable: () => { activations++ } }
+    let provider = spawn
+    const service = { rootOf: () => parent, resolveMaxDepth: () => depth, startActivation: () => { activations++ },
+      getProvider: name => name === 'spawn' ? provider : undefined }
+    ctx.provide('agents', { get: id => id === root.id ? live : undefined })
+    ctx.provide('subagents', service)
+    const textRoot = (payload = {}, caller = root) =>
+      invoke('host', { action: 'declare-text-root', payload: JSON.stringify(payload) }, caller)
+    const before = calls.length
+    for (const args of [null, false, 1, '', [], { identity: nativeIdentity }, { model: route.model },
+      { tools: ['files'] }, { workspace: 'src' }, { project_id }]) {
+      assert.equal((await textRoot(args)).isError, true)
+    }
+    assert.equal((await textRoot({}, { ...root })).isError, true)
+    assert.equal((await textRoot({}, { id: 'ceo-l1-unbound' })).isError, true)
+    live = null
+    assert.equal((await textRoot()).isError, true)
+    live = root
+    parent = { id: 'another-root' }
+    assert.equal((await textRoot()).isError, true)
+    parent = root
+    root.session.id = 'another-session'
+    assert.equal((await textRoot()).isError, true)
+    root.session.id = root.id
+    for (provider of [undefined, { name: 'spawn' }, { ...spawn, name: 'other' }]) {
+      assert.equal((await textRoot()).isError, true)
+    }
+    provider = spawn
+    for (depth of [0, undefined, '1']) {
+      assert.equal((await textRoot()).isError, true)
+    }
+    depth = 1
+    const start = service.startActivation
+    service.startActivation = undefined
+    assert.equal((await textRoot()).isError, true)
+    service.startActivation = start
+    const selected = route
+    for (route of [null, { provider: 'fixture' }, { model: 'other' }]) {
+      assert.equal((await textRoot()).isError, true)
+    }
+    assert.equal(calls.length, before)
+    route = selected
+    const textResult = await textRoot()
+    assert.equal(textResult.isError, false, JSON.stringify(textResult))
+    assert.equal(calls.length, before + 1)
+    assert.equal(calls.at(-1).url, '/api/v2/host/capabilities')
+    const sent = calls.at(-1).body
+    assert.deepEqual(sent.identity, nativeIdentity)
+    assert.equal(sent.model, route.model)
+    assert.deepEqual(sent.tools, ['text'])
+    assert.equal(sent.sessions, 'SUPPORTED')
+    assert.equal(sent.subagents, 'SUPPORTED')
+    assert.equal(sent.workspace, '当前对话（仅文本）')
+    assert.equal(sent.permission_coverage, 'PARTIAL')
+    assert.ok(sent.permission_gaps.length && sent.source_refs.length)
+    for (const feature of ['cancel', 'resume', 'events']) assert.equal(sent[feature], 'UNVERIFIED')
+    assert.equal(sent.usage ?? 'UNAVAILABLE', 'UNAVAILABLE')
+    route = { ...selected, model: 'already-bound' }
+    const conflict = await textRoot()
+    assert.equal(conflict.isError, true)
+    assert.match(conflict.content[0].text, /409/)
+    assert.equal(calls.length, before + 2)
+    assert.equal(activations, 0)
   } finally {
     for (let i = 0; i < names.length; i++) {
       if (previous[i] === undefined) delete process.env[names[i]]

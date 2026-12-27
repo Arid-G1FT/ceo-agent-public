@@ -12,7 +12,7 @@ V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` �
 
 1. 复用当前真实会话映射和线程。首次映射时由 `ceo_agent_host` 的 `identity` 取得身份，再用 `session {harness, provider_session_id}`。`threads {session_id}` 列出现有线程，`thread-read {thread_id}` 读取对话。需要新线程时才用 `thread {session_id, title?}`。需要恢复用户偏好或记忆时，可使用 `profile` 和 `memories`。
 2. `send {session_id, thread_id, content, dedupe_key}` 保存用户原话和换行。收到 `SAVED_AWAITING_REPLY` 表示本机已保存这条消息，仍需当前宿主回复。保留回执中的 `message_id`，无需重发。底层 API 状态为 `UNCONFIGURED`。需要核对原话时用 `thread-read`。使用 `respond {message_id, session_id, content, dedupe_key, proposal}` 记录回复，`proposal` 包含 `route`、`reason`、`payload`。同一请求重试沿用原 `dedupe_key`。不同消息分别用不同的键。
-3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。原需求仍待回复时，登记项目要用原需求的 `message_id`，不要改用后来同意开工那句话的编号。如果原消息已经回复过，不能再次回复它。遇到新消息明确要求按之前的条件建项目，核对原要求，再回复这条新消息。指代不清时先问清楚。项目目标要留住影响交付的业务条件。所有执行者领取任务都能看到 `constraints`，这里只写共享约束。特定岗位所需的材料放进对应任务描述。交付清单只列用户要的成果，团队内部的核对步骤另记。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
+3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。原需求仍待回复时，登记项目要用原需求的 `message_id`，不要改用后来同意开工那句话的编号。如果原消息已经回复过，不能再次回复它。遇到新消息明确要求按之前的条件建项目，核对原要求，再回复这条新消息。指代不清时先问清楚。项目目标要留住影响交付的业务条件。所有执行者领取任务都能看到 `constraints`。逐项保留读、写、工具联网和对外发送等共同限制。内部交接的具体内容只写进需要它的任务描述，共享字段只说明哪些内容不能对外。交付清单只列用户要的成果，团队内部的核对步骤另记。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
 
 **一次确认如何开工。** 先展示分工和权限。用户仅同意原方案时，确认记录留在宿主对话。只为原需求调用一次 `send`，已保存就复用回执，用对应的 `message_id` 登记草稿。不要再为一句“同意”创建另一条待办。如果用户同时修改了条件，需核对并确认变化后的范围。
 
@@ -53,6 +53,8 @@ V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` �
 **先看本次使用的模型。** 普通 L1 使用 DSH 当前选择的模型。沟通分工就可能消耗额度，开工后起草与复核还可能分别计费。工单禁止联网约束的是执行工具。选用远程模型时，任务所需的内容仍可能发往模型服务。无法核实模型或费用时请明确说明，并在 DSH 中核对。`identity` 只能核对会话身份。上面的 Fake 模式仅适用于 V1 兼容工具。
 
 先在对话中列出岗位、依赖、独立复核、使用的宿主与模型、工作目录、读写范围和可能消耗的额度。仅同意制定方案时，保留草稿并等待答复。用户明确批准开工范围后，才可提交 `plan`。该调用会冻结分工并启用项目，不能用它预览方案。提交后展示 `kickoff-report` 的本机链接与版本，核对批准是否覆盖这份报告。如果范围改变或批准不足，停止派发并说明差异。
+
+For an approved text-only project, call `ceo_agent_host` with action `declare-text-root` and payload `{}` from the live ordinary DSH root. It observes the session, model selection and delegation service, declares only `text`, and returns a `capability_id`. Use it as `root_capability_id`. Omit `dispatch_workspace` and keep the charter's read and write lists empty with network set to `deny`. The scope applies to Kernel work orders. Existing tools in the host conversation stay available. This declaration neither approves a plan nor starts a worker. If the session already has a different declaration, the Kernel keeps it and reports a conflict. File projects still require the full `declare` contract.
 
 At the existing local kickoff, declare the real coordinator root first, then the owner-approved ordinary host plan can include its `root_capability_id` and, for native file work, the exact canonical absolute `dispatch_workspace`. These fields do not replace protected engineering planning or native admission. They express the ordinary local single-user operator's project binding, not a cryptographic owner receipt.
 
