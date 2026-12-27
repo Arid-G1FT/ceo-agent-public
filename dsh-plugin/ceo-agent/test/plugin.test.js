@@ -65,6 +65,34 @@ test('native kickoff distinguishes tool permissions from model use and orders th
   assert.match(guide, /同一.*范围.*无需重复/u)
 })
 
+test('ordinary kickoff links the request and carries task facts without copying the conversation', () => {
+  const guide = name => registry().find(tool => tool.name === name).parameters.properties.payload.description
+  const chat = guide('ceo_agent_coordinator')
+  assert.match(chat, /SAVED_AWAITING_REPLY.*message_id.*不.*重发/u)
+  assert.match(chat, /原需求.*message_id.*不能.*同意句/u)
+  assert.match(chat, /确认.*原需求.*只.*send.*一次/u)
+  assert.match(chat, /单纯.*同意.*宿主.*不.*send/u)
+  assert.match(chat, /新条件.*确认/u)
+  assert.match(chat, /goal.*业务条件/u)
+  assert.match(chat, /constraints.*所有.*共享.*任务描述/u)
+  assert.match(chat, /内部.*具体.*不.*共享/u)
+  assert.match(chat, /读.*写.*工具联网.*发送/u)
+  assert.match(chat, /expected_deliverables.*用户.*内部复核/u)
+  const status = registry().find(tool => tool.name === 'ceo_agent_status')
+  assert.match(status.description, /provider.*Kimi.*不.*DSH/u)
+  assert.match(chat, /原需求.*待回复.*message_id/u)
+  assert.match(chat, /已回复.*不得重复.*新.*明确.*建项目.*不清.*先问/u)
+  const host = guide('ceo_agent_host')
+  assert.match(host, /description.*执行.*复核.*必要.*条件/u)
+  assert.match(host, /不.*整段对话/u)
+  assert.match(host, /kickoff-report.*任务.*条件/u)
+  assert.match(host, /纯文字.*declare-text-root.*\{\}.*capability_id/u)
+  assert.match(host, /纯文字.*省略.*dispatch_workspace/u)
+  assert.match(host, /同一.*根.*模型.*仅.*text.*复用.*回执/u)
+  assert.match(host, /409.*保留.*草稿.*不.*重试/u)
+  assert.match(host, /用户.*职责.*不用.*字段名/u)
+})
+
 test('coordinator schema exposes the native conversation and draft project path', () => {
   const tool = registry().find(item => item.name === 'ceo_agent_coordinator')
   const { action, payload } = tool.parameters.properties
