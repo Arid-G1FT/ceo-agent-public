@@ -194,7 +194,7 @@ export function apply(ctx, config = {}) {
     'payload 是 JSON 对象字符串。先复用当前的原生会话映射和已有对话线程，缺少映射时用 ceo_agent_host 的 identity 获取身份，再调用 session {harness, provider_session_id}。',
     'status {} 查状态，threads {session_id} 列已有线程，thread {session_id, title?} 只在需要新线程时调用，thread-read {thread_id} 读取原话。',
     'send {session_id, thread_id, content, dedupe_key} 原样保存本次需求，保留换行。收到 SAVED_AWAITING_REPLY 表示 API 返回 UNCONFIGURED，原话已保存。记下 message_id，由当前宿主回答，不必重发。需要核对时用 thread-read。',
-    'respond {message_id, session_id, content, dedupe_key, proposal} 记录对原消息的回复。登记项目请回复原需求的 message_id，不能用后面的同意句代替。不同消息各用独立的 dedupe_key。proposal 含 route、reason、payload。对同一请求重试时保持原 dedupe_key。',
+    'respond {message_id, session_id, content, dedupe_key, proposal} 记录对原消息的回复。登记项目时，原需求仍待回复就使用它的 message_id，不能用后面的同意句代替。原消息已回复则不得重复作答。新消息明确要求按原条件建项目时，核对所指需求后回复新消息，指代不清先问用户。不同消息各用独立的 dedupe_key。proposal 含 route、reason、payload。对同一请求重试时保持原 dedupe_key。',
     '普通回答用 direct_answer，proposal.payload 为 {} 空对象。先用 ceo_agent_projects 查看本机项目并复用用户指向的项目。',
     '用户明确需要新项目时用 project，proposal.payload 含 title、goal，可选 constraints、expected_deliverables，登记一份空草稿。goal 和 constraints 保留影响交付的业务条件。省略 plan。需要原生分工时再使用 ceo_agent_host 的 plan，依照真实范围和开工审批。',
   ].join(' ')

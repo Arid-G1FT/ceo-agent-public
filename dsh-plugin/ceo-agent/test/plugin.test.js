@@ -71,6 +71,8 @@ test('ordinary kickoff links the request and carries task facts without copying 
   assert.match(chat, /SAVED_AWAITING_REPLY.*message_id.*不.*重发/u)
   assert.match(chat, /原需求.*message_id.*不能.*同意句/u)
   assert.match(chat, /goal.*业务条件/u)
+  assert.match(chat, /原需求.*待回复.*message_id/u)
+  assert.match(chat, /已回复.*不得重复.*新.*明确.*建项目.*不清.*先问/u)
   const host = guide('ceo_agent_host')
   assert.match(host, /description.*执行.*复核.*必要.*条件/u)
   assert.match(host, /不.*整段对话/u)

@@ -12,7 +12,7 @@ V2 由当前 DSH 模型担任 chief-of-staff，通过 `ceo_agent_coordinator` �
 
 1. 复用当前真实会话映射和线程。首次映射时由 `ceo_agent_host` 的 `identity` 取得身份，再用 `session {harness, provider_session_id}`。`threads {session_id}` 列出现有线程，`thread-read {thread_id}` 读取对话。需要新线程时才用 `thread {session_id, title?}`。需要恢复用户偏好或记忆时，可使用 `profile` 和 `memories`。
 2. `send {session_id, thread_id, content, dedupe_key}` 保存用户原话和换行。收到 `SAVED_AWAITING_REPLY` 表示本机已保存这条消息，仍需当前宿主回复。保留回执中的 `message_id`，无需重发。底层 API 状态为 `UNCONFIGURED`。需要核对原话时用 `thread-read`。使用 `respond {message_id, session_id, content, dedupe_key, proposal}` 记录回复，`proposal` 包含 `route`、`reason`、`payload`。同一请求重试沿用原 `dedupe_key`。不同消息分别用不同的键。
-3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。登记时回复原需求的 `message_id`，不要改用后来同意开工那句话的编号。项目目标和限制要留住影响交付的业务条件。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
+3. 普通回答用 `proposal.route=direct_answer` 和空的 `proposal.payload={}`。用 `ceo_agent_projects` 查找并复用已有项目。用户明确需要新项目时，用 `proposal.route=project`，在 `proposal.payload` 中提供 `title`、`goal`，可选 `constraints`、`expected_deliverables`。原需求仍待回复时，登记项目要用原需求的 `message_id`，不要改用后来同意开工那句话的编号。如果原消息已经回复过，不能再次回复它。遇到新消息明确要求按之前的条件建项目，核对原要求，再回复这条新消息。指代不清时先问清楚。项目目标和限制要留住影响交付的业务条件。此步骤登记一份空草稿，省略 `plan`。需要原生分工时再通过 `ceo_agent_host` 的 `plan` 核对并绑定已获批准的范围。
 
 **确认每位执行者能看到什么。** 子任务不会自动收到原聊天。把各自需要的事实、适用条件和交付要求放进相应任务的 `description`，不要转发整段对话或无关材料。派发前按同一版开工报告逐项核对。如果用户要求两份不同受众的文稿，请分别写明哪些内容只能出现在内部稿。
 
