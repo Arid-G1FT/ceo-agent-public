@@ -40,6 +40,8 @@ class CeoAgentPluginTest(unittest.TestCase):
             ("ambiguous source excerpt for this project", "原需求.*多次.*接收人"),
             ("invalid source excerpt for this project", "原需求.*原话"),
             ("source excerpts require an independent native text task", "纯文字.*上游"),
+            ("reviewed inputs require native text tasks", "文本.*文件"),
+            ("reviewed inputs require excerpts and one name per dependency", "reviewed_inputs.*dependencies.*excerpts"),
             (marker, "计划字段"),
         ]
         body = {"project_id": "draft", "nodes": [{"key": marker}]}

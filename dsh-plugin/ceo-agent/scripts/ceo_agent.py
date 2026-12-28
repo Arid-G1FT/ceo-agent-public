@@ -102,6 +102,10 @@ def plan_rejection(raw):
                 "请核对登记这个项目的原需求。标题和每条素材都要取自用户原话，不能复制整段或重复选取。",
             "source excerpts require an independent native text task":
                 "原话摘录用于已绑定根会话的独立纯文字工单，不能带上游依赖或文件操作。",
+            "reviewed inputs require native text tasks":
+                "复核原件交接仅用于原生纯文本工单，不添加文件权限。",
+            "reviewed inputs require excerpts and one name per dependency":
+                "reviewed_inputs 请为每个 dependencies 前置编号指定一份不同名的原件，description 只用 excerpts 引用用户原话。",
             "unknown accountable node": "请检查工单指定的执行者编号是否存在。",
             "native workspace requires a bound dispatch root": "使用工作目录前请检查根会话绑定。",
         }

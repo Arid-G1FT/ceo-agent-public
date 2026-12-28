@@ -267,17 +267,94 @@ def _rework(db,pid,current,body):
              not any(d["status"] in ("PENDING","APPROVED") and
                      (d.get("requested_action")==action or d.get("approved_action")==action) for d in decisions),
              "reconcile existing release decision or delivery before rework")
-    qa_order=get(db,"host_work_orders",body.qa_attempt_id)["order"]
-    upstream={a["artifact_id"]:a for a in qa_order["upstream_artifacts"]}
-    for aid in prior["artifact_ids"]:
-        a=get(db,"artifacts",aid)
-        need(upstream.get(aid)=={k:a[k] for k in ("artifact_id","version","sha256","name")},
-             "failed leaf did not test the current accepted prerequisite")
+    qa_work=get(db,"host_work_orders",body.qa_attempt_id)
+    if qa.get("reviewed_inputs"):
+        # The consumer is only allowed the selected original, never its siblings.
+        need(target["task_id"] in qa["reviewed_inputs"], "rework target is not a selected prerequisite")
+        reviewed_text(db, qa, qa_work)
+    else:
+        upstream={a["artifact_id"]:a for a in qa_work["order"]["upstream_artifacts"]}
+        for aid in prior["artifact_ids"]:
+            a=get(db,"artifacts",aid)
+            need(upstream.get(aid)=={k:a[k] for k in ("artifact_id","version","sha256","name")},
+                 "failed leaf did not test the current accepted prerequisite")
     need(any(f.get("severity") in ("high","blocker","critical","major") for f in review["findings"]),
          "leaf has no material defect finding")
     facts={**body.model_dump(),"qa_task_id":qa["task_id"],"findings":review["findings"],"evidence_refs":review["evidence_refs"]}
     reject_secret(facts)
     return target,facts
+
+
+MAX_REVIEW_BYTES = 64_000
+
+
+def reviewed_text(db, task, work, remaining=MAX_REVIEW_BYTES):
+    """Use only versions pinned by this worker. Do not project other messages or sibling files."""
+    expected = task["reviewed_inputs"]
+    pending = set(expected)
+    reads = {item["artifact_id"]: item for item in work.get("inputs", [])}
+    verified = []
+    for ref in work["order"]["upstream_artifacts"]:
+        aid = ref["artifact_id"]
+        receipt = reads.get(aid)
+        need(receipt and all(receipt.get(k) == v for k, v in ref.items()),
+             "consume each required reviewed input before submitting")
+        source, item, data = governance.reviewed(db, aid, task["project_id"], max_bytes=remaining)
+        sid = source["task_id"]
+        need(sid in pending and source["status"] == "DONE" and item["name"] == expected[sid]
+             and source["attempt_ids"] and source["attempt_ids"][-1] == item["attempt_id"] == receipt.get("attempt_id")
+             and all(item[k] == v for k, v in ref.items())
+             and get(db, "attempts", item["attempt_id"])["review_id"] == receipt.get("review_id"),
+             "reviewed input no longer matches this order")
+        pending.remove(sid)
+        remaining -= len(data)
+        verified.append({**ref, "review_id": receipt["review_id"], "content": data.decode("utf-8")})
+    need(not pending, "missing required reviewed input")
+    return verified
+
+
+def check_downstream_room(db, task, sizes):
+    """Account for pending submissions under the same result transaction, without sharing their contents."""
+    tasks = {t["task_id"]: t for t in db.list("tasks", "project_id", task["project_id"])}
+    origin = task["task_id"]
+    for consumer in tasks.values():
+        selected = consumer.get("reviewed_inputs") or {}
+        if consumer["status"] == "CANCELLED" or origin not in selected:
+            continue
+        # A legal submission needs at least one byte per required output, or one nonempty result.
+        needed = max(1, len(consumer.get("handoff_names", []))) + sizes[selected[origin]]
+        for key, name in selected.items():
+            if key == origin:
+                continue
+            peer = tasks[key]
+            attempts = peer["attempt_ids"]
+            attempt = get(db, "attempts", attempts[-1]) if attempts else None
+            if (attempt and attempt["status"] == "SUBMITTED"
+                    and (not attempt.get("review_id") or peer["status"] == "DONE")):
+                other = get(db, "host_work_orders", attempt["attempt_id"]).get("handoff_sizes", {})
+                need(name in other, "missing submitted handoff size")
+                needed += other[name]
+            else:
+                needed += 1
+        need(needed <= MAX_REVIEW_BYTES, "shorten the original to leave downstream review space", 422)
+
+
+def check_text_handoff(db, task, work, artifacts):
+    if not (task.get("handoff_names") or task.get("reviewed_inputs")):
+        return
+    sizes = {}
+    for name in task.get("handoff_names", []):
+        matches = [a for a in artifacts if a.name == name]
+        need(len(matches) == 1 and matches[0].content_type in ("text/plain", "text/markdown"),
+             "submit one text original under each agreed handoff name", 422)
+        sizes[name] = len(matches[0].content.encode("utf-8"))
+    remaining = MAX_REVIEW_BYTES - sum(len(a.content.encode("utf-8")) for a in artifacts)
+    need(remaining >= 0, "text handoff exceeds review size", 422)
+    if task.get("reviewed_inputs"):
+        reviewed_text(db, task, work, remaining)
+    if sizes:
+        check_downstream_room(db, task, sizes)
+        db.update("host_work_orders", work["order"]["attempt_id"], {"handoff_sizes": sizes})
 
 
 def dispatch_next(pid,body):
@@ -325,7 +402,7 @@ def dispatch_next(pid,body):
         review=None
         if phase=="reviewer":
             from services.control_plane.exchange import reference
-            artifacts=[]; remaining=64_000
+            artifacts=[]; remaining=MAX_REVIEW_BYTES
             for aid in attempt["artifact_ids"]:
                 a=get(db,"artifacts",aid); data=governance.host_artifact_bytes(a,attempt,task,max_bytes=remaining)
                 remaining-=len(data)
@@ -333,6 +410,9 @@ def dispatch_next(pid,body):
             evidence=[get(db,"evidence",eid) for eid in attempt["evidence_ids"]]
             need(evidence and {e["artifact_id"] for e in evidence}==set(attempt["artifact_ids"]),"incomplete independent review input")
             review={"attempt_id":attempt["attempt_id"],"evidence":[{k:e[k] for k in ("evidence_id","artifact_id","statement")} for e in evidence],"artifacts":artifacts}
+            if task.get("reviewed_inputs"):
+                work = get(db, "host_work_orders", attempt["attempt_id"])
+                review["inputs"] = reviewed_text(db, task, work, remaining)
             reject_secret(review)
         dispatch_id=new_id(); child_id="ceo-l1-"+new_id()
         row={"setting_id":"ordinary-dsh-activation:"+dispatch_id,"native_dispatch_project":pid,"dispatch_id":dispatch_id,
