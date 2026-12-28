@@ -22,6 +22,7 @@
   },
   "files": [
     "index.js",
+    "chat-final.js",
     "routing.js",
     "l1-native-events.js",
     "client.js",
@@ -42,7 +43,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4 <5.0.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.1 <0.3.0"
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.1 <0.3.0",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.1 <0.3.0"
   },
   "license": "MIT",
   "private": true

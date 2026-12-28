@@ -1,5 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { attachNativeObservation } from './l1-native-events.js'
+import { attachChatFinal } from './chat-final.js'
 import { runHelper } from './client.js'
 import { createCloudProjectClient } from './cloud-project.js'
 import { managedBranches, runtimeInvoker, ordinaryDispatch, isOrdinaryDispatchChild } from './routing.js'
@@ -13,13 +14,14 @@ const output = {
 }
 
 function cardTitle(name, args) {
+  if (name === 'ceo_agent_host' && args.action === 'chat-final') return '已复核定稿'
   if (name === 'ceo_agent_host' && args.action === 'kickoff-report') return '审批请求'
   if (name === 'ceo_agent_decisions') return '待决策'
   if (name === 'ceo_agent_artifacts') return '交付产物'
   if (name === 'ceo_agent_open_dashboard') return '云工作台'
 }
 
-function tool(name, description, parameters, command, timeoutMs = 25000, runCloud, branches, nativeObservation, autoDispatch) {
+function tool(name, description, parameters, command, timeoutMs = 25000, runCloud, branches, nativeObservation, autoDispatch, chat) {
   const longRunning = timeoutMs > 25000
   const listMetadata = name === 'ceo_agent_decisions' || name === 'ceo_agent_artifacts' ? new WeakMap() : null
   return defineTool({
@@ -33,6 +35,7 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
         if (name === 'ceo_agent_open_dashboard') return { url: value.url, opened: value.browser_opened === true }
         const meta = { authority: 'LOCAL_KERNEL' }
         if (name === 'ceo_agent_host') {
+          if (args.action === 'chat-final') return { ...meta, final: value.final }
           if (typeof value.local_report_url === 'string') meta.url = value.local_report_url
           return meta
         }
@@ -56,6 +59,9 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
       if (!title) return
       if (result.isError) return { card: 'generic', title: `🔴 ${title}读取失败` }
       const meta = result.meta || {}
+      if (args.action === 'chat-final') {
+        return { card: 'generic', title, content: [{ type: 'text', text: '请在原对话的定稿卡片确认查看全文。' }] }
+      }
       const scope = meta.authority === 'LOCAL_KERNEL' ? '\n来源：本机 Kernel' : ''
       if (!meta.url && !Number.isSafeInteger(meta.count)) {
         return { card: 'generic', title: `${title}详情不可用`, content: [{ type: 'text', text: scope.trim() }] }
@@ -83,6 +89,10 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
       }
       if (name === 'ceo_agent_host') {
         const payload = JSON.parse(args.payload || '{}')
+        if (args.action === 'chat-final') {
+          if (!chat) throw new Error('当前宿主不支持定稿卡片。')
+          return chat.prepare(exec.agent, payload, exec.signal)
+        }
         if (args.action === 'declare-text-root') {
           if (!autoDispatch) throw new Error('native dispatch unavailable')
           return autoDispatch.declareTextRoot(exec.agent,payload,exec)
@@ -134,6 +144,7 @@ function tool(name, description, parameters, command, timeoutMs = 25000, runClou
 
 export function apply(ctx, config = {}) {
   const legacy = config.legacy === true
+  const chat = attachChatFinal(ctx)
   const nativeObservation = attachNativeObservation(ctx, config.nativeObservations === true)
   const branches = config.managedRoutes === true ? managedBranches(ctx, runtimeInvoker(runHelper)) : null
   const autoDispatch = typeof ctx.on === 'function' && typeof ctx.get === 'function'
@@ -220,12 +231,14 @@ export function apply(ctx, config = {}) {
       : 'l1-native-events ({}) reads previous local native turn diagnostics only (opt-in); no authority. engineering-seat-providers ({}) 只读查正式席位支持，不授予写权。 Read existing project receipts with continuation-preview ({project_id}); read-only, never transfers a seat. dispatch-next ({project_id}) starts the next Kernel-selected native role on an explicitly bound ordinary L1 plan; no caller-selected roles. Explicit same-ticket retry only: dispatch-next ({project_id,retry_task_id,retry_attempt_id}) names the exact latest ended attempt; Kernel decides eligibility. After a lost native Reviewer, explicit dispatch-next ({project_id,recover_reviewer_dispatch_id,recover_reviewer_child_id,recover_reviewer_attempt_id}) may recover the same pending review only if the prior child is absent from the live native registry; never repeat worker work. Explicit final QA rework: dispatch-next ({project_id,rework:{task_id,attempt_id,review_id,qa_attempt_id,qa_review_id}}) reopens only the exact accepted prerequisite of a failed sole-consumer QA leaf within its frozen scope; no new task or permission. 普通 L1 纯文字根登记用 declare-text-root ({})，不派工。V2 宿主 Work Order/Result/独立 Review；action=identity 读取当前 DSH 会话身份，不能证明模型或费用。绑定计划后用 action=kickoff-report 只读核对该版本，读取不代表批准。各Agent自行提交，不能代传他人身份或自写DONE。持工单租约使用 peers/send/inbox/ack/resolve/consume/workspace。', {
       action: { type: 'string', required: true, description: kind === 'coordinator'
         ? '对话和项目登记使用 status、session、threads、thread、thread-read、send、respond。'
-        : branches ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
-          : '冻结 V2 合同中的动作名' },
+        : '仅用户明确要求在当前聊天交付指定定稿全文时，原负责人可用 chat-final {project_id,task_id,artifact_id,version}，每次一份。'
+          + '从任务和交付物列表核对当前版本，同名时先按原件编号向用户澄清。AWAITING_OWNER 只表示卡片就绪，请用户点击确认。勿声称已交付。'
+          + (branches ? '工单动作或 branch-start/branch-order/branch-status/branch-select/branch-reattach'
+            : '冻结 V2 合同中的动作名') },
       payload: { type: 'string', default: '{}', description: kind === 'host'
         ? nativePlanGuide + 'V2 JSON 对象字符串。Automatically created dispatch-next child: identity, declare and claim each require payload `{}` (empty JSON object); the adapter supplies identity, role, attempt and lease from the actual reservation. Never supply those fields. Worker submit accepts only status, summary, artifacts, evidence, open_questions, cleanup_status; reviewer review accepts only conclusion, findings, unverified. 以上自动派发子会话规则优先，下面的完整声明和评审参数仅适用于普通手动会话。declare：将 identity 动作返回的真实 identity 对象嵌入 identity: {harness, provider_session_id, agent_id}，不要平铺身份字段；填写 model、实际 tools、sessions、subagents、cancel、resume、events、workspace、permission_coverage、permission_gaps、source_refs。review：attempt_id、identity、evidence_refs、conclusion、trace_id、idempotency_key；findings 是对象数组，例如 [{"severity":"info","reason":"核验依据"}]，不是字符串数组；无发现用 []，未核实项填 unverified。以本机 Kernel GET /openapi.json 的 CapabilityDeclaration、ReviewSubmission 及 packages/contracts/v2.py 为准。不得编造身份、能力或核验结果。'
         : coordinatorGuide },
-    }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation, autoDispatch))
+    }, args => [kind, args.action, '--payload', args.payload || '{}'], 25000, undefined, branches, nativeObservation, autoDispatch, chat))
   }
   const projectId = { type: 'string', required: true, description: '项目 UUID' }
   const target = { type: 'string', enum: ['local', 'cloud'], default: 'local',

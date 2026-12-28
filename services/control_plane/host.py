@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import Field, model_validator
 
@@ -27,7 +27,7 @@ from packages.contracts.deerflow_context import (
 from packages.contracts.deerflow_report import retained_report_outputs
 from services.control_plane.foundation import PermissionInput, evaluate_permission
 from services.control_plane.store import Store
-from services.control_plane import governance, kickoff_report, planning, routing, host_dispatch
+from services.control_plane import governance, kickoff_report, planning, routing, host_dispatch, host_final
 
 router = APIRouter(prefix="/api/v2/host")
 
@@ -140,6 +140,14 @@ def host_plan(project_id: str, body: HostPlanRequest):
 @router.post("/projects/{project_id}/dispatch-next")
 def dispatch_next(project_id: str, body: host_dispatch.DispatchInput):
     return host_dispatch.dispatch_next(project_id, body)
+
+
+@router.post("/projects/{project_id}/chat-final")
+def chat_final(project_id: UUID, body: host_final.ChatFinal, request: Request, response: Response):
+    if "origin" in request.headers or "sec-fetch-site" in request.headers:
+        raise HTTPException(403, "请从原负责人所在的聊天中打开")
+    response.headers["Cache-Control"] = "no-store"
+    return host_final.deliver(str(project_id), body, getattr(request.app.state, "chat_consent_sha", None))
 
 
 @router.post("/projects/{project_id}/dispatch-observed")

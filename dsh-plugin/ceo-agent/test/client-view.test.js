@@ -95,3 +95,69 @@ test('DSH Web Client registers safe, distinct tool cards in the official keyed s
   const ordinary = render('ceo_agent_host', { action: 'identity' }, { content: [{ type: 'text', text: 'OBSERVED' }] })
   assert.match(JSON.stringify(ordinary), /ceo_agent_host.*OBSERVED/)
 })
+
+test('the final card displays only a trusted click result as plain text in the active chat', async () => {
+  const original = '　第一行\n\n<img src="not-a-link"> **原文**'
+  const artifact = '21000000-0000-4000-8000-000000000002'
+  const final = { offer: exampleId, artifact_id: artifact, name: '同名.txt', task: '值班卡', project: '参观', version: '1' }
+  const argsRaw = JSON.stringify({ action: 'chat-final' })
+  const block = { call: { argsRaw }, meta: { authority: 'LOCAL_KERNEL', final } }
+  let component, pluginView, cleanup, retained = true, resolve
+  const calls = [], state = []
+  let slot
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(initial) {
+      const n = slot++
+      if (!(n in state)) state[n] = typeof initial === 'function' ? initial() : initial
+      return [state[n], value => { state[n] = value }]
+    },
+    useEffect(fn) { cleanup ??= fn() },
+    useRef: () => state[slot++] ??= { current: null },
+  }
+  vm.runInNewContext(readFileSync(new URL('client-view.js', plugin), 'utf8'), {
+    URL, AbortController, crypto: { getRandomValues: a => a.fill(0xAE2436B5) },
+    window: { __ModuleLoader__: { load({ factory }) { pluginView = factory(() => react) } } },
+  })
+  const rpc = { call(...args) { calls.push(args); return new Promise(done => { resolve = done }) } }
+  pluginView.apply({
+    get(key) { if (key === 'connection') return { rpc } },
+    slots: {
+      inject(_key, fn) { Array.from(fn()) },
+      register({ key }, fn) { if (key === 'ceo_agent_host') component = fn },
+    },
+  })
+  const owner = () => component({ toolName: 'ceo_agent_host', phase: 'result', sessionId: 'current',
+    block, useSessionRetainInfo: () => ({ retainedBy: { mainView: retained ? 1 : 0 } }) })
+  const draw = node => { slot = 0; return node.type(node.props) }
+  const find = (el, type) => el?.type === type ? el : el?.children?.map(x => find(x, type)).find(Boolean)
+  const card = draw(owner())
+  assert.match(JSON.stringify(card), /值班卡/)
+  assert.ok(JSON.stringify(card).includes(artifact))
+  final.artifact_id = exampleId
+  assert.ok(!JSON.stringify(draw(owner())).includes(artifact))
+  final.artifact_id = artifact
+  assert.equal(calls.length, 0)
+  const click = find(card, 'button').props.onClick
+  await click({ isTrusted: false })
+  assert.equal(calls.length, 0)
+  const request = click({ isTrusted: true })
+  assert.match(JSON.stringify(draw(owner())), /核对码 AE2436B5/)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].slice(0, 2), ['/api', 'ceoChatFinal/show'])
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0][2].args)),
+    { sessionId: 'current', offer: exampleId, code: 'AE2436B5' })
+  resolve({ ok: true, value: original })
+  await request
+  const shown = draw(owner())
+  const pre = find(shown, 'pre')
+  assert.equal(pre.children[0], original)
+  assert.equal(pre.props.dangerouslySetInnerHTML, undefined)
+  assert.equal(find(shown, 'a'), undefined)
+  assert.equal(find(shown, 'button'), undefined)
+  assert.equal(JSON.stringify(block).includes('第一行'), false)
+  retained = false
+  assert.equal(find(draw(owner()), 'pre'), undefined)
+  cleanup()
+  assert.ok(calls[0][3].aborted)
+})
