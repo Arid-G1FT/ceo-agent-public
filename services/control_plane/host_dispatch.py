@@ -313,17 +313,48 @@ def reviewed_text(db, task, work, remaining=MAX_REVIEW_BYTES):
     return verified
 
 
+def check_downstream_room(db, task, sizes):
+    """Account for pending submissions under the same result transaction, without sharing their contents."""
+    tasks = {t["task_id"]: t for t in db.list("tasks", "project_id", task["project_id"])}
+    origin = task["task_id"]
+    for consumer in tasks.values():
+        selected = consumer.get("reviewed_inputs") or {}
+        if origin not in selected:
+            continue
+        # A legal submission needs at least one byte per required output, or one nonempty result.
+        needed = max(1, len(consumer.get("handoff_names", []))) + sizes[selected[origin]]
+        for key, name in selected.items():
+            if key == origin:
+                continue
+            peer = tasks[key]
+            attempts = peer["attempt_ids"]
+            attempt = get(db, "attempts", attempts[-1]) if attempts else None
+            if (attempt and attempt["status"] == "SUBMITTED"
+                    and (not attempt.get("review_id") or peer["status"] == "DONE")):
+                other = get(db, "host_work_orders", attempt["attempt_id"]).get("handoff_sizes", {})
+                need(name in other, "missing submitted handoff size")
+                needed += other[name]
+            else:
+                needed += 1
+        need(needed <= MAX_REVIEW_BYTES, "shorten the original to leave downstream review space", 422)
+
+
 def check_text_handoff(db, task, work, artifacts):
     if not (task.get("handoff_names") or task.get("reviewed_inputs")):
         return
+    sizes = {}
     for name in task.get("handoff_names", []):
         matches = [a for a in artifacts if a.name == name]
         need(len(matches) == 1 and matches[0].content_type in ("text/plain", "text/markdown"),
              "submit one text original under each agreed handoff name", 422)
+        sizes[name] = len(matches[0].content.encode("utf-8"))
     remaining = MAX_REVIEW_BYTES - sum(len(a.content.encode("utf-8")) for a in artifacts)
     need(remaining >= 0, "text handoff exceeds review size", 422)
     if task.get("reviewed_inputs"):
         reviewed_text(db, task, work, remaining)
+    if sizes:
+        check_downstream_room(db, task, sizes)
+        db.update("host_work_orders", work["order"]["attempt_id"], {"handoff_sizes": sizes})
 
 
 def dispatch_next(pid,body):

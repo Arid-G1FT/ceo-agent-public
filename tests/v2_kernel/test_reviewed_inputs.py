@@ -392,3 +392,56 @@ def test_reviewed_inputs_rework_checks_only_selected_original_and_its_receipt(cl
     assert retry["rework"]["findings"] == rejected.json()["findings"]
     assert db.get("attempts", original["attempt_id"]) == original
     assert db.get("host_work_orders", aid)["inputs"] == inputs
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_reviewed_inputs_reserve_room_before_accepting_last_source(client, tmp_path, multiple):
+    pid, body = make_plan(client)
+    source, copy = body["tasks"]
+    if multiple:
+        body["nodes"].append({**body["nodes"][1], "key": "schedule", "title": "排期"})
+        body["tasks"].append({**source, "key": "dates", "title": "核对日期", "node": "schedule",
+                              "description": "确认日期。"})
+        copy["dependencies"].append("dates")
+        copy["reviewed_inputs"]["dates"] = "dates.txt"
+    tasks = start(client, pid, body)
+    workers = [take(client, pid, tmp_path, f"prep-{i}") for i in range(2 if multiple else 1)]
+
+    def deliver(worker, data):
+        payload = result(worker)
+        name = "capacity.txt" if worker["task_id"] == tasks["核算结论"]["task_id"] else "dates.txt"
+        payload["artifacts"] = [{"name": name, "content": data}]
+        return client.post("/api/v2/host/results", json=payload)
+
+    saved = {}
+    if multiple:
+        # Submitted but not yet reviewed. Concurrent producers share the same review budget.
+        earlier = deliver(workers[0], "甲" * 10000)
+        assert earlier.status_code == 201
+        saved[workers[0]["attempt_id"]] = earlier.json()
+    last = workers[-1]
+    size = 34000 if multiple else 64000
+    too_large = deliver(last, "a" * size)
+    assert too_large.status_code == 422 and "downstream" in too_large.text
+    db = Store()
+    assert db.get("attempts", last["attempt_id"])["status"] == "RUNNING"
+    assert not db.list("artifacts", "attempt_id", last["attempt_id"])
+    fits = deliver(last, "a" * (size - 1))
+    assert fits.status_code == 201, fits.text
+    saved[last["attempt_id"]] = fits.json()
+    for i in range(len(workers)):
+        seat = take(client, pid, tmp_path, f"check-{i}", "reviewer")
+        accept(client, seat, saved[seat["attempt_id"]])
+    final = take(client, pid, tmp_path, "publish")
+    assert final["task_input"]["review_output_max_bytes"] == 1
+    assert "handoff_sizes" not in final
+    for ref in final["upstream_artifacts"]:
+        assert read(client, final, ref["artifact_id"]).status_code == 200
+    payload = result(final)
+    payload["artifacts"][0]["content"] = "甲"
+    assert client.post("/api/v2/host/results", json=payload).status_code == 413
+    payload["artifacts"][0]["content"] = "x"
+    posted = client.post("/api/v2/host/results", json=payload)
+    assert posted.status_code == 201, posted.text
+    accept(client, take(client, pid, tmp_path, "approve", "reviewer"), posted.json())
+    assert db.get("projects", pid)["status"] == "COMPLETED"

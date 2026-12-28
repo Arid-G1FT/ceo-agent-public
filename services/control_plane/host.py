@@ -359,7 +359,8 @@ def _render_excerpts(db, project, body, nodes):
             description += "\n" + "\n".join(f"• {line}" for line in passages)
         if outgoing:
             description += (f"\n供下游读取的文字原件：{'、'.join(outgoing)}。每个名称单独提交一份，"
-                            "只放允许转交的内容。内部核对过程留在证据里。")
+                            "只放允许转交的内容。内部核对过程留在证据里。"
+                            f"交接原件和后续成果合计不得超过 {host_dispatch.MAX_REVIEW_BYTES} 字节，请为后续成果留足空间。")
         tasks.append(task.model_copy(update={"description": description}))
     return body.model_copy(update={"tasks": tasks})
 
@@ -482,6 +483,7 @@ def claim(task_id: str, body: ClaimInput):
             if previous["status"] in ("RUNNING", "SUSPENDED") or (previous["status"] == "SUBMITTED" and not previous["review_id"]):
                 raise HTTPException(409, "attempt already owns task")
         upstream, upstream_context = [], []
+        review_space = host_dispatch.MAX_REVIEW_BYTES
         for dependency in task["dependencies"]:
             parent = get(db, "tasks", dependency)
             if parent["status"] != "DONE" or not parent["attempt_ids"]:
@@ -499,7 +501,9 @@ def claim(task_id: str, body: ClaimInput):
                         or artifact.get("project_id", task["project_id"]) != task["project_id"]):
                     raise HTTPException(409, "upstream artifact has a different owner")
                 if source.get("provider") == "host":
-                    governance.reviewed(db, artifact_id, task["project_id"])
+                    _, _, data = governance.reviewed(db, artifact_id, task["project_id"])
+                    if selected:
+                        review_space -= len(data)
                 parent_refs.append({key: artifact[key] for key in ("artifact_id", "version", "sha256", "name")})
             if selected and (len(parent_refs) != 1 or source.get("provider") != "host"):
                 raise HTTPException(409, "expected one reviewed original for this dependency")
@@ -529,6 +533,8 @@ def claim(task_id: str, body: ClaimInput):
         from services.control_plane.learning import pin_playbook
         playbook = pin_playbook(db, project)
         task_input = {"title": task["title"], "description": task["description"], "constraints": project["constraints"]}
+        if task.get("reviewed_inputs"):
+            task_input["review_output_max_bytes"] = review_space
         if binding:
             task_input["planning"] = binding["handoff"]
         if cap["workspace"] == "native-text-job":
