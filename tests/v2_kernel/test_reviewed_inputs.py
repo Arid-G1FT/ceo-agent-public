@@ -445,3 +445,25 @@ def test_reviewed_inputs_reserve_room_before_accepting_last_source(client, tmp_p
     assert posted.status_code == 201, posted.text
     accept(client, take(client, pid, tmp_path, "approve", "reviewer"), posted.json())
     assert db.get("projects", pid)["status"] == "COMPLETED"
+
+
+@pytest.mark.parametrize("active_recipient", [False, True])
+def test_reviewed_inputs_cancel_only_releases_that_recipients_space(client, tmp_path, active_recipient):
+    pid, body = make_plan(client)
+    if active_recipient:
+        copy = body["tasks"][1]
+        body["tasks"].append({**copy, "key": "board", "title": "冬季画展", "description": {"excerpts": [PUBLIC]}})
+    tasks = start(client, pid, body)
+    original = take(client, pid, tmp_path, "source")
+    cancelled = client.post(f"/api/v1/tasks/{tasks['征稿说明']['task_id']}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "CANCELLED"
+    payload = result(original)
+    payload["artifacts"] = [{"name": "capacity.txt", "content": "a" * 64000}]
+    response = client.post("/api/v2/host/results", json=payload)
+    if active_recipient:
+        assert response.status_code == 422 and "downstream" in response.text
+        assert Store().get("attempts", original["attempt_id"])["status"] == "RUNNING"
+    else:
+        assert response.status_code == 201, response.text
+        accept(client, take(client, pid, tmp_path, "check", "reviewer"), response.json())
+        assert Store().get("tasks", original["task_id"])["status"] == "DONE"

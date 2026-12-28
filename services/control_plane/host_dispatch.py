@@ -319,7 +319,7 @@ def check_downstream_room(db, task, sizes):
     origin = task["task_id"]
     for consumer in tasks.values():
         selected = consumer.get("reviewed_inputs") or {}
-        if origin not in selected:
+        if consumer["status"] == "CANCELLED" or origin not in selected:
             continue
         # A legal submission needs at least one byte per required output, or one nonempty result.
         needed = max(1, len(consumer.get("handoff_names", []))) + sizes[selected[origin]]
