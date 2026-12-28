@@ -116,3 +116,16 @@ test('a declined, changed, detached or already opened display cannot be replayed
   await assert.rejects(show(await prepare()))
   assert.equal(calls.length, 8)
 })
+
+test('an expired card is refused even if its cleanup callback has not run yet', async t => {
+  const { invoke, show, calls } = await setup(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { offer } = (await invoke()).final
+  now += 5 * 60_000
+  await assert.rejects(show(offer))
+  assert.equal(calls.length, 1)
+  now -= 100
+  await assert.rejects(show(offer))
+  assert.equal(calls.length, 1)
+})

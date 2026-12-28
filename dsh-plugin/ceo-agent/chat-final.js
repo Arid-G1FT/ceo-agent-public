@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 
 const service = 'ceoChatFinal'
+const offerLifetime = 5 * 60_000
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const insist = condition => {
   if (!condition) throw new Error('请在原负责人的当前聊天中重新选择一份已复核定稿。')
@@ -56,8 +57,8 @@ class ChatFinal extends TypertRemoteService {
       confirmed === version && [project, task, name].every(s => typeof s === 'string' && s.length && s.length <= 512) &&
       typeof proof === 'string' && /^[0-9a-f]{64}$/.test(proof))
     const offer = randomUUID()
-    this.offers.set(offer, { agent, session, url, body, proof })
-    setTimeout(() => this.offers.delete(offer), 5 * 60_000).unref()
+    this.offers.set(offer, { agent, session, url, body, proof, created: Date.now() })
+    setTimeout(() => this.offers.delete(offer), offerLifetime).unref()
     return { status: 'AWAITING_OWNER', final: { project, task, name, artifact_id, version, offer } }
   }
 
@@ -69,7 +70,8 @@ class ChatFinal extends TypertRemoteService {
     const { agent, session, url, body, proof } = item
     const current = () => !call.signal.aborted && original(this.ctx, agent) && agent.session === session
     this.offers.delete(offer) // consume before the first await, including refusal and lost replies
-    insist(current())
+    const age = Date.now() - item.created
+    insist(age >= 0 && age < offerLifetime && current())
     const shown = await send(url, { ...body, show: { proof, code } }, call.signal)
     insist(current() && shown.proof === proof && typeof shown.content === 'string')
     return shown.content

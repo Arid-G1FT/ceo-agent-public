@@ -8,15 +8,16 @@ from services.control_plane import windows_consent
 from services.control_plane.store import Store
 from tests.v2_kernel.test_host import client, result
 from tests.v2_kernel.test_host_native_dispatch import claim, declare, dispatch, ident, observed
+from tests.v2_kernel.test_host_native_dispatch import plan as file_plan
 from tests.v2_kernel.test_task_excerpts import plan, register
 
 
-def finish(client, pid, tmp_path, key, *, conclusion="PASSED", sibling=None):
+def finish(client, pid, tmp_path, key, *, conclusion="PASSED", sibling=None, worker_tools=("text",)):
     def next_seat(phase):
         cmd = dispatch(client, pid, tmp_path, key=key + phase).json()
         assert cmd["phase"] == phase
         observed(client, pid, cmd)
-        cap = declare(client, cmd["child_id"], ("text",))
+        cap = declare(client, cmd["child_id"], worker_tools if phase == "worker" else ("text",))
         return cmd, cap
 
     worker, cap = next_seat("worker")
@@ -106,6 +107,20 @@ def test_same_task_same_name_same_version_select_by_original(client, project, tm
         assert response.json()["content"] == expected
         assert selected["artifact_id"] in seen[-1][-1] and "BE52D91A" in seen[-1][-2]
     assert len(seen) == 2
+
+
+def test_file_capable_task_returns_only_the_reviewed_text(client, tmp_path, monkeypatch):
+    pid, _ = file_plan(client, tmp_path, declare(client, "root"))
+    seen = []
+    client.app.state.chat_consent_sha = "a" * 64
+    monkeypatch.setattr(windows_consent, "_confirm", lambda *args: seen.append(args))
+    item, text = finish(client, pid, tmp_path, "定稿", worker_tools=("text", "files"))
+    (tmp_path / "proof.txt").write_text("工作区内容不能替代已交原件", encoding="utf8")
+    url = f"/api/v2/host/projects/{pid}/chat-final"
+    offer = client.post(url, json=item).json()
+    assert not seen and "content" not in offer
+    assert client.post(url, json=show(item, offer)).json()["content"] == text
+    assert len(seen) == 1
 
 
 def test_chat_final_no_self_approval_or_confused_deputy(client, project, tmp_path, monkeypatch):
