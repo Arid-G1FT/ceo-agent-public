@@ -76,3 +76,15 @@ After planning, call `ceo_agent_host` with action `kickoff-report` and
 payload `{"project_id":"<id>"}`. Present the local report URL and revision
 before dispatch. Nothing is approved, dispatched or charged by this call.
 Use the V2 host path for native DSH work; do not substitute Fake or Kimi.
+
+## 在当前聊天查看一份已复核定稿
+
+在原负责人所在的 DSH 桌面聊天里，明确指定要看的稿件，例如「请在当前聊天给我《出发提醒》的定稿全文」。同名时先按任务和原件编号确认要哪一份。只有摘要或卡片时，正文还没有交付。
+
+1. 核对卡片上的项目、任务、文件名和版本。展开「原件编号」可看到完整编号。
+2. 点击「在当前聊天查看这份定稿全文」。对照本机 CEO Agent 确认窗口中的原件编号、版本和本次核对码。一致后再用 Windows Hello 验证。凡是未主动请求、信息不一致或无法核实，都请取消。
+3. 正文仅在当前卡片临时显示。离开聊天后如需再次查看，请重新请求。查看不会签收、发布或启动下一轮。
+
+此功能需要已绑定的普通 L1 文字项目、支持定稿卡片的桌面宿主和已配置本人确认程序的本机 Windows 服务。每张卡片只对应一份当前独立复核通过的 UTF-8 文字原件。五分钟未打开、取消、改版或失去连接后，请重新核实版本并请求新卡片。没有通过核验时，不用旧稿或摘要代替。
+
+原负责人仅在用户明确提出上述要求后使用 `ceo_agent_host` 的 `chat-final` 动作，传入 `project_id`、`task_id`、`artifact_id` 和字符串 `version`。返回的 `AWAITING_OWNER` 表示等待用户选择。此动作不会把正文写进模型的工具结果或聊天历史。

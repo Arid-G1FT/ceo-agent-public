@@ -158,9 +158,10 @@ def _bound(db, pid):
     return rows[0] if rows else None
 
 
-def _current(db, pid, bound):
+def _current(db, pid, bound, *, allow_completed=False):
     require_local(db,pid)
-    need(get(db,"projects",pid)["status"] == "ACTIVE" and
+    statuses = ("ACTIVE", "COMPLETED") if allow_completed else ("ACTIVE",)
+    need(get(db,"projects",pid)["status"] in statuses and
          not any(not s["enabled"] for s in db.list("settings","setting_id","execution")), "project or execution inactive")
     stamp, nodes, contracts, tasks = _scope(db,pid)
     need(stamp == bound["scope_ref"], "dispatch scope changed; no automatic creation", 403)

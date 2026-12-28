@@ -186,6 +186,7 @@ def _serve_validated(path, dist, build, instance, project, ports, consent_sha, n
             from scripts import desktop_service
             desktop_service.attach(native, managed)
     install(app, dist, build, instance, consent_sha, native)
+    app.state.chat_consent_sha = consent_sha
     # Acquire both endpoints before any scheduler or recovery runs. No automatic port hops.
     with ExitStack() as stack:
         if native:
