@@ -267,12 +267,17 @@ def _rework(db,pid,current,body):
              not any(d["status"] in ("PENDING","APPROVED") and
                      (d.get("requested_action")==action or d.get("approved_action")==action) for d in decisions),
              "reconcile existing release decision or delivery before rework")
-    qa_order=get(db,"host_work_orders",body.qa_attempt_id)["order"]
-    upstream={a["artifact_id"]:a for a in qa_order["upstream_artifacts"]}
-    for aid in prior["artifact_ids"]:
-        a=get(db,"artifacts",aid)
-        need(upstream.get(aid)=={k:a[k] for k in ("artifact_id","version","sha256","name")},
-             "failed leaf did not test the current accepted prerequisite")
+    qa_work=get(db,"host_work_orders",body.qa_attempt_id)
+    if qa.get("reviewed_inputs"):
+        # The consumer is only allowed the selected original, never its siblings.
+        need(target["task_id"] in qa["reviewed_inputs"], "rework target is not a selected prerequisite")
+        reviewed_text(db, qa, qa_work)
+    else:
+        upstream={a["artifact_id"]:a for a in qa_work["order"]["upstream_artifacts"]}
+        for aid in prior["artifact_ids"]:
+            a=get(db,"artifacts",aid)
+            need(upstream.get(aid)=={k:a[k] for k in ("artifact_id","version","sha256","name")},
+                 "failed leaf did not test the current accepted prerequisite")
     need(any(f.get("severity") in ("high","blocker","critical","major") for f in review["findings"]),
          "leaf has no material defect finding")
     facts={**body.model_dump(),"qa_task_id":qa["task_id"],"findings":review["findings"],"evidence_refs":review["evidence_refs"]}

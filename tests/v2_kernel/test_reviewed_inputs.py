@@ -355,3 +355,40 @@ def test_reviewed_inputs_peer_cannot_add_unselected_sibling(client, tmp_path, hi
     assert read(client, strict, allowed).json()["content"] == DECISION
     receipt, = db.get("host_work_orders", strict["attempt_id"])["inputs"]
     assert receipt["artifact_id"] == allowed
+
+
+def test_reviewed_inputs_rework_checks_only_selected_original_and_its_receipt(client, tmp_path):
+    pid, order, (allowed, private), passed = downstream(client, tmp_path)
+    db = Store()
+    original = db.get("attempts", db.get("artifacts", allowed)["attempt_id"])
+    assert read(client, order, private).status_code == 403
+    receipt = read(client, order, allowed).json()
+    saved = client.post("/api/v2/host/results", json=result(order))
+    assert saved.status_code == 201
+    seat = take(client, pid, tmp_path, "editor", "reviewer")
+    rejected = client.post(f"/api/v2/host/attempts/{order['attempt_id']}/review", json={
+        "identity": ident(seat["child_id"]), "idempotency_key": seat["dispatch_id"], "trace_id": "defect",
+        "conclusion": "UNVERIFIED", "evidence_refs": saved.json()["evidence_ids"],
+        "findings": [{"severity": "major", "reason": "请重新核算结论。"}]})
+    assert rejected.status_code == 201, rejected.text
+
+    def reopen():
+        return client.post(f"/api/v2/host/projects/{pid}/dispatch-next", json={
+            "identity": ident("root"), "request_key": "correct", "native_workspace": str(tmp_path.resolve()),
+            "rework": {"task_id": original["task_id"], "attempt_id": original["attempt_id"], "review_id": passed,
+                       "qa_attempt_id": order["attempt_id"], "qa_review_id": rejected.json()["review_id"]}})
+
+    aid = order["attempt_id"]
+    inputs = db.get("host_work_orders", aid)["inputs"]
+    assert len(inputs) == 1 and inputs[0]["artifact_id"] == receipt["artifact_id"] == allowed
+    db.update("host_work_orders", aid, {"inputs": []})
+    assert reopen().status_code == 409
+    assert db.get("tasks", original["task_id"])["status"] == "DONE"
+    db.update("host_work_orders", aid, {"inputs": inputs})
+    response = reopen()
+    assert response.status_code == 200, response.text
+    retry = response.json()
+    assert retry["dispatch"] and retry["task_id"] == original["task_id"]
+    assert retry["rework"]["findings"] == rejected.json()["findings"]
+    assert db.get("attempts", original["attempt_id"]) == original
+    assert db.get("host_work_orders", aid)["inputs"] == inputs
