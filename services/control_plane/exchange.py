@@ -113,8 +113,9 @@ def peers(attempt_id: str, body: Directory):
 
 def authorized_version(db, order, artifact_id):
     refs = list(order["upstream_artifacts"])
-    refs.extend(m["attachment"] for m in db.list("collaboration_messages", "recipient_task_id", order["task_id"])
-                if m.get("attachment") and m["project_id"] == order["project_id"])
+    if not host.get(db, "tasks", order["task_id"]).get("reviewed_inputs"):
+        refs.extend(m["attachment"] for m in db.list("collaboration_messages", "recipient_task_id", order["task_id"])
+                    if m.get("attachment") and m["project_id"] == order["project_id"])
     ref = next((r for r in refs if r["artifact_id"] == artifact_id), None)
     if not ref:
         raise HTTPException(403, "no authorized handoff to this task")
@@ -214,6 +215,13 @@ def send(attempt_id: str, body: Send):
         attachment = None
         if body.artifact_id:
             item, _ = authorized_version(db, order, body.artifact_id)
+            selected = host.get(db, "tasks", peer["task_id"]).get("reviewed_inputs")
+            if selected:
+                source = host.get(db, "attempts", item["attempt_id"])
+                parent = host.get(db, "tasks", source["task_id"])
+                if (selected.get(source["task_id"]) != item["name"] or parent["status"] != "DONE"
+                        or not parent["attempt_ids"] or parent["attempt_ids"][-1] != item["attempt_id"]):
+                    raise HTTPException(403, "attachment is outside the recipient's reviewed inputs")
             attachment = reference(item)
         pair = [sender, peer["task_id"]]
         if body.topic:

@@ -295,3 +295,63 @@ def test_reviewed_inputs_require_every_selected_parent(client, tmp_path):
     assert client.post("/api/v2/host/results", json=result(ticket)).status_code == 409
     assert read(client, ticket, right["artifact_id"]).status_code == 200
     assert client.post("/api/v2/host/results", json=result(ticket)).status_code == 201
+
+
+def test_reviewed_inputs_report_binds_each_name_to_its_actual_producer(client):
+    pid, body = make_plan(client)
+    source, copy = body["tasks"]
+    other = {**source, "key": "calendar", "title": "日期核对", "description": "给出开放日期。"}
+    copy["dependencies"].append("calendar")
+    copy["reviewed_inputs"]["calendar"] = "dates.txt"
+    companion = {**copy, "key": "board", "title": "冬季画展", "description": {"excerpts": [PUBLIC]},
+                 "reviewed_inputs": {"calendar": "capacity.txt", "measure": "dates.txt"}}
+    body["tasks"] += [other, companion]
+    start(client, pid, body)
+    report = client.get(f"/api/v2/host/projects/{pid}/kickoff-report").text
+    first = report.split("publish · 征稿说明</strong>")[1].split("</article>")[0]
+    second = report.split("board · 冬季画展</strong>")[1].split("</article>")[0]
+    assert "measure · 核算结论 → capacity.txt" in first and "calendar · 日期核对 → dates.txt" in first
+    assert "measure · 核算结论 → dates.txt" in second and "calendar · 日期核对 → capacity.txt" in second
+    assert INTERNAL not in first + second
+
+
+@pytest.mark.parametrize("historic", [False, True])
+def test_reviewed_inputs_peer_cannot_add_unselected_sibling(client, tmp_path, historic):
+    pid, body = make_plan(client)
+    body["nodes"].append({**body["nodes"][1], "key": "archive", "title": "归档"})
+    body["tasks"].append({"key": "file", "title": "整理核算记录", "node": "archive", "reviewer": "check",
+                          "description": "归档两份原件。", "dependencies": ["measure"]})
+    tasks = start(client, pid, body)
+    first = take(client, pid, tmp_path, "produce")
+    saved = client.post("/api/v2/host/results", json=source_result(first)).json()
+    accept(client, take(client, pid, tmp_path, "verify", "reviewer"), saved)
+    orders = [take(client, pid, tmp_path, f"copy-{i}") for i in range(2)]
+    strict, = [o for o in orders if o["task_id"] == tasks["征稿说明"]["task_id"]]
+    peer, = [o for o in orders if o["task_id"] != strict["task_id"]]
+    allowed, private = saved["artifact_ids"]
+    assert read(client, peer, private).json()["content"] == INTERNAL
+    assert read(client, strict, private).status_code == 403
+
+    def send(aid):
+        lease = {k: peer[k] for k in ("identity", "lease_id", "fencing_token")}
+        return client.post(f"/api/v2/host/attempts/{peer['attempt_id']}/send", json={
+            **lease, "recipient_task_id": strict["task_id"], "client_message_id": aid,
+            "content": "请确认原件。", "topic": "材料核对", "artifact_id": aid})
+
+    db = Store()
+    if historic:
+        message = send(allowed)
+        assert message.status_code == 200, message.text
+        # Recreate a message saved before the consumer's selection was enforced.
+        ref, = [ref for ref in peer["upstream_artifacts"] if ref["artifact_id"] == private]
+        with db.transaction():
+            db.update("collaboration_messages", message.json()["message_id"], {"attachment": ref})
+    else:
+        assert send(private).status_code == 403
+        assert not db.list("collaborations", "project_id", pid)
+        assert not db.list("collaboration_messages", "project_id", pid)
+        assert send(allowed).status_code == 200
+    assert read(client, strict, private).status_code == 403
+    assert read(client, strict, allowed).json()["content"] == DECISION
+    receipt, = db.get("host_work_orders", strict["attempt_id"])["inputs"]
+    assert receipt["artifact_id"] == allowed

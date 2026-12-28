@@ -347,7 +347,7 @@ def _render_excerpts(db, project, body, nodes):
             if (not quoted or set(selected) != set(task.dependencies) or len(task.dependencies) != len(selected)
                     or len(set(selected.values())) != len(selected) or any(not _handoff_name(name) for name in selected.values())):
                 raise HTTPException(422, "reviewed inputs require excerpts and one name per dependency")
-            planned = "、".join(selected.values())
+            planned = "、".join(selected[key] for key in task.dependencies)
             description = (f"请完成《{task.title}》。等待独立复核通过的前置原件：{planned}。"
                            "领取后逐份读取工单列出的原件，以实际内容为准，不得预填结论。用户原话：")
         elif quoted:

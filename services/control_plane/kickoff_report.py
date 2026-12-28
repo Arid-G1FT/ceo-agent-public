@@ -98,7 +98,9 @@ def render(report, revision):
         reviewer = t.get("reviewer")
         assignment = (f'<p>独立复核：{e(nodes[reviewer]["title"])} · {e(reviewer)}</p>'
                       if reviewer is not None else "")
-        predecessors = "、".join(f'{p} · {tasks[p]["title"]}' for p in t["dependencies"])
+        selected = t.get("reviewed_inputs") or {}
+        predecessors = "、".join(f'{p} · {tasks[p]["title"]}' + (f" → {selected[p]}" if p in selected else "")
+                                for p in t["dependencies"])
         order = f"等以下工作完成后开始 · {predecessors}" if predecessors else "确认开工后即可安排"
         return (f'<article><strong>{e(key)} · {e(t["title"])}</strong>'
                 f'<p>负责人：{e(nodes[t["node"]]["title"])}</p>{assignment}<small>{e(order)}</small>'
