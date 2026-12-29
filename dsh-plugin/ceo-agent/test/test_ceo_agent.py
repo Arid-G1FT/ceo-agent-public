@@ -37,11 +37,17 @@ class CeoAgentPluginTest(unittest.TestCase):
              "节点.*额外字段.*profile.*permissions"),
             ([{"type": "extra_forbidden", "loc": ["body", "nodes", marker, marker]}], "计划字段"),
             ([{"type": "extra_forbidden", "loc": ["body", "tasks", 0, marker]}], "计划字段"),
+            ("quote the explicit start prerequisite for this task, not a separate request", "开工前提.*普通要求"),
+            ("start conditions need a DSH thread that can receive new evidence", "原对话.*补证"),
+            ("exclusive handoff needs a unique origin and recipient", "来源.*接收人"),
+            ("selected input conflicts with the exclusive recipient", "指定接收人.*其他工单"),
             ("ambiguous source excerpt for this project", "原需求.*多次.*接收人"),
             ("invalid source excerpt for this project", "原需求.*原话"),
             ("source excerpts require an independent native text task", "纯文字.*上游"),
             ("reviewed inputs require native text tasks", "文本.*文件"),
             ("reviewed inputs require excerpts and one name per dependency", "reviewed_inputs.*dependencies.*excerpts"),
+            ("reviewed inputs require excerpts and one name per selected dependency",
+             "reviewed_inputs.*点名.*无开工条件.*全部.*dependencies.*有开工条件.*部分.*excerpts"),
             (marker, "计划字段"),
         ]
         body = {"project_id": "draft", "nodes": [{"key": marker}]}

@@ -3,10 +3,10 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from packages.contracts.v2 import MemoryCandidate, MessageInput, ResponseInput, SessionInput
+from packages.contracts.v2 import MemoryCandidate, ResponseInput, SessionInput
 from services.control_plane.store import Store
 from services.coordinator.core import COORDINATOR, LOCK, Coordinator, guard, reject_unknown_query, utc
-from services.coordinator.schemas import Correction, OpenItemInput, ProfilePatch, SchedulePatch, ThreadInput, TriggerInput, TriggerClaim, TriggerAssessment, WatchdogInput
+from services.coordinator.schemas import ConversationMessage, Correction, OpenItemInput, ProfilePatch, SchedulePatch, ThreadInput, TriggerInput, TriggerClaim, TriggerAssessment, WatchdogInput
 from packages.contracts.schemas import now
 
 
@@ -49,7 +49,7 @@ def build_router(kernel=None, model=None):
         return service.history(thread_id)
 
     @router.post('/messages')
-    def message(body: MessageInput, service=Depends(get_service)):
+    def message(body: ConversationMessage, service=Depends(get_service)):
         return service.message(body)
 
     @router.post('/messages/{message_id}/respond')

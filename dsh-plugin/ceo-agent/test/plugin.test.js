@@ -68,6 +68,30 @@ test('native kickoff distinguishes tool permissions from model use and orders th
   assert.match(guide, /同一.*范围.*无需重复/u)
 })
 
+test('conditional kickoff names the reviewer, recipient task and authorized handoff before approval', () => {
+  const host = registry().find(tool => tool.name === 'ceo_agent_host')
+  const guide = host.parameters.properties.payload.description
+  const proposal = guide.slice(0, guide.indexOf('才可调用 plan {'))
+  assert.match(proposal, /原有分工核对.*逐前件.*条件原句.*谁独审.*接收角色.*后项任务.*哪份原件.*只传开工信号/u)
+  assert.match(proposal, /原话同时明确.*唯一.*接收角色.*具体原件.*单一前件/u)
+  assert.match(proposal, /请把 report\.txt 交给撰稿组。/u)
+  assert.match(proposal, /默认只传开工信号.*没点名.*否定.*含糊.*冲突.*只传开工信号/u)
+})
+
+test('conditional kickoff is registered and reconciled with the saved plan before dispatch', () => {
+  const host = registry().find(tool => tool.name === 'ceo_agent_host')
+  const guide = host.parameters.properties.payload.description
+  assert.match(guide, /明确.*必须.*start_conditions=.*完整条件原句.*不能只.*前件与后项.*描述/u)
+  assert.match(guide, /普通无条件工单.*未限定原件.*读取前件全部原件/u)
+  assert.match(guide, /reviewed_inputs.*部分前件/u)
+  assert.match(guide, /本人批准.*仍由用户决定/u)
+  assert.match(guide, /kickoff-report \{project_id\}[^。]*只返回元信息和本机报告链接/u)
+  assert.match(guide, /核对 plan 回执的 kickoff_report\.revision 与 kickoff-report 回执的 revision 一致/u)
+  assert.match(guide, /plan 回执的 tasks\[\] 逐前件核对开工条件登记和原句、后项任务、指定原件或仅传信号/u)
+  assert.match(guide, /后项的 node_id 和前件的 reviewer_node_id[^。]*nodes\[\] 按 node_id 查接收角色和实际独审[^。]*自动选出/u)
+  assert.match(guide, /条件未登记[^。]*不一致[^。]*无法核实[^。]*停止派工并说明差异.*批准覆盖该版本后才能 dispatch-next/u)
+})
+
 test('ordinary kickoff links the request and carries task facts without copying the conversation', () => {
   const guide = name => registry().find(tool => tool.name === name).parameters.properties.payload.description
   const chat = guide('ceo_agent_coordinator')

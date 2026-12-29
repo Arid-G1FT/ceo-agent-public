@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import Field
 
 from packages.contracts.schemas import new_id, now
+from services.control_plane import host_dispatch
 from services.control_plane.store import Store, TABLES
 from services.control_plane.v2_migration import SQLITE_V2_TABLES, V2_TABLES
 from services.control_plane.host import (DeerFlowLease, DeerFlowRunOwner, active_result, deerflow_owner,
@@ -451,11 +452,15 @@ def export_project(project_id):
 def pause_system(body: dict):
     enabled = bool(body.get("enabled", True))
     db = Store()
-    current = db.list("settings", "setting_id", "execution")
-    if current:
-        setting = db.update("settings", "execution", {"enabled": enabled})
-    else:
-        setting = db.insert("settings", {"setting_id": "execution", "enabled": enabled})
+    with db.transaction():
+        locked(db)
+        if not enabled:
+            host_dispatch.require_idle_sends(db)
+        current = db.list("settings", "setting_id", "execution")
+        if current:
+            setting = db.update("settings", "execution", {"enabled": enabled})
+        else:
+            setting = db.insert("settings", {"setting_id": "execution", "enabled": enabled})
     return {"pause_new_execution": not enabled, **setting}
 
 

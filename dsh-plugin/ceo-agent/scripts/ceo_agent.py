@@ -77,6 +77,20 @@ def plan_rejection(raw):
         hints = {
             "secret-like content rejected; content not retained":
                 "检测到疑似凭据，请先移除后再核对。本次计划未保存。",
+            "start condition needs a complete original statement and direct dependency":
+                "请选择用户原话中完整且唯一的开工条件，指向直接前置工单。",
+            "quote the explicit start prerequisite for this task, not a separate request":
+                "请引用用户明确写出的开工前提。普通要求和已经取消的等待不能登记为前提。",
+            "start conditions need a DSH thread that can receive new evidence":
+                "登记项目的原对话需要支持定向补证。请在支持该操作的 DeepSeek Harness 对话中核对分工。",
+            "exclusive handoff needs a unique origin and recipient":
+                "请核对指定原件的来源和接收人，确保各自只对应一张工单。",
+            "selected input conflicts with the exclusive recipient":
+                "请核对原件的指定接收人，从其他工单移除这份原件，保留其余分工。",
+            "select the same original condition for the source and its consumer":
+                "核验工单和等待开工的工单都要选入同一句开工条件。",
+            "start conditions require ordinary native text tasks":
+                "仅普通原生文字任务支持开工条件。请保留用户要求并先说明限制。",
             "ordinary DSH tasks need an eligible non-root worker and a local charter":
                 "工单只交给非根执行者，并填写本机 charter。独立复核不单独派单。",
             "DAG cycle or unknown dependency": "请检查前置任务编号是否存在，任务之间不能循环依赖。",
@@ -106,6 +120,8 @@ def plan_rejection(raw):
                 "复核原件交接仅用于原生纯文本工单，不添加文件权限。",
             "reviewed inputs require excerpts and one name per dependency":
                 "reviewed_inputs 请为每个 dependencies 前置编号指定一份不同名的原件，description 只用 excerpts 引用用户原话。",
+            "reviewed inputs require excerpts and one name per selected dependency":
+                "reviewed_inputs 只列出用户点名的原件，无开工条件时必须覆盖全部直接前件 dependencies，有开工条件 start_conditions 时才可只列部分。每个选中的前件对应一份不同名的原件，description 只用 excerpts 引用用户原话。",
             "unknown accountable node": "请检查工单指定的执行者编号是否存在。",
             "native workspace requires a bound dispatch root": "使用工作目录前请检查根会话绑定。",
         }
@@ -284,6 +300,8 @@ def v2_request(kind, action, payload):
         "host": {
             "declare": ("POST", "capabilities"), "team": ("GET", "projects/{project_id}/team"),
             "dispatch-next": ("POST", "projects/{project_id}/dispatch-next"),
+            "dispatch-ready": ("POST", "projects/{project_id}/dispatch-ready"),
+            "dispatch-not-started": ("POST", "projects/{project_id}/dispatch-not-started"),
             "dispatch-observed": ("POST", "projects/{project_id}/dispatch-observed"),
             "dispatch-file-check": ("POST", "projects/{project_id}/dispatch-file-check"),
             "plan": ("POST", "projects/{project_id}/plan"), "claim": ("POST", "tasks/{task_id}/claim"),
@@ -311,6 +329,18 @@ def v2_request(kind, action, payload):
             raise ValueError("invalid entity identifier")
         route = route.replace("{" + field + "}", urllib.parse.quote(value, safe=""))
     path = f"/api/v2/{kind}/{route}"
+    if kind == "host" and action == "dispatch-observed" and isinstance(body.get("send"), dict):
+        send = body["send"] = dict(body["send"])
+        send.pop("host_started", None)
+        # runHelper spawns this process directly. A proxy parent or another
+        # platform cannot supply a verified Windows process lifetime.
+        if sys.platform == "win32" and send.get("operation") == "begin" and os.getppid() == send.get("host_pid"):
+            sys.path.insert(0, str(project_home()))
+            try:
+                from services.control_plane.owner_runtime import _process_started
+                send["host_started"] = _process_started(os.getppid())
+            finally:
+                sys.path.pop(0)
     if action == "kickoff-report":
         if body:
             raise ValueError("kickoff-report accepts only project_id")

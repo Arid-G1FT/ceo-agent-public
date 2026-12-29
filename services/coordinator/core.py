@@ -164,6 +164,9 @@ class Coordinator:
                 item = previous
             else:
                 item = self.insert('coordinator_messages', {**data, 'dedupe_key': key, 'role': 'user', 'source_session_id': body.session_id, 'input_hash': fingerprint, 'status': 'PENDING'})
+                if data.get('inspection_for'):
+                    from services.control_plane.start_conditions import record_note
+                    record_note(self.store, item)
                 self.audit('coordinator.message.received', item['message_id'], {'thread_id': body.thread_id})
             if item.get('response'):
                 return item['response']
@@ -205,6 +208,8 @@ class Coordinator:
             if original.get('response'):
                 raise HTTPException(409, 'Message already answered')
             route = body.proposal.route
+            if original.get('inspection_for') and (route != 'direct_answer' or body.session_id != original['session_id']):
+                raise HTTPException(409, 'A scoped inspection note cannot authorize another action')
             if draft_project_id is not None:
                 if not draft or route != 'project' or 'plan' in payload:
                     raise HTTPException(409, 'Registration cannot authorize execution')

@@ -263,6 +263,7 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
             if project["status"] != previous:
                 raise HTTPException(409, "project cannot change pause state")
             if pause:
+                host.host_dispatch.require_idle_sends(db, project_id)
                 for task in db.list("tasks", "project_id", project_id):
                     if any(a["status"] in ("PENDING", "RUNNING", "SUSPENDED") for a in db.list("attempts", "task_id", task["task_id"])):
                         raise HTTPException(409, "settle active attempts before pausing")
@@ -1046,7 +1047,8 @@ def create_app(*, require_device_auth=False, dashboard_owner=None, dashboard_ori
             if any(item["accountable_owner"] == action["new_owner"] and item["node_id"] != node["node_id"]
                    for item in db.list("responsibility_nodes", "project_id", project_id)):
                 raise HTTPException(409, "accountable owner must remain unique")
-            db.update("responsibility_nodes", node["node_id"], {"accountable_owner": action["new_owner"]})
+            db.update("responsibility_nodes", node["node_id"], {"accountable_owner": action["new_owner"]},
+                      expected_version=node["version"])
             outcome = {"status": "REASSIGNED", "node_id": node["node_id"], "owner": action["new_owner"]}
         elif decision["decision_type"] == "SCALE_DOWN":
             from services.control_plane.foundation import revoke_node_in_transaction
