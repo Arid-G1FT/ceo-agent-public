@@ -102,6 +102,12 @@ def plan_rejection(raw):
                 "复核者应为本计划的独立复核节点，profile 必须是 independent_reviewer。请检查编号和根会话绑定。",
             "selected reviewer outside nearest eligible team":
                 "请从最近设有独立复核者的上级团队中选择已确认的只读节点，不得跳过该组。",
+            "one logical coordinating root required": "请核对分工，计划中应只有一个协调根节点。",
+            "native root needs text in its declared tools":
+                "请核对根会话已声明的工具是否包含 text，缺少授权时停止开工。",
+            "native worker needs text in role permissions and any explicit tool list":
+                "请核对执行者的 text 权限和工单的 charter.tools，缺少授权时停止开工。",
+            "charter exceeds responsibility permissions": "请将工单的 charter.tools 限定在执行者已获准的权限内。",
             "reviewer must be read-only": "独立复核者只可使用已批准的只读权限。",
             "native reviewer needs text in role permissions and any explicit tool list":
                 "请检查独立复核者的 text 权限，缺少授权时停止开工。",
@@ -149,11 +155,16 @@ def request(method, path, body=None):
             receipt = saved_message(raw, body.get("thread_id"))
             if receipt:
                 return receipt
-        if method == "POST" and error.code in (403, 409, 422) and re.fullmatch(r"/api/v2/host/projects/[^/]+/plan", path):
-            hint = plan_rejection(raw)
-            if error.code == 422 or hint:
-                hint = hint or "请按已确认的分工检查计划字段和依赖。"
-                raise RuntimeError(f"CEO Agent API HTTP {error.code}: {hint}保留草稿，不扩大授权。") from error
+        if method == "POST" and re.fullmatch(r"/api/v2/host/projects/[^/]+/plan", path):
+            # Never return the plan error body, even for an unfamiliar status or detail.
+            hint = plan_rejection(raw) if error.code in (403, 409, 422) else None
+            if not hint:
+                hint = {
+                    403: "请核对根会话和已批准的角色权限。",
+                    409: "请核对原项目状态、开工报告和已确认的分工。",
+                    422: "请按已确认的分工检查计划字段和依赖。",
+                }.get(error.code, "计划提交结果未确认。请先核对原项目状态和开工报告。")
+            raise RuntimeError(f"CEO Agent API HTTP {error.code}: {hint}请保留草稿，不扩大授权，不自动重试。") from error
         detail = raw.decode("utf-8", errors="replace")
         raise RuntimeError(f"CEO Agent API HTTP {error.code}: {detail}") from error
     except urllib.error.URLError as error:
