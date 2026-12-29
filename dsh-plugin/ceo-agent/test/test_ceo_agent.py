@@ -52,9 +52,9 @@ class CeoAgentPluginTest(unittest.TestCase):
         ]
         body = {"project_id": "draft", "nodes": [{"key": marker}]}
 
-        def rejected(raw):
+        def rejected(raw, code=422):
             def fail(call, **kwargs):
-                raise HTTPError(call.full_url, 422, "Unprocessable", {}, BytesIO(raw))
+                raise HTTPError(call.full_url, code, "Rejected", {}, BytesIO(raw))
 
             with patch("urllib.request.urlopen", side_effect=fail) as post, self.assertRaises(RuntimeError) as raised:
                 ceo_agent.v2_request("host", "plan", body)
@@ -70,6 +70,22 @@ class CeoAgentPluginTest(unittest.TestCase):
                 self.assertRegex(rejected(raw), "HTTP 422.*" + help_text)
         for raw in (b"not json " + marker.encode(), b"null", b"\xff"):
             self.assertRegex(rejected(raw), "422.*计划字段")
+
+        for code, detail, help_text in [
+            (403, "native root needs text in its declared tools", "根会话.*text"),
+            (403, "native worker needs text in role permissions and any explicit tool list",
+             "执行者.*text.*charter"),
+            (403, "charter exceeds responsibility permissions", "charter.*权限"),
+            (409, "one logical coordinating root required", "一个协调根"),
+            (403, {"message": marker}, "核对.*权限"),
+            (409, marker, "原项目状态"),
+            (500, "DAG cycle or unknown dependency", "未确认.*原项目状态"),
+        ]:
+            with self.subTest(code=code, help_text=help_text):
+                raw = json.dumps({"detail": detail, "extra": marker}).encode()
+                message = rejected(raw, code)
+                self.assertRegex(message, f"HTTP {code}.*{help_text}.*保留草稿.*不扩大授权.*不自动重试")
+        self.assertRegex(rejected(b"not json " + marker.encode(), 503), "503.*未确认")
 
         with patch("urllib.request.urlopen") as post:
             post.return_value.__enter__.return_value.read.return_value = b'{"project_id":"draft"}'
