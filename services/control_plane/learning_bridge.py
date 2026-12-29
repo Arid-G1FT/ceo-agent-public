@@ -216,6 +216,26 @@ def apply_order(order, rows):
             "book_sha256": book["sha256"], "input_binding_sha256": binding, "input": rows, "outcome": outcome}
 
 
+def _check_retired_order(db, candidate, book, work, attempt, review):
+    # No native observation (and therefore no rollback decision) for late adoption.
+    # Verify both copies of the claim against the immutable published version.
+    order = work["order"]
+    task = get(db, "tasks", attempt["task_id"])
+    pinned = {k: book[k] for k in ("playbook_id", "version", "scope", "steps", "sha256")}
+    if (book["candidate_id"] != candidate["candidate_id"] or book["scope"] != candidate["scope"]
+            or book["sha256"] != gate.record_digest(book) or candidate["sha256"] != gate.candidate_digest(candidate)
+            or order["playbook"] != pinned or attempt.get("playbook") != pinned):
+        reject("retired version does not match the original claim")
+    if (work["task_id"] != task["task_id"] or order["task_id"] != task["task_id"]
+            or order["project_id"] != task["project_id"] or order["attempt_id"] != attempt["attempt_id"]
+            or order["identity"] != attempt["host_identity"] or order["lease_id"] != attempt["lease_id"]
+            or order["fencing_token"] != attempt["fencing_token"]
+            or order["task_input"].get("description") != task["description"]
+            or task["attempt_ids"][-1:] != [attempt["attempt_id"]] or task["status"] != "DONE"
+            or attempt["status"] != "SUBMITTED" or review["status"] != "AI_REVIEWED"):
+        reject("current independently accepted work order required")
+
+
 def observe(project_id, candidate_id, review_id):
     db = scoped_db(project_id)
     with db.transaction():
@@ -224,12 +244,16 @@ def observe(project_id, candidate_id, review_id):
         candidate = get(db, "learning_candidates", candidate_id)
         if candidate.get("scope") != scoped or not candidate.get("playbook_id"):
             reject("candidate not published in this scope")
+        retired = candidate["status"] == "RETIRED"
+        if retired:
+            gate.authorize_candidate(db, candidate)
         proofs = gate.resolve_sources(db, scoped, [{"type": "review", "id": review_id}], minimum=1)
         attempt = get(db, "attempts", proofs[0]["attempt_id"])
         review = get(db, "reviews", review_id)
         if attempt.get("review_id") != review_id or review.get("reviewer_type") != "HOST_INDEPENDENT":
             reject("final independent host review required")
-        order = get(db, "host_work_orders", attempt["attempt_id"])["order"]
+        work = get(db, "host_work_orders", attempt["attempt_id"])
+        order = work["order"]
         book = get(db, "playbooks", candidate["playbook_id"])
         source_tasks = {get(db, "attempts", s["attempt_id"])["task_id"] for s in candidate["source_snapshot"]}
         if (order["task_id"] in source_tasks or order["playbook"].get("sha256") != book["sha256"]
@@ -239,6 +263,8 @@ def observe(project_id, candidate_id, review_id):
         existing = db.list("settings", "setting_id", observation_key)
         if existing:
             return existing[0]["receipt"]
+        if retired:
+            _check_retired_order(db, candidate, book, work, attempt, review)
         matched = False
         distinguishable = False
         for proof in proofs[0]["evidence"]:
@@ -247,6 +273,10 @@ def observe(project_id, candidate_id, review_id):
                 continue
             try:
                 # Require native independent evidence/receipt stamps; read the accepted bytes exactly once.
+                if retired:
+                    accepted = get(db, "host_reviews", review_id)
+                    if not accepted.get("artifact_stamps") or not accepted.get("evidence_stamps"):
+                        continue
                 _, _, data = governance.reviewed(db, artifact["artifact_id"], project_id)
                 if len(data) > MAX:
                     continue
@@ -263,14 +293,15 @@ def observe(project_id, candidate_id, review_id):
                 matched = False
             if matched:
                 break
-        result = gate._observe_candidate(db, candidate_id, review_id)
+        rollback = False if retired else gate._observe_candidate(db, candidate_id, review_id)["rollback"]
         # A pin, a delivery and even a PASSED review without a replayable result are not adoption.
         verdict = "REVIEWED_REPLAY_MATCH" if distinguishable else "INDETERMINATE_SAME_OUTPUT" if matched else "UNKNOWN"
         receipt = {"adoption": verdict,
-                "review": review["conclusion"], "rollback": result["rollback"],
+                "review": review["conclusion"], "rollback": rollback,
                 "review_id": review_id, "production_effect": "UNKNOWN",
                 "receipt_hash": artifact["sha256"] if matched else None}
-        db.insert("settings", {"setting_id": observation_key, "receipt": receipt})
+        if not retired or matched:
+            db.insert("settings", {"setting_id": observation_key, "receipt": receipt})
         return receipt
 
 
