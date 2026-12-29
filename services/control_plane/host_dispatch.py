@@ -829,16 +829,19 @@ def _model_send(db, pid, body):
     finish = send.operation == "finish"
     # Only a close may survive a later task cancellation or scope change.
     row = _matching_reservation(db, pid, body)[1] if finish else _reservation(db, pid, body)
-    need(row.get("start_checked") is True and row["status"] == "STARTED"
-         and row["message_id"] == body.message_id, "no matching observed native activation")
     binding = send.model_dump(mode="json", exclude={"operation", "host_started"})
     previous = row.get("native_send", {})
+    same_send = all(previous.get(k) == v for k, v in binding.items())
+    # A withdrawn prerequisite retires the seat but leaves its send in place.
+    retired_close = (finish and row["status"] == "SUPERSEDED" and row.get("inspection_changed") is True
+                     and previous.get("state") in ("HELD", "CLOSED") and same_send)
+    need(row.get("start_checked") is True and (row["status"] == "STARTED" or retired_close)
+         and row.get("message_id") == body.message_id, "no matching observed native activation")
     fresh = (previous.get("state") != "HELD" and send.generation == previous.get("generation", 0) + 1
              and previous.get("send_id") != binding["send_id"])
     # A cancellation can arrive before its begin. Consume the generation even
     # then, so a delayed begin cannot open an orphan. Never grant a replay.
-    need(fresh or finish and all(previous.get(k) == v for k, v in binding.items()),
-         "stale or conflicting native model send")
+    need(fresh or finish and same_send, "stale or conflicting native model send")
     state = "CLOSED" if finish else "PAUSED" if _paused(db, pid) else "HELD"
     receipt = {**binding, "state": state}
     guard = dict(receipt)
