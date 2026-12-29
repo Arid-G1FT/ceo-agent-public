@@ -10,7 +10,7 @@ from pydantic import Field
 
 from packages.contracts.schemas import Decision, new_id, now
 from packages.contracts.v2 import Text
-from services.control_plane import governance, host, host_dispatch
+from services.control_plane import governance, host, host_dispatch, handoff_scope, start_conditions
 from services.control_plane.store import Store
 
 router = APIRouter(prefix="/api/v2/host")
@@ -52,7 +52,67 @@ def interactive(db, task):
                 or rules.get("tools") == ["deerflow"] or rules.get("native_json_file"))
 
 
-def directory(db, order):
+def _reopened_parent(db, task):
+    # An ordinary sibling can share an inspection with a gated recipient.
+    pending = {key for key in task["dependencies"] if host.get(db, "tasks", key)["status"] != "DONE"}
+    return bool(pending) and any(slot["task_id"] in pending and slot.get("recheck")
+                                 for slot in db.list("settings", "native_dispatch_project", task["project_id"]))
+
+
+def _peer_wait(db, task):
+    if task["status"] not in ("READY", "UNVERIFIED"):
+        return None
+    retry = task["status"] == "UNVERIFIED" and task["attempt_ids"]
+    if not retry and not task.get("start_conditions") and not _reopened_parent(db, task):
+        return None
+    upstream = {key: host.get(db, "tasks", key) for key in task["dependencies"]}
+    if any(t["status"] == "CANCELLED" for t in upstream.values()):
+        return "UNAVAILABLE"
+    if retry or task.get("start_conditions"):
+        previous = task["attempt_ids"][-1] if task["attempt_ids"] else None
+        seats = [slot for slot in db.list("settings", "native_dispatch_project", task["project_id"])
+                 if slot["phase"] == "worker" and slot["task_id"] == task["task_id"] and slot["attempt_id"] == previous]
+        if retry and seats and seats[-1]["status"] in ("RESERVED", "STARTED"):
+            seat = seats[-1]
+            if not host_dispatch.current_rework(db, task["project_id"], seat):
+                return "STALE_REWORK"
+            # A definite pre-start stop leaves a valid retry RESERVED for
+            # dispatch_next. Its replacement can still answer the question.
+            return "RETRY"
+        retired = [slot for slot in seats if slot["status"] == "SUPERSEDED"
+                   and (start_conditions.occupies_seat(slot, None)
+                        or previous and task["status"] == "UNVERIFIED" and slot.get("inspection_changed"))]
+        if retired:
+            # A pending launch check still holds its seat. The unanswered
+            # question needs follow-up, not a new owner approval.
+            return "UNAVAILABLE" if any(slot.get("message_id") for slot in retired) else "RECONCILING"
+    if task["status"] != "READY":
+        return None
+    if (any(t["status"] != "DONE" for t in upstream.values())
+            or start_conditions.binding(db, task, upstream) is None):
+        return "EVIDENCE"
+    return None
+
+
+def waiting_for_prerequisites(db, task):
+    return _peer_wait(db, task) is not None
+
+
+def _reply_to_open_question(db, order, task, reply_to):
+    # An active recipient with frozen evidence may finish its existing text question.
+    # Do not open new topics or give it new files while the prerequisite is under review.
+    if (not reply_to or task["status"] != "IN_PROGRESS" or not task["attempt_ids"]
+            or not (task.get("start_conditions") or _reopened_parent(db, task))):
+        return False
+    return any(thread["collaboration_id"] == reply_to and thread["status"] == "OPEN"
+               and thread["initiator_task_id"] == task["task_id"]
+               # A blocked attempt can leave its question with the same responsibility.
+               and thread["origin_attempt_id"] in task["attempt_ids"]
+               and order["task_id"] in thread["participant_task_ids"]
+               for thread in db.list("collaborations", "project_id", order["project_id"]))
+
+
+def directory(db, order, *, reply_to=None):
     from services.control_plane.planning import case_for
     if not interactive(db, host.get(db, "tasks", order["task_id"])):
         return
@@ -62,7 +122,10 @@ def directory(db, order):
             continue
         if task["task_id"] == order["task_id"] or task["status"] not in ("READY", "IN_PROGRESS"):
             continue
-        if any(host.get(db, "tasks", tid)["status"] != "DONE" for tid in task["dependencies"]):
+        if waiting_for_prerequisites(db, task):
+            continue
+        if (any(host.get(db, "tasks", tid)["status"] != "DONE" for tid in task["dependencies"])
+                and not _reply_to_open_question(db, order, task, reply_to)):
             continue
         if not interactive(db, task):
             continue
@@ -88,9 +151,18 @@ def refresh_threads(db, task):
     for thread in db.list("collaborations", "project_id", task["project_id"]):
         if thread["status"] == "OPEN" and task["task_id"] in thread.get("participant_task_ids", []):
             peers = [host.get(db, "tasks", tid) for tid in thread["participant_task_ids"] if tid != task["task_id"]]
-            if any(t["status"] not in ("READY", "IN_PROGRESS") or not interactive(db, t)
-                   or host.get(db, "responsibility_nodes", t["node_id"])["status"] != "ACTIVE" for t in peers):
+            waits = [_peer_wait(db, t) for t in peers]
+            unanswered = ("EVIDENCE", "RECONCILING", "STALE_REWORK")
+            if "UNAVAILABLE" in waits or any(
+                    (t["status"] not in ("READY", "IN_PROGRESS") and wait not in unanswered and wait != "RETRY")
+                    or not interactive(db, t) or host.get(db, "responsibility_nodes", t["node_id"])["status"] != "ACTIVE"
+                    for t, wait in zip(peers, waits)):
                 escalate(db, thread, "COLLABORATION_PEER_UNAVAILABLE", "Direct clarification lost a participant")
+            elif any(wait in unanswered for wait in waits):
+                # An unanswered question is neither a decision nor agreement.
+                cid = thread["collaboration_id"]
+                db.update("collaborations", cid, {"status": "UNANSWERED"})
+                host.emit(db, task["project_id"], "COLLABORATION_UNANSWERED", {"collaboration_id": cid})
             else:
                 pending = True
     return pending
@@ -113,13 +185,18 @@ def peers(attempt_id: str, body: Directory):
 
 def authorized_version(db, order, artifact_id):
     refs = list(order["upstream_artifacts"])
-    if not host.get(db, "tasks", order["task_id"]).get("reviewed_inputs"):
+    recipient = host.get(db, "tasks", order["task_id"])
+    if not handoff_scope.selection_only(recipient):
         refs.extend(m["attachment"] for m in db.list("collaboration_messages", "recipient_task_id", order["task_id"])
                     if m.get("attachment") and m["project_id"] == order["project_id"])
     ref = next((r for r in refs if r["artifact_id"] == artifact_id), None)
     if not ref:
         raise HTTPException(403, "no authorized handoff to this task")
-    _, item, data = governance.reviewed(db, artifact_id, order["project_id"])
+    source, item, data = governance.reviewed(db, artifact_id, order["project_id"])
+    # A previous conversation cannot add an older version of a designated original.
+    if (not handoff_scope.permits(source, item["name"], order["task_id"])
+            or item["name"] in source.get("exclusive_outputs", {}) and ref not in order["upstream_artifacts"]):
+        raise HTTPException(403, "no authorized handoff to this task")
     if any(item[key] != ref[key] for key in ("name", "sha256", "version")):
         raise HTTPException(409, "handoff changed")
     return item, data
@@ -207,7 +284,9 @@ def send(attempt_id: str, body: Send):
             if existing[0]["fingerprint"] != host.fingerprint(payload):
                 raise HTTPException(409, "message key conflict")
             return public_message(existing[0])
-        peer = next((p for p in directory(db, order) if p["task_id"] == body.recipient_task_id), None)
+        reply_to = body.collaboration_id if not body.topic and body.artifact_id is None else None
+        peer = next((p for p in directory(db, order, reply_to=reply_to)
+                     if p["task_id"] == body.recipient_task_id), None)
         if not peer:
             raise HTTPException(403, "not an active project peer")
         if bool(body.topic) == bool(body.collaboration_id):
@@ -215,10 +294,17 @@ def send(attempt_id: str, body: Send):
         attachment = None
         if body.artifact_id:
             item, _ = authorized_version(db, order, body.artifact_id)
-            selected = host.get(db, "tasks", peer["task_id"]).get("reviewed_inputs")
-            if selected:
-                source = host.get(db, "attempts", item["attempt_id"])
-                parent = host.get(db, "tasks", source["task_id"])
+            recipient = host.get(db, "tasks", peer["task_id"])
+            source = host.get(db, "attempts", item["attempt_id"])
+            parent = host.get(db, "tasks", source["task_id"])
+            selected = recipient.get("reviewed_inputs") or {}
+            # A named conditional input is not permission to create a new recipient.
+            # Existing ordinary dependencies and unrelated files retain their rights.
+            if (not handoff_scope.permits(parent, item["name"], peer["task_id"])
+                    or (host.get(db, "tasks", sender).get("start_conditions")
+                        and source["task_id"] not in recipient["dependencies"])):
+                raise HTTPException(403, "attachment is outside the recipient's reviewed inputs")
+            if handoff_scope.selection_only(recipient):
                 if (selected.get(source["task_id"]) != item["name"] or parent["status"] != "DONE"
                         or not parent["attempt_ids"] or parent["attempt_ids"][-1] != item["attempt_id"]):
                     raise HTTPException(403, "attachment is outside the recipient's reviewed inputs")

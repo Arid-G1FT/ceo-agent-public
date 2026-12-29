@@ -4,7 +4,18 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import Field, ValidationError, model_validator
 
-from packages.contracts.v2 import Contract, Text, Usage
+from packages.contracts.v2 import Contract, MessageInput, Text, Usage
+
+
+class InspectionRef(Contract):
+    project_id: Text
+    task_id: Text
+    attempt_id: Text
+    review_id: Text
+
+
+class ConversationMessage(MessageInput):
+    inspection_for: InspectionRef | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ThreadInput(Contract):

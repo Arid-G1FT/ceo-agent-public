@@ -13,9 +13,9 @@ DESK = "值班人员还需确认雨具箱<N7>的位置，尚未核对。"
 REQUEST = f"请分别写出发提醒和值班卡。{SHARED}{DESK}请分开交回两份原件。"
 
 
-def register(client, source=REQUEST, suffix="one"):
+def register(client, source=REQUEST, suffix="one", *, harness="dsh"):
     prefix = "/api/v2/coordinator"
-    session = client.post(prefix + "/sessions", json={"harness": "dsh", "provider_session_id": "book-" + suffix})
+    session = client.post(prefix + "/sessions", json={"harness": harness, "provider_session_id": "book-" + suffix})
     sid = session.json()["session_id"]
     thread = client.post(prefix + "/threads", json={"session_id": sid}).json()
     message = client.post(prefix + "/messages", json={"session_id": sid, "thread_id": thread["thread_id"],

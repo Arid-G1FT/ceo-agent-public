@@ -21,7 +21,7 @@ def snapshot(project, plan):
         "constraints": project.get("constraints", []),
         "deliverables": project.get("expected_deliverables", []),
         "nodes": [n.model_dump(mode="json") for n in plan.nodes],
-        "tasks": [t.model_dump(mode="json", include={"key", "title", "description", "node", "dependencies", "reviewer", "reviewed_inputs"}) for t in plan.tasks],
+        "tasks": [t.model_dump(mode="json", include={"key", "title", "description", "node", "dependencies", "reviewer", "reviewed_inputs", "start_conditions"}) for t in plan.tasks],
     }
     if plan.root_capability_id is not None:
         # Identify even two different workspaces of the same name without
@@ -102,9 +102,46 @@ def render(report, revision):
         predecessors = "、".join(f'{p} · {tasks[p]["title"]}' + (f" → {selected[p]}" if p in selected else "")
                                 for p in t["dependencies"])
         order = f"等以下工作完成后开始 · {predecessors}" if predecessors else "确认开工后即可安排"
+        transfer = ""
+        if t.get("start_conditions"):
+            details = []
+            for predecessor in t["dependencies"]:
+                source = tasks[predecessor]
+                rule = t["start_conditions"].get(predecessor)
+                reviewer_key = source.get("reviewer")
+                by = f'{nodes[reviewer_key]["title"]} · {reviewer_key}' if reviewer_key else "见前项独立复核分工"
+                condition = f"开工前需独审确认（{by}）：{rule}" if rule else "等前项完成，未登记额外开工条件"
+                material = f"交接原件：{selected[predecessor]}" if predecessor in selected else "不交接原件"
+                details.append(f'《{source["title"]}》 · {condition} · {material}')
+            limit = "只交接点名的原件，其余材料留在前项。" if selected else "只通知开工条件已满足，不交接原件。"
+            transfer = (f'<p>接收人：{e(nodes[t["node"]]["title"])} · 《{e(t["title"])}》。{limit}</p>'
+                        + items(details, ""))
+        elif t["dependencies"] and "native_scope" in report:
+            restricted = [(p, name, target) for p in t["dependencies"]
+                          for name, target in tasks[p].get("exclusive_outputs", {}).items()]
+            if t.get("held_inputs"):
+                materials = "点选的原件已暂扣，不交接其他附件"
+            elif selected:
+                materials = "只交接上面列明的原件"
+            elif restricted:
+                direct = [f'《{tasks[p]["title"]}》的 {name}' for p, name, target in restricted if target == key]
+                materials = "可交接前项未指定接收人的原件"
+                if direct:
+                    materials += "，另可领取指定给本项的原件 " + "、".join(direct)
+            else:
+                materials = "交接前项全部原件"
+            transfer = f"<p>未登记额外开工条件，{e(materials)}。任务简述中的条件不会自动阻止派工。</p>"
+        for name, target in t.get("exclusive_outputs", {}).items():
+            if target is None:
+                reason = t.get("handoff_conflicts", {}).get(name, "交接范围待核")
+                transfer += (f"<p><strong>交接冲突</strong>：{e(reason)}。"
+                             f"暂扣《{e(t['title'])}》的 {e(name)}，其他工作可继续。</p>")
+                continue
+            role = nodes[tasks[target]["node"]]["title"]
+            transfer += f"<p>接收范围：{e(name)} 只交给{e(role)}，不得另行转交。</p>"
         return (f'<article><strong>{e(key)} · {e(t["title"])}</strong>'
                 f'<p>负责人：{e(nodes[t["node"]]["title"])}</p>{assignment}<small>{e(order)}</small>'
-                f'{scope_label(t)}<details><summary>任务简述</summary><p>{e(t["description"])}</p></details></article>')
+                f'{transfer}{scope_label(t)}<details><summary>任务简述</summary><p>{e(t["description"])}</p></details></article>')
 
     graph = "".join(
         f'<div class="wave"><small>第 {i} 步{" · 可分别安排" if len(wave) > 1 else ""}</small>'

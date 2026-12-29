@@ -405,9 +405,9 @@ def release_action(item):
 
 def _release_not_reworked(db, task, item):
     # Historical acceptance remains readable; a QA-reopened version is not release authority.
-    if any((s.get("rework") or {}).get("attempt_id")==item["attempt_id"]
+    if any((s.get("rework") or s.get("recheck") or {}).get("attempt_id")==item["attempt_id"]
            for s in db.list("settings","native_dispatch_project",task["project_id"])):
-        raise HTTPException(409, "artifact version superseded by QA rework")
+        raise HTTPException(409, "artifact version superseded by QA rework or a new inspection")
 
 
 def release_request(db, artifact_id):
