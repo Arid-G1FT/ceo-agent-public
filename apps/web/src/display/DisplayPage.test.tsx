@@ -147,9 +147,11 @@ it('keeps the same complete project snapshot through a manual check and clears i
   }
 });
 
-it('preserves the parent pause choice across a project switch while retaining the frame keyboard control',async()=>{
+it('distinguishes same-name projects and preserves the parent pause choice across a switch',async()=>{
   const one=displayFile('p1','项目一成员'), two=displayFile('p2','项目二成员');
-  vi.mocked(readProjects).mockResolvedValue([one.project,two.project]);
+  one.project.title=two.project.title='周末放映';
+  const registered={...one.project,project_id:'p3',title:'周末放映（第 1 项）'};
+  vi.mocked(readProjects).mockResolvedValue([two.project,registered,one.project]);
   vi.mocked(readFile).mockImplementation(async project=>project.project_id==='p1'?one:two);
   const client=new QueryClient();
   const view=render(<MemoryRouter initialEntries={['/workspace/display?project=p1']}>
@@ -157,6 +159,11 @@ it('preserves the parent pause choice across a project switch while retaining th
   </MemoryRouter>);
   try {
     await screen.findByText(/项目一成员/);
+    const picker=screen.getByRole('combobox',{name:'大屏项目'}) as HTMLSelectElement;
+    expect([...picker.options].map(option=>[option.value,option.text])).toEqual([
+      ['p2','2 · 周末放映'], ['p3','周末放映（第 1 项）'], ['p1','1 · 周末放映'],
+    ]);
+    expect(picker.selectedOptions[0].text).toBe('1 · 周末放映');
     const oldFrame=screen.getByTitle('项目作战室画布') as HTMLIFrameElement;
     const oldWindow=oldFrame.contentWindow;
     let abandoned:AbortSignal|undefined;
@@ -166,8 +173,10 @@ it('preserves the parent pause choice across a project switch while retaining th
     fireEvent.click(screen.getByRole('button',{name:'暂停动画'}));
     fireEvent.click(screen.getByRole('button',{name:'重新核实'}));
     await waitFor(()=>expect(abandoned?.aborted).toBe(false));
-    fireEvent.change(screen.getByRole('combobox',{name:'大屏项目'}),{target:{value:'p2'}});
+    fireEvent.change(picker,{target:{value:'p2'}});
     await screen.findByText(/项目二成员/);
+    expect(picker.value).toBe('p2');
+    expect(picker.selectedOptions[0].text).toBe('2 · 周末放映');
     await waitFor(()=>expect(abandoned?.aborted).toBe(true));
     finish(displayFile('p1','已取消读取的成员'));
     expect(screen.queryByText(/项目一成员|已取消读取的成员/)).toBeNull();

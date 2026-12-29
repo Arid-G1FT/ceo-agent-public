@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
+import { openOrdinaryRole, openOrdinaryTask } from './directory/model';
 import { taskState } from './recordLabels';
 import './responsibility-map.css';
 
@@ -275,12 +276,13 @@ function Diagram({ cards, links, hasMissingReferences, available, view, selected
 }
 
 function Related({ name, status, onClick }: { name: string; status?: string; onClick?: () => void }) {
+  if (!onClick && status) return <span>{name} <Status value={status} /></span>;
   return onClick ? <button className="responsibility-map__relation" type="button" onClick={onClick}>
     <span>{name}</span>{status && <Status value={status} />}<i aria-hidden="true">↗</i>
   </button> : <span className="responsibility-map__unavailable">{name}</span>;
 }
 
-function Details({ id, node, task, nodeById, taskById, childrenByParent, tasksByOwner, tasksByDependency, nodesAvailable, tasksAvailable, open }: {
+function Details({ id, node, task, nodeById, taskById, childrenByParent, tasksByOwner, tasksByDependency, nodesAvailable, tasksAvailable, open, focused }: {
   id: string;
   node?: NodeRecord;
   task?: TaskRecord;
@@ -291,22 +293,27 @@ function Details({ id, node, task, nodeById, taskById, childrenByParent, tasksBy
   tasksByDependency: Map<string, TaskRecord[]>;
   nodesAvailable: boolean;
   tasksAvailable: boolean;
-  open: (view: View, target: string) => void;
+  open?: (view: View, target: string) => void;
+  focused?: boolean;
 }) {
   const nodeReference = (reference: string, missing: string) => {
     const item = nodeById.get(reference);
-    return item ? <Related name={responsibilityTitle(item)} status={roleStatus(item.status)} onClick={() => open('organization', reference)} />
+    return item ? <Related name={responsibilityTitle(item)} status={roleStatus(item.status)} onClick={open && (() => open('organization', reference))} />
       : <Related name={nodesAvailable ? missing : '负责角色暂不可用'} />;
   };
   const taskReference = (reference: string) => {
     const item = taskById.get(reference);
-    return item ? <Related name={taskTitle(item)} status={item.status} onClick={() => open('tasks', reference)} />
+    return item ? <Related name={taskTitle(item)} status={item.status} onClick={open && (() => open('tasks', reference))} />
       : <Related name="前置工单记录缺失" />;
   };
 
   if (node) {
     const children = childrenByParent.get(node.node_id) ?? [];
     const orders = tasksByOwner.get(node.node_id) ?? [];
+    const currentChildren = focused ? children.filter(openOrdinaryRole) : children;
+    const currentOrders = focused ? orders.filter(openOrdinaryTask) : orders;
+    const pastChildren = focused ? children.filter(child => !openOrdinaryRole(child)) : [];
+    const pastOrders = focused ? orders.filter(order => !openOrdinaryTask(order)) : [];
     return <section className="responsibility-map__details" aria-labelledby={id}>
       <h2 id={id}>{`角色详情 · ${responsibilityTitle(node)}`}</h2>
       {node.description?.trim() && <p className="responsibility-map__description">{node.description}</p>}
@@ -314,14 +321,25 @@ function Details({ id, node, task, nodeById, taskById, childrenByParent, tasksBy
         <div>
           <h3>汇报关系</h3>
           {node.parent_node_id ? nodeReference(node.parent_node_id, '上级记录缺失') : <p>未登记上级</p>}
-          {children.length > 0 && <><h3>直接下属</h3><ul>{children.map(child => <li key={child.node_id}>{nodeReference(child.node_id, '下属记录缺失')}</li>)}</ul></>}
+          {currentChildren.length > 0 && <><h3>直接下属</h3><ul>{currentChildren.map(child => <li key={child.node_id}>{nodeReference(child.node_id, '下属记录缺失')}</li>)}</ul></>}
         </div>
         <div>
           <h3>负责工单</h3>
-          {orders.length ? <ul>{orders.map(item => <li key={item.task_id}>{taskReference(item.task_id)}</li>)}</ul>
+          {currentOrders.length ? <ul>{currentOrders.map(item => <li key={item.task_id}>{taskReference(item.task_id)}</li>)}</ul>
             : <p>{tasksAvailable ? '暂无负责工单' : '负责工单暂不可用'}</p>}
         </div>
       </div>
+      {(pastChildren.length > 0 || pastOrders.length > 0) && <details className="responsibility-map__technical">
+        <summary>历史关联记录（只读）</summary>
+        <ul>
+          {pastChildren.map(child => <li key={'role-' + child.node_id}>
+            <Related name={responsibilityTitle(child)} status={roleStatus(child.status)} /> <code>{child.node_id}</code>
+          </li>)}
+          {pastOrders.map(order => <li key={'order-' + order.task_id}>
+            <Related name={taskTitle(order)} status={order.status} /> <code>{order.task_id}</code>
+          </li>)}
+        </ul>
+      </details>}
       <details className="responsibility-map__technical">
         <summary>技术详情</summary>
         <dl>
@@ -367,7 +385,9 @@ function Details({ id, node, task, nodeById, taskById, childrenByParent, tasksBy
   return null;
 }
 
-export default function ResponsibilityMap({ nodes, tasks }: { nodes: NodeRecord[] | undefined; tasks: TaskRecord[] | undefined }) {
+export default function ResponsibilityMap({ nodes, tasks, focusRole }: {
+  nodes: NodeRecord[] | undefined; tasks: TaskRecord[] | undefined; focusRole?: string;
+}) {
   const id = useId();
   const [view, setView] = useState<View>(() => nodes?.length || tasks === undefined ? 'organization' : 'tasks');
   const [selection, setSelection] = useState<Partial<Record<View, string>>>({});
@@ -418,6 +438,9 @@ export default function ResponsibilityMap({ nodes, tasks }: { nodes: NodeRecord[
     focusCard.current = false;
     selectedButton.current?.focus();
   }, [view, selected]);
+
+  if (focusRole) return <Details {...records} focused id={`${id}-details`} node={records.nodeById.get(focusRole)}
+    nodesAvailable={nodes !== undefined} tasksAvailable={tasks !== undefined} />;
 
   const select = (next: View, target: string) => setSelection(previous => ({ ...previous, [next]: target }));
   const open = (next: View, target: string) => {

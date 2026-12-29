@@ -13,6 +13,8 @@ import pytest
 from tests.addendum import test_reviewed_dispatch as dispatch_fixture
 from tests.addendum.test_reviewed_dispatch import approve, pilot, reviewed, view
 from tests.addendum.test_role_workbench import review, run, send_result, team
+from tests.v2_kernel.test_host_native_dispatch import declare
+from tests.v2_kernel.test_task_excerpts import plan, register
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +23,22 @@ def directory_build(monkeypatch):
     build = os.environ.get("VITE_KERNEL_BUILD") or dispatch_fixture.BUILD
     monkeypatch.setattr(dispatch_fixture, "BUILD", build)
     return build
+
+
+def ordinary_l1(lab, name):
+    pid, _ = register(lab.client, suffix="directory-" + name)
+    proposal = plan(lab.client)
+    proposal["root_capability_id"] = declare(lab.client, "directory-lead-" + name, ("text",))
+    manager_title = "值班负责人 " + name
+    proposal["nodes"][0].update(title=manager_title, profile="project_manager")
+    created = lab.post(f"/api/v2/host/projects/{pid}/plan", proposal, 201)
+    manager, = (node for node in created["nodes"] if node["runtime_profile"] == "project_manager")
+    waiting, closed = created["tasks"]
+    lab.post(f"/api/v1/tasks/{closed['task_id']}/cancel", {}, 200)
+    project = lab.db.get("projects", pid)
+    return {"project": pid, "manager": manager["node_id"], "managerTitle": manager_title,
+            "task": waiting["task_id"], "title": waiting["title"], "closedTitle": closed["title"],
+            "revision": project["metadata"]["kickoff_report"]["revision"]}
 
 
 @pytest.mark.skipif(os.getenv("CEO_DIRECTORY_BROWSER_TEST") != "1", reason="explicit local Chromium acceptance")
@@ -67,6 +85,8 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
     ordinary_asset = p.lab.submit(claimed, name="ordinary-record.md")["artifact_ids"][0]
     x, dx = normal("Decision project A")
     y, dy = normal("Decision project B")
+    native_a, native_b = (ordinary_l1(p.lab, name) for name in ("A", "B"))
+    native_records = {entry["project"]: p.db.list("tasks", "project_id", entry["project"]) for entry in (native_a, native_b)}
     app = create_app()
     root = Path(__file__).resolve().parents[2] / "apps" / "web"
     assert (root / "dist/index.html").is_file()
@@ -89,7 +109,7 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
             assert server.started
             env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","TEMP","TMP","LOCALAPPDATA","USERPROFILE","PLAYWRIGHT_BROWSERS_PATH") if k in os.environ}
             import json
-            env.update(DIRECTORY_FIXTURE=json.dumps(dict(url=f"http://127.0.0.1:{port}",a=p.pid,b=q.pid,stale=r.pid,old=signed["artifact_ids"][0],stale_receipt=stale_receipt,ma=a["id"],mb=b["id"],asset=submission["artifact_ids"][0],order=p.first,manager=p.ids["developer"],ordinary=ordinary.id,ordinary_asset=ordinary_asset,x=x,dx=dx,y=y,dy=dy)))
+            env.update(DIRECTORY_FIXTURE=json.dumps(dict(url=f"http://127.0.0.1:{port}",a=p.pid,b=q.pid,stale=r.pid,old=signed["artifact_ids"][0],stale_receipt=stale_receipt,ma=a["id"],mb=b["id"],asset=submission["artifact_ids"][0],order=p.first,manager=p.ids["developer"],ordinary=ordinary.id,ordinary_asset=ordinary_asset,x=x,dx=dx,y=y,dy=dy,nativeA=native_a,nativeB=native_b)))
             subprocess.run(["node","e2e/directory-browser.mjs"],cwd=root,env=env,timeout=120,check=True)
         finally:
             server.should_exit=True
@@ -108,5 +128,8 @@ def test_directory_two_projects(team, monkeypatch, directory_build):
     assert p.db.get("planning_cases",q.pid)["engineering"]["requests"][q.first]["status"] == "CLAIM_REQUESTED"
     assert not p.db.get("tasks",q.first)["attempt_ids"]
     assert len(p.db.list("tasks")) == before_tasks
+    for entry in (native_a, native_b):
+        assert p.db.get("responsibility_nodes", entry["manager"])["title"] == entry["managerTitle"]
+        assert p.db.list("tasks", "project_id", entry["project"]) == native_records[entry["project"]]
     case=p.db.get("planning_cases",p.pid)
     assert case["engineering"]["returns"][submission["attempt_id"]]["text"]=="Isolated correction"

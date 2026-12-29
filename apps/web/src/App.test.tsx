@@ -157,6 +157,37 @@ describe('first project name', () => {
 
 const project = { project_id: 'p1', title: '项目简报', goal: '整理资料', status: 'ACTIVE', metadata: {} };
 
+it('keeps same-name project labels consistent in the picker, recent projects and briefing', async () => {
+  const rows = [
+    { ...project, project_id: 'room-b', title: '周末放映', goal: '核对第二场放映' },
+    { ...project, project_id: 'registered-prefix', title: '1 · 周末放映' },
+    { ...project, project_id: 'registered-suffix', title: '周末放映（第 1 项）' },
+    { ...project, project_id: 'guide', title: '导览服务' },
+    { ...project, project_id: 'room-a', title: '周末放映', goal: '核对第一场放映' },
+  ];
+  vi.stubGlobal('fetch', (url: RequestInfo | URL) => String(url) === '/api/v1/projects'
+    ? Promise.resolve(Response.json(rows))
+    : defaultFetch(url));
+  renderApp('/projects/new?project=room-a');
+
+  await screen.findByRole('option', { name: '导览服务' });
+  const picker = screen.getByRole('combobox', { name: '当前项目' }) as HTMLSelectElement;
+  expect([...picker.options].map(option => [option.value, option.text])).toEqual([
+    ['room-b', '3 · 周末放映'],
+    ['registered-prefix', '1 · 周末放映'],
+    ['registered-suffix', '周末放映（第 1 项）'],
+    ['guide', '导览服务'],
+    ['room-a', '2 · 周末放映'],
+  ]);
+  expect(picker.value).toBe('room-a');
+  expect(picker.textContent).not.toMatch(/room-[ab]|核对第[一二]场放映/);
+
+  fireEvent.click(screen.getByRole('button', { name: /3 · 周末放映/ }));
+  expect(await screen.findByRole('heading', { level: 1, name: '3 · 周末放映' })).toBeTruthy();
+  expect(screen.getByText('核对第二场放映')).toBeTruthy();
+  expect((screen.getByRole('combobox', { name: '当前项目' }) as HTMLSelectElement).value).toBe('room-b');
+});
+
 function mockRecords(records: Record<string, unknown>) {
   vi.stubGlobal('fetch', async (path: string) => Response.json(path === '/api/v1/projects' ? [project] : records[path] ?? []));
 }

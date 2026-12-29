@@ -3,8 +3,13 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, type Project, type Decision, type Artifact } from '../api';
 import type { Draft } from '../Engineering';
+import { projectLabels } from '../projectLabels';
 import { assetTitle, taskState } from '../recordLabels';
-import { assetProof, directoryPath, href, needsOwner, pendingDecision, token, validBoard } from './model';
+import {
+  assetProof, directoryPath, href, needsOwner, openOrdinaryRole, openOrdinaryTask, ordinaryHost,
+  ordinaryReadOptions, ordinaryRound, pendingDecision, readOrdinaryRoles, readOrdinaryTasks, token, validBoard,
+  type OrdinaryRole,
+} from './model';
 
 const sections = { projects:'项目', inbox:'待我处理', team:'团队', assets:'交付证据' } as const;
 type Section = keyof typeof sections;
@@ -13,7 +18,7 @@ function list<T>(v: T[] | {items:T[]}): T[] {
   if (!Array.isArray(a)) throw new Error('数据结构无法核对');
   return a;
 }
-type Read = {board?:Draft; decisions?:Decision[]; assets?:Artifact[]; unverified?:number};
+type Read = {board?:Draft; decisions?:Decision[]; assets?:Artifact[]; unverified?:number; roles?:OrdinaryRole[]};
 async function records(p: Project, view: Section, signal: AbortSignal): Promise<Read> {
   const id=encodeURIComponent(p.project_id), opt={signal,cache:'no-store' as const};
   if(view==='assets' && !p.metadata?.engineering) {
@@ -39,6 +44,7 @@ async function records(p: Project, view: Section, signal: AbortSignal): Promise<
     if(decisions.some(x=>!x || x.project_id!==p.project_id || !x.decision_id || !x.status)) throw new Error('决策与本项目不符');
     return {decisions};
   }
+  if (view === 'team' && ordinaryHost(p)) return { roles: await readOrdinaryRoles(p.project_id, signal) };
   return {};
 }
 
@@ -105,8 +111,30 @@ function reviewText(asset: Artifact, proof?: ReturnType<typeof assetProof>) {
   return '复核结果待核对';
 }
 
+function OrdinaryOrders({ project }: { project: Project }) {
+  const id = project.project_id;
+  const round = ordinaryRound(project);
+  const query = useQuery({ ...ordinaryReadOptions, queryKey: ['directory-ordinary-tasks', id, round],
+    queryFn: ({ signal }) => readOrdinaryTasks(id, signal),
+  });
+  if (query.isError) {
+    const forbidden = query.error instanceof ApiError && [401, 403].includes(query.error.status);
+    return <p role="status">{forbidden ? '无权读取，状态未知' : '待跟进工单读取失败，状态未知'}
+      {' '}<button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>重新核对工单</button></p>;
+  }
+  if (!query.isFetchedAfterMount || !query.data) return <p role="status">正在核对待跟进工单</p>;
+  const tasks = query.data.filter(openOrdinaryTask);
+  if (!tasks.length) return <p>本项目暂无待跟进工单。</p>;
+  if (!round) return <p role="status">待跟进工单所属计划待核对。</p>;
+  const entries = distinctLabels<Entry>(tasks.map(task => ({
+    key: task.task_id, label: task.title, to: href(id, 'task', task.task_id, round), note: taskState(task.status),
+  })));
+  return <details><summary>待跟进工单</summary><Entries items={entries} /></details>;
+}
+
 function ProjectRows({p,title,view,online}:{p:Project;title:string;view:Section;online:boolean}) {
-  const q=useQuery({queryKey:['directory',p.project_id,view],queryFn:({signal})=>records(p,view,signal),staleTime:0,
+  const round = ordinaryRound(p);
+  const q=useQuery({queryKey:['directory',p.project_id,view,view === 'team' ? round : undefined],queryFn:({signal})=>records(p,view,signal),staleTime:0,
     refetchOnMount:'always',refetchOnWindowFocus:'always',refetchOnReconnect:'always',refetchInterval:10000,retry:false,networkMode:'always'});
   const id=p.project_id,d=q.data?.board,b=d?.board;
   const link=(path:string)=>path+'?'+new URLSearchParams({project:id});
@@ -137,6 +165,17 @@ function ProjectRows({p,title,view,online}:{p:Project;title:string;view:Section;
     })));
     technical = participants;
     content = participants.length ? <Entries items={participants} /> : <p>本轮尚无登记成员。</p>;
+  } else if (view === 'team' && q.data?.roles) {
+    const current = q.data.roles.filter(openOrdinaryRole);
+    const participants = distinctLabels<Entry>(current.map(node => ({
+      key: node.node_id, label: node.title, to: round ? href(id, 'node', node.node_id, round) : undefined,
+      note: !node.parent_node_id && node.runtime_profile === 'project_manager' ? '项目负责人' : undefined,
+      fields: [['角色编号', node.node_id], ['原始角色状态', node.status]],
+    })));
+    technical = participants;
+    content = <>{!round && current.length > 0 && <p role="status">当前团队所属计划待核对。</p>}
+      {participants.length ? <Entries items={participants} /> : <p>本项目暂无在任角色。</p>}
+      <Link to={link('/workspace/organization')}>查看本项目团队</Link></>;
   } else if(view==='team') content=<p><Link to={link('/workspace/organization')}>查看本项目团队</Link></p>;
   else if(d && b) {
     const approval = d.approval;
@@ -166,10 +205,12 @@ function ProjectRows({p,title,view,online}:{p:Project;title:string;view:Section;
         ['登记标题', stringValue(x.requested_action?.title)], ['登记摘要', stringValue(x.requested_action?.summary)], ['登记原因', x.reason]],
     })));
     technical = decisions;
-    content = decisions.length ? <Entries items={decisions} /> : <p>本项目暂无需要你处理的请求。</p>;
+    content = decisions.length ? <Entries items={decisions} />
+      : <p>{ordinaryHost(p) ? '本项目暂无待决策请求。' : '本项目暂无需要你处理的请求。'}</p>;
   }
   return <article className="panel" aria-label={title} data-project={id}><h2>{title}</h2>
     {content}
+    {online && view === 'inbox' && ordinaryHost(p) && <OrdinaryOrders project={p} />}
     <details className="record-details"><summary>技术详情</summary><div className="record-detail-body">
       <Fields fields={[[ '项目编号', id ], [ '原始登记状态', p.status ]]} />
       {technical.map(entry => entry.fields && <div key={entry.key}>
@@ -181,9 +222,9 @@ function ProjectRows({p,title,view,online}:{p:Project;title:string;view:Section;
 export function DirectoryPage({projects,loading}:{projects:Project[];loading:boolean}) {
   const [params]=useSearchParams(),raw=params.get('view')||'inbox',online=useOnline();
   const view=Object.prototype.hasOwnProperty.call(sections,raw)?raw as Section:undefined;
-  const listed = distinctLabels(projects.map(p => ({ p, label: p.title })));
-  return <section className="page" aria-label="跨项目目录"><h1>跨项目工作目录</h1><p>按项目查看待办、团队和交付。打开条目后，在所属项目中处理。</p>
+  const labels = projectLabels(projects);
+  return <section className="page" aria-label="跨项目目录"><h1>跨项目工作目录</h1><p>按项目查看待办、团队和交付。打开条目可核对所属项目的原记录。</p>
     <nav aria-label="目录栏目">{Object.entries(sections).map(([k,label])=><Link className="button secondary" aria-current={view===k?'page':undefined} key={k} to={directoryPath+'?view='+k}>{label}</Link>)}</nav>
     {!view?<p role="alert">未知栏目，请选择上方入口。</p>:!online?<p role="alert">离线，无法核对各项目状态。</p>:loading?<p role="status">正在获取项目清单</p>:
-    !listed.length?<p>当前没有登记项目。</p>:listed.map(({ p, label })=><ProjectRows key={p.project_id+':'+view} p={p} title={label} view={view} online={online}/>)}</section>;
+    !projects.length?<p>当前没有登记项目。</p>:projects.map(p=><ProjectRows key={p.project_id+':'+view} p={p} title={labels.get(p.project_id) ?? p.title} view={view} online={online}/>)}</section>;
 }
