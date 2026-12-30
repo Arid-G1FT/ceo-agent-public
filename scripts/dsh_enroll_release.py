@@ -1,4 +1,4 @@
-"""Verify locally staged first-party material; enroll only a separately qualified external host."""
+"""Verify the current CEO release and choose a native installed host or catalog-qualified host."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -77,14 +77,16 @@ def _config(entry, program, presenter):
         "program": str(program), "consent_sha": presenter, "credential_home": str(Path.home() / entry["home_name"])}
 
 
-def run(*, build, material, host, program, commit=False):
+def run(*, build, material, host, program, commit=False, installed=False, credential_home=None, key_env=None, sdk_output_tokens=None):
     release.need(os.name == "nt", "official Windows desktop required")
-    return _run(build, material, host, program, commit)
+    return _run(build, material, host, program, commit,installed=installed,credential_home=credential_home,key_env=key_env,sdk_output_tokens=sdk_output_tokens)
 
 
-def _run(build, material, host, program, commit):
+def _run(build, material, host, program, commit, *, installed=False, credential_home=None, key_env=None, sdk_output_tokens=None):
     root = local_kernel.ROOT
-    release.need(type(commit) is bool and release.head(root) == build, "installation release mismatch")
+    release.need(type(commit) is bool and type(installed) is bool and release.head(root) == build, "installation release mismatch")
+    release.need((host is None)==installed and (installed or (credential_home is None and key_env is None and sdk_output_tokens is None)),
+                 "select exactly one host source; installed-only settings cannot change catalog enrollment")
     local_kernel.verify_release(root, build)
     release.file_ok(material)
     release.need(material.stat().st_size <= 256*1024, "unsupported release manifest size")
@@ -95,6 +97,38 @@ def _run(build, material, host, program, commit):
         inventory = release.inventory(root, build)
         # Byte-exact canonical material: no extra asset, duplicate field/name, or mixed build.
         release.need(raw == release.encoded(inventory), "staged files do not match the attested release")
+        if installed:
+            from scripts.dsh_installed_host import installed_host_scope,current_interpreter_scope
+            from services.control_plane.native_direct_meter import ROUTE
+            # Reuse the exact same independently attested current CEO bundle and
+            # presenter. The native host comes directly from its vendor-signed
+            # existing installation, not a local caller's claimed hash/catalog.
+            for k,v in inventory["files"].items():stack.enter_context(pinned_read(root/k,v))
+            source,host_check=stack.enter_context(installed_host_scope(program))
+            interpreter,interp_check=stack.enter_context(current_interpreter_scope())
+            cred=credential_home if credential_home is not None else Path.home()/".dsh"
+            release.need(isinstance(cred,Path) and cred.is_absolute() and cred.resolve(strict=True)==cred and cred.is_dir(),
+                         "choose the original installed DSH credential directory (no credential values read)")
+            env_name=key_env if key_env is not None else "OPENAI_API_KEY"
+            cap=sdk_output_tokens if sdk_output_tokens is not None else 4096
+            release.need(type(env_name) is str and re.fullmatch(r"[A-Z][A-Z0-9_]{2,95}",env_name)
+                         and type(cap) is int and 16<=cap<=120000,"unsupported native model route metadata")
+            cfg={"python_sha":interpreter["interpreter"]["sha256"],"program":str(program),
+                 "program_sha":source["program_sha"],"archive_sha":source["archive_sha"],
+                 "consent_sha":inventory["files"][release.PRESENTER],"credential_home":str(cred),"key_env":env_name,
+                 "selected_model":{"id":ROUTE[1],"name":ROUTE[1],"input":["text"],"reasoningEfforts":{ROUTE[2]:ROUTE[2]}},
+                 "effort":ROUTE[2],"sdk_output_tokens":cap}
+            if "python_venv" in interpreter:cfg["python_venv"]=interpreter["python_venv"]
+            def check_material():
+                local_kernel.verify_release(root,build)
+                release.need(raw==release.encoded(release.inventory(root,build)),"staged material changed before owner selection")
+                host_check();interp_check()
+            profile.verify_files(cfg,cfg["consent_sha"]);check_material()
+            if not commit:
+                return {"status":"VERIFIED_INSTALLED_HOST_MATERIAL_ONLY","project_created":False,"authority":"NONE"}
+            return {"enrollment":profile._enroll_terms(cfg,build=build,presenter_sha=cfg["consent_sha"],
+                       material_sha=hashlib.sha256(raw).hexdigest(),check_material=check_material,
+                       installed_evidence={"host":source,"interpreter":interpreter}),"project_created":False,"authority":"NONE"}
         hosts = _catalog(root, build)
         release.need(host in hosts, "no independent vendor/Python qualification for this host; cannot enroll")
         files = inventory["files"]
@@ -118,12 +152,18 @@ def main():
     parser = argparse.ArgumentParser(description="Check exact first-party release and qualified host; no project or spend")
     parser.add_argument("--build", required=True)
     parser.add_argument("--material", required=True, type=Path)
-    parser.add_argument("--host", required=True, help="ID in the reviewed release catalog, never caller-supplied pins")
+    group=parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--host",help="ID in the reviewed release catalog, never caller-supplied pins")
+    group.add_argument("--installed-host",action="store_true",help="owner selects existing vendor-signed DSH native L1 host; default dry-run")
+    parser.add_argument("--credential-home",type=Path,help="installed mode only, existing DSH credential directory")
+    parser.add_argument("--key-env",help="installed mode only, existing non-secret environment variable name")
+    parser.add_argument("--sdk-output-tokens",type=int,help="installed mode only, selected native output bound")
     parser.add_argument("--program", required=True, type=Path)
     parser.add_argument("--enroll", action="store_true", help="ask the real local owner once; default is dry-run")
     args = parser.parse_args()
     print(json.dumps(run(build=args.build, material=args.material, host=args.host,
-                         program=args.program, commit=args.enroll), ensure_ascii=True))
+                         program=args.program, commit=args.enroll,installed=args.installed_host,credential_home=args.credential_home,
+                         key_env=args.key_env,sdk_output_tokens=args.sdk_output_tokens), ensure_ascii=True))
 
 
 if __name__ == "__main__":
