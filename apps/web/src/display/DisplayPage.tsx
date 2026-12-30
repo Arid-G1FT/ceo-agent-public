@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams, NavLink, useNavigate } from 'react-router-dom';
 import { inaccessible, readFile, readProjects, type FileData } from '../office/records';
 import { emptyDisplay, projectDisplay, type DisplaySnapshot } from './snapshot';
+import { projectLabels } from '../projectLabels';
 import vendor from './cyberdaddy-v2.html?raw';
 import scriptUrl from './cyberdaddy-v2.js?url';
 import './display.css';
@@ -64,6 +65,7 @@ export default function DisplayPage(){
   });
   const rosterDenied=inaccessible(list.error);
   const projects=rosterDenied?[]:list.data||[];
+  const labels=projectLabels(projects);
   const id=rosterDenied?'':requestedId||projects[0]?.project_id||'';
   const selectedProject=useRef(id);selectedProject.current=id;
   const project=projects.find(p=>p.project_id===id);
@@ -210,7 +212,7 @@ export default function DisplayPage(){
       <div className="project-select-wrap">
         <select aria-label="大屏项目" value={id} onChange={e=>pick(e.target.value)} disabled={!projects.length||inaccessible(list.error)}>
           {!project&&<option value={id}>{id?'当前项目不可用':'暂无项目'}</option>}
-          {projects.map(p=><option value={p.project_id} key={p.project_id}>{p.title}</option>)}
+          {projects.map(p=><option value={p.project_id} key={p.project_id}>{labels.get(p.project_id)}</option>)}
         </select>
       </div>
       <WarroomNavigation project={id}/>

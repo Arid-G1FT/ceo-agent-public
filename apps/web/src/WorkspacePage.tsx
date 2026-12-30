@@ -1,9 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import ResponsibilityMap, { responsibilityTitle, type NodeRecord, type TaskRecord } from './ResponsibilityMap';
 import { api, ApiError, asList, errorMessage } from './api';
+import {
+  directoryPath, openOrdinaryRole, ordinaryReadOptions, readOrdinaryRoles, readOrdinaryTasks, type Focus,
+} from './directory/model';
+import { Unavailable } from './directory/State';
 import { taskState } from './recordLabels';
 import { readEngineeringTeam } from './office/records';
 import './WorkspaceReading.css';
@@ -129,6 +133,42 @@ function Organization({ projectId }: { projectId: string }) {
     {availableNodes?.length === 0 && availableTasks?.length === 0
       ? <Empty>这个项目还没有团队角色或工单。</Empty>
       : canDraw && <ResponsibilityMap nodes={availableNodes} tasks={availableTasks} />}
+  </>;
+}
+
+export function DirectoryReadError({ name, query }: {
+  name: string;
+  query: Pick<UseQueryResult, 'error' | 'isFetching' | 'refetch'>;
+}) {
+  const denied = query.error instanceof ApiError && [401, 403].includes(query.error.status);
+  return <p role="status">{denied ? `无权读取${name}，状态未知。` : `${name}读取失败，状态未知。`}
+    {' '}<button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>重新核对</button>
+  </p>;
+}
+
+function DirectoryOrganization({ focus }: { focus: Focus }) {
+  const id = focus.project;
+  const roles = useQuery({ ...ordinaryReadOptions, queryKey: ['directory-ordinary-roles', id, focus.round],
+    queryFn: ({ signal }) => readOrdinaryRoles(id, signal),
+  });
+  const rolesChecked = roles.isFetchedAfterMount && roles.fetchStatus === 'idle';
+  const selected = rolesChecked && roles.isSuccess
+    ? roles.data.find(node => node.node_id === focus.id && openOrdinaryRole(node)) : undefined;
+  const tasks = useQuery({ ...ordinaryReadOptions, queryKey: ['directory-ordinary-tasks', id, focus.round],
+    queryFn: ({ signal }) => readOrdinaryTasks(id, signal),
+    enabled: !!selected,
+  });
+  if (roles.isError) return <>
+    <DirectoryReadError name="原负责人" query={roles} />
+    <Link to={directoryPath}>返回跨项目目录</Link>
+  </>;
+  if (!rolesChecked || !roles.data) return <p role="status">正在核对原负责人…</p>;
+  if (!selected) return <Unavailable />;
+  const tasksChecked = tasks.isFetchedAfterMount && tasks.fetchStatus === 'idle' && tasks.isSuccess;
+  return <>
+    {tasks.isError && <DirectoryReadError name="关联工单" query={tasks} />}
+    <ResponsibilityMap nodes={roles.data} tasks={tasksChecked ? tasks.data : undefined} focusRole={selected.node_id} />
+    <Link to={directoryPath}>返回跨项目目录</Link>
   </>;
 }
 
@@ -493,7 +533,7 @@ function Settings() {
   </div>;
 }
 
-export default function WorkspacePage({ engineering = false }: { engineering?: boolean }) {
+export default function WorkspacePage({ engineering = false, directoryFocus }: { engineering?: boolean; directoryFocus?: Focus }) {
   const { section = 'organization' } = useParams();
   const [params] = useSearchParams();
   const projectId = params.get('project') || '';
@@ -512,9 +552,9 @@ export default function WorkspacePage({ engineering = false }: { engineering?: b
         </div>
       </details>
     </nav>
-    <div className="page-heading"><div><h1>{page.title}</h1><p className="page-description">{page.description}</p></div></div>
+    <div className="page-heading"><div><h1>{page.title}</h1><p className="page-description">{directoryFocus ? '核对所选负责人的原记录。' : page.description}</p></div></div>
     {!projectId ? <Empty><Link to="/workspace/directory">打开项目目录</Link>并选择一个项目后，即可在这里查看相关内容。</Empty> : <Fragment key={projectId}>
-      {section === 'organization' && (engineering
+      {section === 'organization' && (directoryFocus ? <DirectoryOrganization focus={directoryFocus} /> : engineering
         ? <EngineeringOrganization projectId={projectId} />
         : <Organization projectId={projectId} />)}
       {section === 'collaboration' && <Collaborations projectId={projectId} />}

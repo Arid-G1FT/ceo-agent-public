@@ -1,8 +1,9 @@
 import type { Draft } from '../Engineering';
-import type { Decision } from '../api';
+import { api, type Decision, type Project, type Task } from '../api';
+import type { NodeRecord } from '../ResponsibilityMap';
 
 export const directoryPath = '/workspace/directory';
-export type DestinationKind = 'role' | 'message' | 'order' | 'approval' | 'decision' | 'asset';
+export type DestinationKind = 'role' | 'message' | 'order' | 'approval' | 'decision' | 'asset' | 'node' | 'task';
 export type Focus = { kind: string; project: string; id: string; round: string };
 export function readFocus(p: URLSearchParams): Focus | undefined {
   if (!p.has('focus')) return;
@@ -11,8 +12,63 @@ export function readFocus(p: URLSearchParams): Focus | undefined {
   return {kind: p.get('focus') || '', project: p.get('project') || '', id: p.get('id') || '', round: p.get('round') || ''};
 }
 export function href(project: string, kind: DestinationKind, id: string, round = '') {
-  return (kind === 'asset' ? '/delivery?' : '/decisions?') + new URLSearchParams({ project, focus:kind, id, round });
+  const path = { asset: '/delivery', node: '/workspace/organization', task: '/briefing' };
+  const destination = kind === 'asset' || kind === 'node' || kind === 'task' ? path[kind] : '/decisions';
+  return destination + '?' + new URLSearchParams({ project, focus:kind, id, round });
 }
+
+export function ordinaryHost(project: Project) {
+  return project.metadata?.execution_mode === 'host' && !Object.hasOwn(project.metadata, 'engineering');
+}
+
+export function ordinaryRound(project: Project) {
+  if (!ordinaryHost(project) || !['ACTIVE', 'PAUSED'].includes(project.status)) return;
+  const { kickoff_report } = project.metadata as { kickoff_report?: unknown };
+  if (!kickoff_report || typeof kickoff_report !== 'object' || !('revision' in kickoff_report)) return;
+  const revision = kickoff_report.revision;
+  if (typeof revision === 'string' && /^[0-9a-f]{64}$/.test(revision)) return revision;
+}
+
+export type OrdinaryRole = NodeRecord & { project_id: string; title: string; runtime_profile?: string };
+const openNodeStatuses = new Set(['PENDING', 'ACTIVE']);
+const openTaskStatuses = new Set(['PENDING', 'READY', 'IN_PROGRESS', 'BLOCKED', 'UNVERIFIED']);
+const nodeStatuses = new Set([...openNodeStatuses, 'COMPLETED', 'CANCELLED']);
+const taskStatuses = new Set([...openTaskStatuses, 'DONE', 'CANCELLED']);
+
+export const openOrdinaryRole = (node: Pick<NodeRecord, 'status'>) => openNodeStatuses.has(node.status);
+export const openOrdinaryTask = (task: Pick<Task, 'status'>) => openTaskStatuses.has(task.status);
+
+async function readScoped<T extends { project_id: string; title: string; status: string }, K extends keyof T>(
+  project: string, resource: string, field: K, statuses: ReadonlySet<string>, signal: AbortSignal,
+) {
+  const body = await api<T[] | { items: T[] }>(`/api/v1/projects/${encodeURIComponent(project)}/${resource}`, {
+    signal, cache: 'no-store',
+  });
+  const rows = Array.isArray(body) ? body : body?.items;
+  const ids = new Set<string>();
+  if (!Array.isArray(rows) || rows.some(row => {
+    const id = row?.[field];
+    if (typeof id !== 'string' || !id || ids.has(id) || row.project_id !== project
+        || typeof row.title !== 'string' || !row.title.trim() || !statuses.has(row.status)) return true;
+    ids.add(id);
+    return false;
+  })) throw new Error('无法核对原项目中的记录');
+  return rows;
+}
+
+export function readOrdinaryRoles(project: string, signal: AbortSignal) {
+  return readScoped<OrdinaryRole, 'node_id'>(project, 'responsibilities', 'node_id', nodeStatuses, signal);
+}
+
+export function readOrdinaryTasks(project: string, signal: AbortSignal) {
+  return readScoped<Task, 'task_id'>(project, 'tasks', 'task_id', taskStatuses, signal);
+}
+
+export const ordinaryReadOptions = {
+  refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchOnReconnect: 'always',
+  refetchInterval: 10000, staleTime: 0, retry: false, networkMode: 'always',
+} as const;
+
 export function token(d: Draft) {
   return JSON.stringify([d.iteration?.id ?? null, d.receipt?.digest ?? d.version]);
 }

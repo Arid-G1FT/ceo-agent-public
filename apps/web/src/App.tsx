@@ -1,11 +1,14 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
-import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, matchPath, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, asList, errorMessage } from './api';
 import type { Artifact, Attempt, Decision, EventRecord, Project, ProviderStatus, Task } from './api';
-import WorkspacePage from './WorkspacePage';
+import WorkspacePage, { DirectoryReadError } from './WorkspacePage';
 import { DirectoryPage } from './directory/DirectoryPage';
-import { directoryPath, pendingDecision, readFocus, assetProof, available as validDirectoryFocus, type Focus } from './directory/model';
+import {
+  directoryPath, pendingDecision, readFocus, assetProof, available as validDirectoryFocus,
+  openOrdinaryTask, ordinaryReadOptions, ordinaryRound, readOrdinaryTasks, type Focus,
+} from './directory/model';
 import { Unavailable, useOnline } from './directory/State';
 import { PersonalAgentPage } from './personal/PersonalAgentPage';
 import { Engineering, RegisterProject, type Draft } from './Engineering';
@@ -15,6 +18,7 @@ import './styles.css';
 import './TaskReading.css';
 
 import { WarroomBrand, WarroomNavigation, WarroomShell, displayPath } from './display/WarroomShell';
+import { projectLabels } from './projectLabels';
 const Display = lazy(() => import('./display/DisplayPage'));
 
 function defaultProjectTitle(goal: string) {
@@ -285,9 +289,9 @@ function useProjectEvents(projectId: string) {
   return { eventsQuery, connection, lastSync };
 }
 
-function Header({ projects, projectId, setProjectId, connection, lastSync, pendingCount, emptyLabel }: {
+function Header({ projects, labels, projectId, setProjectId, connection, lastSync, pendingCount, emptyLabel }: {
   emptyLabel: string;
-  projects: Project[]; projectId: string; setProjectId: (id: string) => void;
+  projects: Project[]; labels: ReadonlyMap<string, string>; projectId: string; setProjectId: (id: string) => void;
   connection: string; lastSync?: string; pendingCount: number;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -308,7 +312,7 @@ function Header({ projects, projectId, setProjectId, connection, lastSync, pendi
         <span className="eyebrow">当前项目</span>
         <select aria-label="当前项目" value={projectId} onChange={(event) => setProjectId(event.target.value)} disabled={!projects.length}>
           {(!projects.length || !projects.some(p => p.project_id === projectId)) && <option value={projectId}>{emptyLabel}</option>}
-          {projects.map((project) => <option key={project.project_id} value={project.project_id}>{project.title}</option>)}
+          {projects.map((project) => <option key={project.project_id} value={project.project_id}>{labels.get(project.project_id)}</option>)}
         </select>
       </div>
       <button ref={menuButton} aria-controls={navigationId} className="menu-button icon-button" aria-label={menuOpen ? '关闭导航' : '打开导航'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? '×' : '☰'}</button>
@@ -325,7 +329,9 @@ function PageHeading({ title, description, action }: { title: string; descriptio
   return <div className="page-heading"><div><h1>{title}</h1><p className="page-description">{description}</p></div>{action}</div>;
 }
 
-function ChatPage({ projectId, projects, projectsLoading }: { projectId: string; projects: Project[]; projectsLoading: boolean }) {
+function ChatPage({ projectId, projects, labels, projectsLoading }: {
+  projectId: string; projects: Project[]; labels: ReadonlyMap<string, string>; projectsLoading: boolean;
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [goal, setGoal] = useState('');
@@ -367,7 +373,7 @@ function ChatPage({ projectId, projects, projectsLoading }: { projectId: string;
       </form>
       <aside className="chat-aside">
         <div className="aside-intro"><h2>创建后在哪里继续</h2><p>在工单页看谁负责、还缺什么。在待我决定页处理需要你批准的请求。在交付页下载文件、查看核对结果。</p></div>
-        <div className="recent-projects"><div className="section-label">最近项目 <span>{projects.length.toString().padStart(2, '0')}</span></div>{projectsLoading ? <p>正在读取…</p> : projects.length ? projects.slice(0, 4).map((project) => <button key={project.project_id} className={project.project_id === projectId ? 'project-row selected' : 'project-row'} onClick={() => navigate(`/briefing?project=${project.project_id}`)}><span><strong>{project.title}</strong><small>{formatDate(project.updated_at || project.created_at)}</small></span><Status value={project.status} /></button>) : <p className="muted">创建第一个项目后，可从这里继续。</p>}</div>
+        <div className="recent-projects"><div className="section-label">最近项目 <span>{projects.length.toString().padStart(2, '0')}</span></div>{projectsLoading ? <p>正在读取…</p> : projects.length ? projects.slice(0, 4).map((project) => <button key={project.project_id} className={project.project_id === projectId ? 'project-row selected' : 'project-row'} onClick={() => navigate(`/briefing?project=${project.project_id}`)}><span><strong>{labels.get(project.project_id)}</strong><small>{formatDate(project.updated_at || project.created_at)}</small></span><Status value={project.status} /></button>) : <p className="muted">创建第一个项目后，可从这里继续。</p>}</div>
       </aside>
     </div>
     <div className="sr-only" aria-live="polite">{notice}</div>
@@ -377,7 +383,16 @@ function ChatPage({ projectId, projects, projectsLoading }: { projectId: string;
 const localCodexContact = (value: string | undefined) =>
   value && /^codex:\/\/threads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\?hostId=local$/i.test(value) ? value : undefined;
 
-function BriefingPage({ projectId, project, events, connection }: { projectId: string; project?: Project; events: EventRecord[]; connection: string }) {
+function taskPrerequisite(task: Task, states: ReadonlyMap<string, string>) {
+  const required = (task.dependencies ?? []).map(id => states.get(id));
+  if (required.includes('CANCELLED')) return 'cancelled';
+  if (required.includes(undefined)) return 'missing';
+  return required.every(status => status === 'DONE') ? 'ready' : 'waiting';
+}
+
+function BriefingPage({ projectId, project, label, events, connection }: {
+  projectId: string; project?: Project; label?: string; events: EventRecord[]; connection: string;
+}) {
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const selectedTaskId = params.get('task');
@@ -410,12 +425,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   const teamManaged = project?.metadata?.execution_mode === 'host';
   const paused = project?.status === 'PAUSED';
   const states = new Map(tasks.map(task => [task.task_id, task.status]));
-  const prerequisite = (task: Task) => {
-    const required = (task.dependencies ?? []).map(id => states.get(id));
-    if (required.includes('CANCELLED')) return 'cancelled';
-    if (required.includes(undefined)) return 'missing';
-    return required.every(status => status === 'DONE') ? 'ready' : 'waiting';
-  };
+  const prerequisite = (task: Task) => taskPrerequisite(task, states);
   const waiting = (task: Task) => task.status === 'READY' && prerequisite(task) !== 'ready';
   const taskStatus = (task: Task) => waiting(task)
     ? <Status value="BLOCKED" label={prerequisite(task) === 'waiting' ? '等待前置工单' : '需核对前置工单'} />
@@ -423,7 +433,7 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   const readyIds = tasks.filter(task => task.status === 'READY' && prerequisite(task) === 'ready').map(task => task.task_id);
   const pendingCount = decisions.filter(decision => pendingDecision(decision, projectId)).length;
   return <div className="page briefing-page task-reading">
-    <PageHeading title={project?.title || '项目简报'} description={project?.goal || '在这里看各张工单的进度和接下来需要做什么。'} action={
+    <PageHeading title={label || '项目简报'} description={project?.goal || '在这里看各张工单的进度和接下来需要做什么。'} action={
       <div className="heading-actions">
         <div className="heading-meta"><Status value={project?.status} /><span>更新于 {formatDate(project?.updated_at)}</span></div>
         {!tasks.length && tasksQuery.isSuccess && <div className="plan-options">
@@ -486,7 +496,9 @@ function BriefingPage({ projectId, project, events, connection }: { projectId: s
   </div>;
 }
 
-function TaskInspector({ task, project, prerequisite }: { task: Task; project?: Project; prerequisite: 'ready' | 'waiting' | 'cancelled' | 'missing' }) {
+function TaskInspector({ task, project, prerequisite, readOnly = false }: {
+  task: Task; project?: Project; prerequisite: ReturnType<typeof taskPrerequisite>; readOnly?: boolean;
+}) {
   const queryClient = useQueryClient();
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>();
   const [notice, setNotice] = useState('');
@@ -561,7 +573,7 @@ function TaskInspector({ task, project, prerequisite }: { task: Task; project?: 
   // An existing host work order remains team-managed even when viewing an older attempt.
   const teamManaged = project?.metadata?.execution_mode === 'host' || attempts.some(item => item.provider === 'host');
   const paused = project?.status === 'PAUSED';
-  const canRun = project && !paused && !teamManaged && prerequisite === 'ready' && historyReady && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
+  const canRun = !readOnly && project && !paused && !teamManaged && prerequisite === 'ready' && historyReady && !['DONE', 'CANCELLED', 'BLOCKED'].includes(task.status);
   const nextStep = () => {
     if (task.status === 'CANCELLED') return '工单已取消，当前没有需要你执行的操作。';
     if (task.status === 'DONE') return '工单已记为完成。可到交付页查看文件和核对结果。';
@@ -615,7 +627,7 @@ function TaskInspector({ task, project, prerequisite }: { task: Task; project?: 
         <p>已记录 {attempts.length} 条执行记录 · {attempt.artifact_ids?.length ?? 0} 份交付文件 · {attempt.evidence_ids?.length ?? 0} 条文件校验记录</p>
       </>}
       {Boolean(attempt?.validation_errors?.length) && <div className="inline-alert warning">本次执行记录未通过校验。原因见技术详情。</div>}
-      {attempt?.status === 'COMPLETED' && !teamManaged && <div className="verification-actions" aria-label="文件核对与复核">
+      {!readOnly && attempt?.status === 'COMPLETED' && !teamManaged && <div className="verification-actions" aria-label="文件核对与复核">
         {repairNeeded ? <ConfirmKimi key={attempt.attempt_id} label={`修复执行记录（已用 ${repairCount} 次，共 2 次）`} impact="会将上次输出和校验问题发送给 Kimi 修复记录，原工单不会重跑。" disabled={busy || repairCount >= 2} pending={repair.isPending} run={() => repair.mutate()} /> : <>
           {!linksReady && !files.isFetching && <button className="button secondary" disabled={busy} onClick={() => void refresh()}>重新核对文件记录</button>}
           {unchecked && <button className="button secondary" disabled={busy} onClick={() => evidence.mutate()}>
@@ -639,7 +651,7 @@ function TaskInspector({ task, project, prerequisite }: { task: Task; project?: 
         </button>
       </li>)}</ol>
     </RecordDetails>}
-    {attempt?.status === 'COMPLETED' && !repairNeeded && !attempt.suspension_id && <RecordDetails label="其他操作">
+    {!readOnly && attempt?.status === 'COMPLETED' && !repairNeeded && !attempt.suspension_id && <RecordDetails label="其他操作">
       <p>发出审批请求后，本次执行会暂停，直到有权批准的人处理。</p>
       <button className="button secondary" disabled={busy} onClick={() => suspend.mutate()}>暂停并请求审批</button>
     </RecordDetails>}
@@ -974,15 +986,51 @@ function engineeringProject(meta: Project['metadata']) {
   return meta.engineering && typeof meta.engineering==='object' && !Array.isArray(meta.engineering) ? true : undefined;
 }
 
+function DirectoryTask({ project, label, focus }: { project: Project; label: string; focus: Focus }) {
+  const id = project.project_id;
+  const query = useQuery({ ...ordinaryReadOptions, queryKey: ['directory-ordinary-tasks', id, focus.round],
+    queryFn: ({ signal }) => readOrdinaryTasks(id, signal),
+  });
+  if (query.isError) return <>
+    <DirectoryReadError name="原工单" query={query} />
+    <Link to={directoryPath}>返回跨项目目录</Link>
+  </>;
+  if (query.fetchStatus !== 'idle' || !query.isFetchedAfterMount || !query.data) return <p role="status">正在核对原工单…</p>;
+  const task = query.data.find(task => task.task_id === focus.id && openOrdinaryTask(task));
+  if (!task) return <Unavailable />;
+  const states = new Map(query.data.map(record => [record.task_id, record.status]));
+  const contact = localCodexContact(task.workflow_contact) || localCodexContact(project.metadata?.workflow_contact);
+  return <section className="page task-reading" aria-label="目录原工单">
+    <PageHeading title={task.title} description={label} />
+    <p>只读工单 <Status value={task.status} /></p>
+    <TaskInspector task={task} project={project} prerequisite={taskPrerequisite(task, states)} readOnly />
+    {contact && <p><a href={contact}>打开原工作对话</a></p>}
+    <Link to={directoryPath}>返回跨项目目录</Link>
+  </section>;
+}
+
 // A directory URL identifies a requested object, never its authority or project type.
-function DirectoryDestination({focus, surface}: {focus:Focus; surface:'decision'|'delivery'}) {
+function DirectoryDestination({focus, surface}: {focus:Focus; surface:'decision'|'delivery'|'organization'|'briefing'}) {
   const registry=useProjects(true);
   const online=useOnline();
-  if (!online || registry.isError || !focus.project || !focus.id) return <Unavailable />;
-  if (!registry.isSuccess || !registry.isFetchedAfterMount) return <p role="status">正在核对原项目与入口类型，请稍候。</p>;
+  const ordinaryDestination = surface === 'organization' || surface === 'briefing';
+  if (!online || !focus.project || !focus.id) return <Unavailable />;
+  if (registry.isError) return ordinaryDestination ? <>
+    <DirectoryReadError name="原项目" query={registry} />
+    <Link to={directoryPath}>返回跨项目目录</Link>
+  </> : <Unavailable />;
+  if (!registry.isSuccess || !registry.isFetchedAfterMount || (ordinaryDestination && registry.fetchStatus !== 'idle')) {
+    return <p role="status">正在核对原项目与入口类型，请稍候。</p>;
+  }
   const rows=registry.data.filter(p=>p.project_id===focus.project);
   if (rows.length!==1) return <Unavailable />;
   const project=rows[0], meta=project.metadata;
+  if (ordinaryDestination) {
+    const kind = surface === 'organization' ? 'node' : 'task';
+    if (focus.kind !== kind || focus.round !== ordinaryRound(project)) return <Unavailable />;
+    return surface === 'organization' ? <WorkspacePage directoryFocus={focus} />
+      : <DirectoryTask project={project} label={projectLabels(registry.data).get(project.project_id) ?? project.title} focus={focus} />;
+  }
   // Real ordinary project records have a metadata object without the engineering key.
   // Missing/malformed metadata is unknown, not a downgrade to an ordinary project.
   const engineering=engineeringProject(meta);
@@ -996,12 +1044,21 @@ function DirectoryDestination({focus, surface}: {focus:Focus; surface:'decision'
 
 function Console() {
   const { projectsQuery, projects, projectId, setProjectId, params } = useProjectSelection();
+  const labels = projectLabels(projects);
   const focus=readFocus(params);
-  const present = projects.some(p => p.project_id === projectId);
-  const missing = projectsQuery.isSuccess && projectId && !present;
-  const { eventsQuery, connection, lastSync } = useProjectEvents(present ? projectId : '');
-  const decisionsQuery = useQuery({ queryKey: ['decisions', projectId], queryFn: () => api<Decision[] | { items: Decision[] }>(`/api/v1/decisions?project_id=${projectId}`), enabled: present });
+  const { pathname } = useLocation();
+  const ordinaryDestination = focus && (matchPath('/briefing', pathname) || matchPath('/workspace/organization', pathname));
+  const checkingRegistry = ordinaryDestination && (!projectsQuery.isSuccess || projectsQuery.fetchStatus !== 'idle');
+  const visibleProjects = checkingRegistry ? [] : projects;
   const project = projects.find((item) => item.project_id === projectId);
+  const present = !checkingRegistry && Boolean(project);
+  const missing = !checkingRegistry && projectsQuery.isSuccess && projectId && !present;
+  const globalProjectError = !ordinaryDestination && projectsQuery.error;
+  // A snapshot refetches the registry. Hiding its rows during that check must not
+  // reopen the stream and trigger another snapshot for the same project.
+  const streamProject = project && (!ordinaryDestination || projectsQuery.isSuccess) ? projectId : '';
+  const { eventsQuery, connection, lastSync } = useProjectEvents(streamProject);
+  const decisionsQuery = useQuery({ queryKey: ['decisions', projectId], queryFn: () => api<Decision[] | { items: Decision[] }>(`/api/v1/decisions?project_id=${projectId}`), enabled: present });
   const engineering = project?.metadata?.engineering && <Engineering key={project.project_id} project={project} />;
   const release = document.querySelector<HTMLMetaElement>('meta[name=kernel-release]');
   const events = asList(eventsQuery.data);
@@ -1017,26 +1074,30 @@ function Console() {
     return () => window.clearTimeout(timer);
   }, [nextExpiry, expiryTick]);
   return <div className="app-shell">
-    <Header projects={projects} projectId={projectId} setProjectId={setProjectId} connection={connection} lastSync={lastSync} pendingCount={pendingCount}
-      emptyLabel={projectsQuery.error ? '项目读取失败' : projectsQuery.isLoading ? '正在读取' : missing ? '当前实例缺少项目' : '暂无项目'} />
+    <Header projects={visibleProjects} labels={labels} projectId={checkingRegistry ? '' : projectId} setProjectId={setProjectId}
+      connection={connection} lastSync={lastSync} pendingCount={checkingRegistry ? 0 : pendingCount}
+      emptyLabel={projectsQuery.error ? '项目读取失败' : projectsQuery.isLoading || checkingRegistry ? '正在读取' : missing ? '当前实例缺少项目' : '暂无项目'} />
     {missing && <div className="global-alert record-alert" role="alert">
       <strong>数据未能载入</strong><span>本地服务找不到当前项目，请重新连接或切换项目。</span>
       <button className="text-button" disabled={projectsQuery.isFetching} onClick={() => void projectsQuery.refetch()}>重新连接</button>
       <RecordDetails><RecordFields fields={[[ '项目编号', projectId ]]} /></RecordDetails>
     </div>}
-    {projectsQuery.error && <div className="global-alert record-alert" role="alert"><strong>本地服务连接失败</strong><PlainError error={projectsQuery.error} message="请重试连接以读取项目。" /><button className="text-button" onClick={() => void projectsQuery.refetch()}>重试</button></div>}
+    {globalProjectError && <div className="global-alert record-alert" role="alert"><strong>本地服务连接失败</strong><PlainError error={globalProjectError} message="请重试连接以读取项目。" /><button className="text-button" onClick={() => void projectsQuery.refetch()}>重试</button></div>}
     {connection === 'offline' && <div className="connection-banner" role="status">实时事件连接已中断，正在自动重连；页面不会把缓存数据标记为实时。</div>}
     <main id="main-content" tabIndex={-1}>
-      {!missing && !projectsQuery.error && <Routes>
+      {!missing && !globalProjectError && <Routes>
         <Route path="/chat" element={<>{engineering}{release && <RegisterProject />}<PersonalAgentPage />
           <section className="page task-reading record-create-link" aria-label="直接创建项目"><RecordDetails label="其他方式"><p>已有明确目标，可以直接创建项目，在工单页确认计划。</p><NavLink className="button secondary" to="/projects/new">创建项目</NavLink></RecordDetails></section>
         </>} />
-        <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} projectsLoading={projectsQuery.isLoading} />} />
-        <Route path="/briefing" element={project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage key={projectId} projectId={projectId} project={project} events={events} connection={connection} />} />
+        <Route path="/projects/new" element={<ChatPage projectId={projectId} projects={projects} labels={labels} projectsLoading={projectsQuery.isLoading} />} />
+        <Route path="/briefing" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="briefing"/>
+          : project?.metadata?.engineering ? <Engineering key={project.project_id} project={project} brief={{events,live:connection==='live' && !eventsQuery.error}} /> : <BriefingPage key={projectId} projectId={projectId} project={project} label={labels.get(projectId)} events={events} connection={connection} />} />
         <Route path={directoryPath} element={<DirectoryPage projects={projects} loading={projectsQuery.isLoading} />} />
         <Route path="/decisions" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="decision"/> : engineering || <DecisionsPage key={projectId} projectId={projectId}/>} />
         <Route path="/delivery" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="delivery"/> : <DeliveryPage key={projectId} projectId={projectId} engineering={projectsQuery.isSuccess ? engineeringProject(project?.metadata) : undefined}/>} />
         <Route path="/workspace" element={<Navigate to={`/workspace/organization${projectId ? `?project=${projectId}` : ''}`} replace />} />
+        <Route path="/workspace/organization" element={focus ? <DirectoryDestination key={JSON.stringify(focus)} focus={focus} surface="organization"/>
+          : projectsQuery.isLoading ? <p role="status">正在读取项目…</p> : <WorkspacePage engineering={!!project?.metadata?.engineering} />} />
         <Route path="/workspace/:section" element={projectsQuery.isLoading
           ? <p role="status">正在读取项目…</p>
           : <WorkspacePage engineering={!!project?.metadata?.engineering} />} />
