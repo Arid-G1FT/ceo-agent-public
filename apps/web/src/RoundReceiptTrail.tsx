@@ -6,6 +6,8 @@ export type RoundTrail = {schema:number; project_id:string; iteration_id:string|
 const stages = {dispatch:'派单',claim:'领取',start:'实际开工',submission:'提交实物',independent_review:'独立评审'};
 const status:Record<string,string>={RECORDED:'有记录',MISSING:'暂无回执',UNVERIFIED:'未核实',INACTIVE:'当前不生效',CONFLICT:'记录不一致'};
 const reasons:Record<string,string>={NO_SCOPE_RECEIPT:'无当前范围批准回执',SCOPE_OR_ROUND_MISMATCH:'回执不属于当前范围或轮次',
+  ROUND_ID_UNAVAILABLE:'轮次编号缺失或无效，无法确认是否属于本轮',
+  APPROVAL_TIME_UNAVAILABLE:'批准回执核验时间不可用',
   SCOPE_NOT_ACTIVE:'授权当前不生效',NO_CLAIM:'没有本工单的领取回执',NO_START_RECEIPT:'没有明确开工回执',
   NO_SUBMISSION:'尚无实物提交',NO_INDEPENDENT_REVIEW:'尚无独立评审',ORDER_MISMATCH:'工单不属于本项目',
   CLAIM_MISMATCH:'领取人与当前工单记录不匹配',ARTIFACT_EVIDENCE_MISMATCH:'实物与证据不匹配',REVIEWED_EVIDENCE_CHANGED:'当前证据与独审时的版本不同',ORIGINAL_CHANGED_OR_UNAVAILABLE:'原件已改变、归属不符或无法读取',

@@ -219,16 +219,19 @@ def view(db, state):
               "status": "COMPLETED", "version": s["version"], "orders": len(s["bindings"])}
              for s in archived(state)]
     current = state["engineering"]["iteration"]
-    designs = adopted(db, state)
-    for rid, approved in designs.items():
-        draft = state["cards"][rid]["draft"]
-        approved["draft"] = {"id": draft, "design": original(db, state, draft)["design"]}
-        approved["question_id"] = state["panel"]["questions"][approved["actor"]]
-    reviews = []
-    for call in state["calls"]:
-        if call["kind"] == "REVIEW_PLAN" and call.get("receipt", {}).get("accepted"):
-            review = original(db, state, call["ticket"])
-            reviews.append({"id": call["ticket"], "verdict": review["verdict"], "reason": review["reason"]})
+    from ..round_receipts import _iteration_id
+    round_id = _iteration_id(state["engineering"])
+    designs, reviews = {}, []
+    if round_id is not None:
+        designs = adopted(db, state)
+        for rid, approved in designs.items():
+            draft = state["cards"][rid]["draft"]
+            approved["draft"] = {"id": draft, "design": original(db, state, draft)["design"]}
+            approved["question_id"] = state["panel"]["questions"][approved["actor"]]
+        for call in state["calls"]:
+            if call["kind"] == "REVIEW_PLAN" and call.get("receipt", {}).get("accepted"):
+                review = original(db, state, call["ticket"])
+                reviews.append({"id": call["ticket"], "verdict": review["verdict"], "reason": review["reason"]})
     from . import delegation
     branches = current["branches"]
     if state["engineering"].get("execution_link", {}).get("mission_recovery"):
@@ -237,5 +240,5 @@ def view(db, state):
     if history := delegation.split_history(state["engineering"]):
         former = (history["link"] or state["engineering"]["succession"])["actors"]
         branches = [dict(b, split_author=former[i]) for i, b in enumerate(branches, 1)]
-    return {**{k: current[k] for k in ("id", "workspace", "sources")}, "branches": branches,
-            "designs": designs, "history": older, "plan_reviews": reviews}
+    return {"id": round_id, "workspace": current["workspace"], "sources": current["sources"],
+            "branches": branches, "designs": designs, "history": older, "plan_reviews": reviews}

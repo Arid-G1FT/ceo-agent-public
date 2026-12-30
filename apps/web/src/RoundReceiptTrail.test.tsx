@@ -14,3 +14,15 @@ it('opens a missing start in the actual brief component and separates final owne
   expect(screen.getByText(/没有明确开工回执/)).toBeTruthy();
   expect(screen.getByText(/没有用户验收凭据/)).toBeTruthy();
 });
+it('explains why an ambiguous approval cannot be attributed to the first round',()=>{
+  const unknown:Receipt={status:'UNVERIFIED',reason:'ROUND_ID_UNAVAILABLE',ref:null};
+  const {container}=render(<RoundReceiptTrail titles={{}} trail={{schema:1,project_id:'project-a',iteration_id:null,
+    intent:recorded,approval:unknown,orders:[],owner_acceptance:{status:'UNVERIFIED',reason:'NO_USER_ACCEPTANCE_SOURCE'}}}/>);
+  expect(container.textContent).toContain('范围批准：未核实：轮次编号缺失或无效，无法确认是否属于本轮');
+});
+it('marks an approval with no verification time as unverified',()=>{
+  const approval:Receipt={status:'UNVERIFIED',reason:'APPROVAL_TIME_UNAVAILABLE',ref:null};
+  const {container}=render(<RoundReceiptTrail titles={{}} trail={{schema:1,project_id:'project-a',iteration_id:null,
+    intent:recorded,approval,orders:[],owner_acceptance:{status:'UNVERIFIED',reason:'NO_USER_ACCEPTANCE_SOURCE'}}}/>);
+  expect(container.textContent).toContain('范围批准：未核实：批准回执核验时间不可用');
+});

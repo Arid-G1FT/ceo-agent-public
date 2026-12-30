@@ -1,6 +1,8 @@
 """Read-only evidence for the current round, never a grant or a dispatch decision."""
 
 
+from datetime import datetime
+
 from fastapi import HTTPException
 from . import governance
 
@@ -59,16 +61,42 @@ def record(db, table, key):
     return {}
 
 
+def _iteration_id(record):
+    iteration = record.get("iteration")
+    value = iteration.get("id") if isinstance(iteration, dict) else None
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def approval_verification_time(receipt):
+    timestamp = receipt.get("verified_at")
+    if not isinstance(timestamp, str):
+        return None
+    value = timestamp.strip()
+    # fromisoformat also accepts a bare date as midnight, without a recorded time.
+    if value[10:11] not in ("T", "t", " "):
+        return None
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return timestamp
+
+
 def approval(state, result, instance):
     work = state["engineering"]
     receipt = work.get("receipt") or {}
     if not receipt:
         return step("MISSING", "NO_SCOPE_RECEIPT")
+    # The first round omits iteration. An incomplete iteration cannot prove it.
+    if any("iteration" in row and not _iteration_id(row) for row in (work, receipt)):
+        return step("UNVERIFIED", "ROUND_ID_UNAVAILABLE")
+    if not approval_verification_time(receipt):
+        return step("UNVERIFIED", "APPROVAL_TIME_UNAVAILABLE")
     decision = receipt.get("decision")
     if not (receipt.get("digest") and decision and receipt.get("project_id") == state["project_id"]
             and receipt.get("instance") == instance and receipt.get("action") == "approve"
-            and receipt.get("verified_at") and receipt.get("scope") == work.get("scope")
-            and (receipt.get("iteration") or {}).get("id") == (work.get("iteration") or {}).get("id")
+            and receipt.get("scope") == work.get("scope")
+            and receipt.get("iteration") == work.get("iteration")
             and (state.get("activation") or {}).get("decision") == state.get("approval") == state.get("decision") == decision):
         return step("CONFLICT", "SCOPE_OR_ROUND_MISMATCH")
     status = result.get("implementation", {}).get("status")
@@ -147,9 +175,12 @@ def order_trail(db, pid, work, order, binding, budget=None):
 
 def project_trail(db, state, result, board, instance, focus=None):
     pid, work = state["project_id"], state["engineering"]
-    iteration = (work.get("iteration") or {}).get("id")
-    goal = work.get("scope") if iteration else (state.get("input") or {}).get("goal")
-    intent = step("RECORDED", "ROUND_INTENT", iteration or pid) if goal else step("MISSING", "NO_INTENT")
+    iteration = _iteration_id(work)
+    if "iteration" in work and not iteration:
+        intent = step("UNVERIFIED", "ROUND_ID_UNAVAILABLE")
+    else:
+        goal = work.get("scope") if iteration else (state.get("input") or {}).get("goal")
+        intent = step("RECORDED", "ROUND_INTENT", iteration or pid) if goal else step("MISSING", "NO_INTENT")
     scope = approval(state, result, instance)
     orders = board["orders"]
     if focus is not None:

@@ -15,6 +15,7 @@ from services.control_plane.host_common import fingerprint, get, locked, reject_
 from services.control_plane.local_workbench import INSTANCE
 from services.control_plane.planning import delivery, feedback, original, participant, persist, require
 from services.control_plane.planning.contracts import Cap, Form, Key, Text
+from services.control_plane.round_receipts import approval_verification_time
 from services.coordinator.core import require_local
 
 _PROMPT = Lock()
@@ -229,6 +230,38 @@ def implementation(db, state, build, instance):
         result["status"] = "ACTIVE"
         result["revoke_digest"] = fingerprint(["revoke", build, instance, pid, result, state["authorization"],
                                                {key: bound["stamp"] for key, bound in state["bindings"].items()}])
+    return result
+
+
+def implementation_readback(db, state, build, instance):
+    """Redact uncertain approval evidence without changing the original stop target."""
+    receipt = state["engineering"]["receipt"]
+    if "verified_at" not in receipt:
+        # A missing field never had a stop reference. Do not synthesize one.
+        return {"status": "UNVERIFIED"}
+    entries = [entry for change in state.get("changes", {}).values() if change.get("result")
+               and (entry := change.get("receipt")) and "delta" in entry]
+    if any("verified_at" not in entry for entry in entries):
+        # Only the main approval can be read through the strict projection.
+        # Its stop reference would describe a different history and cannot be used.
+        current = implementation(db, {**state, "changes": {}}, build, instance)
+        current.pop("revoke_digest", None)
+    else:
+        # Even malformed values participate in the original stop reference.
+        current = implementation(db, state, build, instance)
+    if approval_verification_time(receipt) is not None:
+        valid, pending = [], []
+        for position, entry in enumerate(entries, 1):
+            if approval_verification_time(entry) is None:
+                pending.append({"position": position, "status": "UNVERIFIED", "reason": "APPROVAL_TIME_UNAVAILABLE"})
+            else:
+                valid.append({k: entry[k] for k in ("digest", "verified_at", "delta")})
+        if pending:
+            current.update(increments=valid, unverified_increments=pending)
+        return current
+    result = {"status": "UNVERIFIED"}
+    if "revoke_digest" in current:
+        result["revoke_digest"] = current["revoke_digest"]
     return result
 
 
