@@ -259,12 +259,17 @@ def install(app, dist, build, instance, consent_sha=None, native=None):
                 from services.control_plane.planning import panel
                 remaining = panel.unresolved(state)
                 result["objections"] = [b for b in state["blockers"] if b["id"] in remaining]
-            if (board["project_status"] != "COMPLETED" and state["stage"] in ("AWAITING_APPROVAL", "CHANGE_APPROVAL")
+            iteration = result.get("iteration")
+            round_known = iteration is None or iteration["id"] is not None
+            if (round_known and board["project_status"] != "COMPLETED"
+                    and state["stage"] in ("AWAITING_APPROVAL", "CHANGE_APPROVAL")
                     and not result["reason"] and result.get("native", {}).get("status") != "BUSY"):
                 result["approval"] = workbench_owner.preview(db, pid, build, instance, native=native)
             if "receipt" in state["engineering"]:
-                result["receipt"] = state["engineering"]["receipt"]
-                result["implementation"] = workbench_owner.implementation(db, state, build, instance)
+                implementation = workbench_owner.implementation_readback(db, state, build, instance)
+                result["implementation"] = implementation
+                if implementation["status"] != "UNVERIFIED":
+                    result["receipt"] = state["engineering"]["receipt"]
             # Recheck after board assembly, including a scope change or explicit end during the read.
             current = get(db, "planning_cases", pid) if access else state
             available = bool(access and grant(key, current, lost=lost) is access)

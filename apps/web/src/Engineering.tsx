@@ -37,7 +37,8 @@ export type Draft = {
   staffing?: Staffing; staffing_profile?: Profile; staffing_selection?: string; can_suggest_staffing?: boolean;
   iteration?: Iteration;
   snapshot_read_at?: string; project_id: string; version: number; scope: string; stage: string; revoked: boolean; owner_available?: boolean;
-  approval?: Approval; reason?: string; receipt?: {digest: string; verified_at: string}; implementation?: Implementation;
+  approval?: Approval; reason?: string; receipt?: {digest: string; verified_at: string};
+  implementation?: Implementation | {status: 'UNVERIFIED'; revoke_digest?: string};
   communication?: Communication;
   dispatch?: Dispatch;
   unlocked?: boolean; unlocked_until?: string | null; board?: Board; native?: Native; objections?: Objection[];
@@ -93,6 +94,7 @@ type Implementation = {
   scope: string; expires_at: string; digest: string; verified_at: string; revoke_digest?: string;
   status: 'ACTIVE' | 'INACTIVE' | 'REVOKED' | 'EXPIRED' | 'COMPLETED';
   increments: {digest: string; verified_at: string; delta: Approval['delta']}[];
+  unverified_increments?: {position: number; status: 'UNVERIFIED'; reason: 'APPROVAL_TIME_UNAVAILABLE'}[];
   revocation?: {reason: string; verified_at: string} | null;
 };
 
@@ -356,8 +358,9 @@ const implementationStatus: Record<Implementation['status'], string> = {
   ACTIVE: '生效中', INACTIVE: '未生效', REVOKED: '已撤销', EXPIRED: '已到期', COMPLETED: '已完成',
 };
 
-function ImplementationReview({data, url, available, refresh, onRevoked}: {
-  data: Implementation; url: string; available: boolean; refresh: () => Promise<void>;
+function ImplementationReview({data, url, available, refresh, onRevoked, roundPending, canStop}: {
+  data: NonNullable<Draft['implementation']>; url: string; available: boolean; refresh: () => Promise<void>;
+  roundPending: boolean; canStop: boolean;
   onRevoked: (receipt: RevokedReceipt) => void;
 }) {
   const [reason, setReason] = useState('');
@@ -368,8 +371,12 @@ function ImplementationReview({data, url, available, refresh, onRevoked}: {
     onSettled: refresh,
   });
   return <section aria-label="实施授权">
-    <h2>实施授权 · {implementationStatus[data.status]}</h2>
-    <p>已批准范围　{data.scope}</p>
+    {data.status === 'UNVERIFIED' ? <>
+      <h2>实施授权 · 未核实</h2>
+      <p>批准回执核验时间不可用，待核对。</p>
+    </> : <>
+    <h2>实施授权 · {roundPending && data.status === 'ACTIVE' ? '本轮待核对' : implementationStatus[data.status]}</h2>
+    <p>{roundPending ? '授权记录中的范围' : '已批准范围'}　{data.scope}</p>
     {data.execution_cost && <section aria-label="实施调用记录"><h3>本轮实施调用</h3>
       {data.execution_cost.status === 'VERIFIED_SUBLEDGER' ? <>
         <p>已核回执 {data.execution_cost.observed} 次；已知供应商 token 小计 {data.execution_cost.observed_provider_subtotal ?? '暂无可核总数'}。这不是项目总量。</p>
@@ -377,11 +384,16 @@ function ImplementationReview({data, url, available, refresh, onRevoked}: {
       </> : <p>实施用量当前无法核验，不能按零计算。</p>}
       {data.signed_run?.status==='STOPPED_NO_REPLAY' && <p role="status">自动推进已停止，不会重发。请核对最后一张工单和调用回执。</p>}
     </section>}
-    <p>授权有效至 {new Date(data.expires_at).toLocaleString()} · 批准回执 {data.digest.slice(0, 12)}</p>
+    {roundPending ? <p>已有实施授权记录，暂时无法确认它是否适用于本轮。</p> :
+      <p>授权有效至 {new Date(data.expires_at).toLocaleString()} · 批准回执 {data.digest.slice(0, 12)}</p>}
     {!!data.increments.length && <details><summary>已批准的增量权限 · {data.increments.length} 项</summary>
       <pre>{JSON.stringify(data.increments, null, 2)}</pre></details>}
+    {data.unverified_increments?.map(item =>
+      <p key={item.position}>增量权限第 {item.position} 项待核对，回执核验时间不可用。</p>)}
     {data.revocation && <p>撤销原因　{data.revocation.reason}</p>}
-    {data.status === 'ACTIVE' && data.revoke_digest && <form onSubmit={e => { e.preventDefault(); submit.mutate(); }}>
+    </>}
+    {canStop && (data.status === 'ACTIVE' || data.status === 'UNVERIFIED') && data.revoke_digest &&
+      <form onSubmit={e => { e.preventDefault(); submit.mutate(); }}>
       <p>Windows Hello 核对的撤销摘要 {data.revoke_digest.slice(0, 12)}。</p>
       <p>撤销会停止同号当前流程，工作台保留只读工单进度。该流程不会自动重开。</p>
       <label>撤销原因<textarea value={reason} onChange={e => setReason(e.target.value)}
@@ -567,8 +579,15 @@ export function Engineering({ project, brief, focus }: { project: Project; brief
   if (!data) return <p role="status">正在读取工程记录…</p>;
   const completed = data.board?.project_status === 'COMPLETED';
   const revoked = data.revoked || revokedProject === project.project_id;
-  const implementation = data.implementation && (revoked ? {...data.implementation, status: 'REVOKED' as const,
-    revoke_digest: undefined} : data.implementation);
+  const shownImplementation = data.implementation;
+  const implementation = revoked && shownImplementation && shownImplementation.status !== 'UNVERIFIED'
+    ? {...shownImplementation, status: 'REVOKED' as const, revoke_digest: undefined} : shownImplementation;
+  // Only the brief asserts current-round attribution. Preserve the original revocation path.
+  const trail = data.board?.receipt_trail;
+  const roundPending = !!brief && !!implementation && implementation.status !== 'UNVERIFIED' && (
+    data.project_id !== project.project_id || trail?.schema !== 1 || trail.project_id !== data.project_id ||
+    trail.iteration_id !== (data.iteration?.id ?? null) || (!!data.iteration && !data.iteration.id) ||
+    trail.approval?.status !== 'RECORDED' || !trail.approval.ref || trail.approval.ref !== implementation.digest);
   const concealed = (board?: Board) => board && {...board, archived_messages: undefined, requests: [],
     messages: board.messages.map(({id, sender, target, task_id, status}) => ({id, sender, target, task_id, status})),
     orders: board.orders.map(order => ({...order, rework: undefined}))};
@@ -583,8 +602,9 @@ export function Engineering({ project, brief, focus }: { project: Project; brief
     setRevokedProject(project.project_id);
     query.setQueryData<Draft>(key, current => current && {
       ...current, revoked: true, unlocked: false, unlocked_until: null, approval: undefined, objections: undefined,
-      implementation: current.implementation && {...current.implementation, status: 'REVOKED',
-        revoke_digest: undefined, revocation: receipt},
+      implementation: current.implementation && current.implementation.status !== 'UNVERIFIED'
+        ? {...current.implementation, status: 'REVOKED', revoke_digest: undefined, revocation: receipt}
+        : current.implementation,
       board: concealed(current.board),
     });
   };
@@ -649,8 +669,11 @@ export function Engineering({ project, brief, focus }: { project: Project; brief
       url={url} refresh={() => query.invalidateQueries({ queryKey: key })} />)}
     {!revoked && !data.reason && !data.objections?.length && data.stage === 'PROPOSE' && <p>等待重新提案或首次提交方案</p>}
     {completed ? <p>项目已完成</p> : !revoked && data.stage === 'ACTIVE' && <p>已派单 · 领取、交付和复核按各工单回执核对。</p>}
-    {implementation ? <ImplementationReview key={implementation.revoke_digest ?? implementation.digest}
-      data={implementation} url={url} available={!!data.owner_available} onRevoked={markRevoked}
+    {implementation ? <ImplementationReview
+      key={implementation.revoke_digest ?? (implementation.status === 'UNVERIFIED' ? undefined : implementation.digest)}
+      canStop={!revoked && !completed && project.status !== 'COMPLETED' &&
+        (implementation.status !== 'UNVERIFIED' || data.project_id === project.project_id)}
+      data={implementation} roundPending={roundPending} url={url} available={!!data.owner_available} onRevoked={markRevoked}
       refresh={() => query.invalidateQueries({queryKey: key})} /> :
       data.receipt && <p>机主批准回执 · {data.receipt.digest.slice(0, 12)} · {new Date(data.receipt.verified_at).toLocaleString()}</p>}
     {orderBoard}

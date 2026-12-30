@@ -4,7 +4,7 @@ import json
 
 from tests.addendum.test_outcome_observations import live
 
-from services.control_plane.round_receipts import approval, order_trail
+from services.control_plane.round_receipts import approval, order_trail, project_trail
 from tests.addendum.test_owner_session import install, tab
 from tests.addendum.test_role_workbench import pilot, review, run, send_result, team
 
@@ -58,6 +58,49 @@ def test_old_scope_and_cross_attempt_evidence_do_not_pass(team, tmp_path):
     missing_start = {**state["engineering"], "started":{}}
     assert order_trail(p.db,p.pid,missing_start,row,binding)["first_gap"] == "start"
     assert order_trail(p.db,"another-project",state["engineering"],row,binding)["steps"]["dispatch"]["status"] == "CONFLICT"
+
+
+def test_unattributed_approval_is_not_a_first_round_receipt(live):
+    p, client, url, headers = live
+    original = p.db.get("planning_cases", p.pid)
+    assert "iteration" not in original["engineering"]
+    cursor = p.db.events(p.pid)["latest_cursor"]
+
+    def read():
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200
+        return response.json()["board"]["receipt_trail"]
+
+    assert read()["approval"]["status"] == "RECORDED"
+    try:
+        changed = deepcopy(original)
+        for value in ({"workspace": "rounds/previous"}, {}, None, {"id": " "}, {"id": 7}, "previous"):
+            changed["engineering"]["receipt"]["iteration"] = value
+            p.db.put("planning_cases", changed)
+            trail = read()
+            assert trail["iteration_id"] is None and trail["intent"]["status"] == "RECORDED"
+            assert trail["approval"] == {"status": "UNVERIFIED", "reason": "ROUND_ID_UNAVAILABLE", "ref": None}
+            assert read() == trail and p.db.get("planning_cases", p.pid) == changed
+    finally:
+        p.db.put("planning_cases", original)
+    assert read()["approval"]["status"] == "RECORDED"
+    assert p.db.events(p.pid)["latest_cursor"] == cursor
+
+
+def test_round_binding_needs_an_identifiable_unchanged_iteration(team):
+    p = team
+    state = p.db.get("planning_cases", p.pid)
+    work = state["engineering"]
+    result = {"implementation": {"status": "ACTIVE"}}
+    work["iteration"] = work["receipt"]["iteration"] = {"workspace": "rounds/current"}
+    trail = project_trail(p.db, state, result, {"orders": []}, p.instance)
+    for key in ("intent", "approval"):
+        assert trail[key] == {"status": "UNVERIFIED", "reason": "ROUND_ID_UNAVAILABLE", "ref": None}
+    work["iteration"] = {"id": "current", "workspace": "rounds/current"}
+    work["receipt"]["iteration"] = dict(work["iteration"])
+    assert approval(state, result, p.instance)["status"] == "RECORDED"
+    work["receipt"]["iteration"]["workspace"] = "rounds/other"
+    assert approval(state, result, p.instance)["status"] == "CONFLICT"
 
 
 def test_compiled_workbench_over_loopback(team):

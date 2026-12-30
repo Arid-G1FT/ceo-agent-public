@@ -629,6 +629,120 @@ it.each(['ACTIVE', 'COMPLETED', 'EXPIRED'])('shows recorded authorization and on
   } else expect(sent).toEqual([]);
 });
 
+it.each(['current','old','unknown','wrong digest','other project','other round','no receipt',
+  'completed','completed old','completed unknown','expired old','inactive old','revoked old'])(
+  'checks the same round before showing approval in the brief (%s)', async mode => {
+    const status = mode.startsWith('completed') ? 'COMPLETED' : mode.startsWith('expired') ? 'EXPIRED' :
+      mode.startsWith('inactive') ? 'INACTIVE' : mode.startsWith('revoked') ? 'REVOKED' : 'ACTIVE';
+    const project = {project_id:'p1', title:'Work', goal:'Local', status:status === 'COMPLETED' ? 'COMPLETED' : 'ACTIVE',
+      metadata:{engineering:{}}};
+    const digest = 'e'.repeat(64);
+    const recorded = {status:'RECORDED', reason:'SCOPE_RECEIPT', ref:digest};
+    const unknown = {status:'UNVERIFIED', reason:'ROUND_ID_UNAVAILABLE', ref:null};
+    const approval = mode.endsWith('old') ? {status:'CONFLICT', reason:'SCOPE_OR_ROUND_MISMATCH', ref:null} :
+      mode.endsWith('unknown') ? unknown : mode === 'wrong digest' ? {...recorded, ref:'other'} : recorded;
+    const trail = {schema:1, project_id:mode === 'other project' ? 'p2' : 'p1',
+      iteration_id:mode === 'other round' ? 'earlier' : null, intent:recorded, approval, orders:[],
+      owner_acceptance:{status:'UNVERIFIED', reason:'NO_USER_ACCEPTANCE_SOURCE'}};
+    const board = {...privateBoard, project_status:project.status, orders:[], messages:[],
+      receipt_trail:mode === 'no receipt' ? undefined : trail};
+    const writes:string[] = [];
+    vi.stubGlobal('EventSource', class { addEventListener() {} close() {} });
+    vi.stubGlobal('fetch', async (path:string, init?:RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') writes.push(path);
+      return Response.json(path === '/api/v1/projects' ? [project] : path.endsWith('/workbench/projects/p1')
+        ? {project_id:'p1', stage:'ACTIVE', revoked:status === 'REVOKED', board, implementation:{scope:'Local', status,
+          digest, expires_at:'2029-01-01T00:00:00Z', increments:[], revoke_digest:'a'.repeat(64)}} : []);
+    });
+    const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/briefing?project=p1']}>
+      <App /></MemoryRouter></QueryClientProvider>);
+    const label = await screen.findByRole('heading',{name:/实施授权 ·/});
+    expect(!!screen.queryByRole('button',{name:'撤销实施授权'})).toBe(status === 'ACTIVE');
+    expect(writes).toEqual([]);
+    const heading = {COMPLETED:'已完成', EXPIRED:'已到期', INACTIVE:'未生效', REVOKED:'已撤销',
+      ACTIVE:mode === 'current' ? '生效中' : '本轮待核对'};
+    expect(label.textContent).toBe('实施授权 · ' + heading[status]);
+    if (mode === 'current' || mode === 'completed') {
+      expect(screen.getByText(/已批准范围/)).toBeTruthy();
+      expect(screen.getByText(/授权有效至/)).toBeTruthy();
+    } else {
+      expect(screen.queryByText(/已批准范围/)).toBeNull();
+      expect(screen.queryByText(/授权有效至/)).toBeNull();
+    }
+  });
+
+it.each(['complete', 'missing', 'mixed'])('separates unverified scope increments from approvals (%s)', async mode => {
+  const project = {project_id: 'p1', title: 'Work', goal: 'Local', status: 'ACTIVE', metadata: {engineering: {}}};
+  const valid = {digest: 'c'.repeat(64), verified_at: '2026-02-01T01:00:00Z', delta: {task: {tools: ['text']}}};
+  const pending = {position: mode === 'missing' ? 1 : 2, status: 'UNVERIFIED', reason: 'APPROVAL_TIME_UNAVAILABLE'};
+  const writes: string[] = [];
+  vi.stubGlobal('EventSource', class { addEventListener() {} close() {} });
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if ((init?.method ?? 'GET') !== 'GET') writes.push(path);
+    if (path === '/api/v1/projects') return Response.json([project]);
+    if (path.endsWith('/workbench/projects/p1')) return Response.json({project_id: 'p1', stage: 'ACTIVE',
+      owner_available: true, board: privateBoard, implementation: {status: 'ACTIVE', scope: '首页',
+        digest: 'a'.repeat(64), expires_at: '2029-01-01T00:00:00Z', verified_at: '2026-01-01T00:00:00Z',
+        increments: mode === 'missing' ? [] : [valid], unverified_increments: mode === 'complete' ? undefined : [pending],
+        revoke_digest: mode === 'missing' ? undefined : 'b'.repeat(64)}});
+    return Response.json([]);
+  });
+  mount();
+  await screen.findByText(/已批准范围.*首页/);
+  expect(!!screen.queryByText(/已批准的增量权限 · 1 项/)).toBe(mode !== 'missing');
+  expect(!!screen.queryByText(new RegExp(valid.digest))).toBe(mode !== 'missing');
+  expect(screen.queryByText(/已批准的增量权限 · 2 项/)).toBeNull();
+  const notes = screen.queryAllByText(/增量权限第 .* 项待核对/);
+  expect(notes.map(note => note.textContent)).toEqual(mode === 'complete' ? [] :
+    [`增量权限第 ${pending.position} 项待核对，回执核验时间不可用。`]);
+  expect(!!screen.queryByRole('button', {name: '撤销实施授权'})).toBe(mode !== 'missing');
+  expect(writes).toEqual([]);
+});
+
+it('keeps the engineering page readable when the approval verification time is unavailable', async () => {
+  const project = {project_id: 'p1', title: 'Work', goal: 'Local', status: 'ACTIVE', metadata: {engineering: {}}};
+  vi.stubGlobal('EventSource', class { addEventListener() {} close() {} });
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/v1/projects') return Response.json([project]);
+    if (path.endsWith('/workbench/projects/p1')) return Response.json({project_id: 'p1', stage: 'ACTIVE',
+      owner_available: true, unlocked: true, unlocked_until: unlockedUntil(), board: privateBoard,
+      implementation: {status: 'UNVERIFIED'}});
+    return Response.json([]);
+  });
+  mount();
+  await screen.findByText('批准回执核验时间不可用，待核对。');
+  expect(screen.getByText(/首页工单/)).toBeTruthy();
+  expect(screen.queryByText(/已批准范围|实施授权 · 生效中/)).toBeNull();
+  expect(screen.queryByRole('button', {name: '撤销实施授权'})).toBeNull();
+});
+
+it.each(['available','unavailable','completed','revoked','different project'])(
+  'keeps only the original stop control when approval time is unverified (%s)', async mode => {
+    const project = {project_id:'p1',title:'Work',goal:'Local',status:mode === 'completed' ? 'COMPLETED' : 'ACTIVE',
+      metadata:{engineering:{}}};
+    const writes:string[] = [];
+    vi.stubGlobal('EventSource', class { addEventListener() {} close() {} });
+    vi.stubGlobal('fetch', async (path:string, init?:RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') writes.push(path);
+      return Response.json(path === '/api/v1/projects' ? [project] : path.endsWith('/workbench/projects/p1')
+        ? {project_id:mode === 'different project' ? 'p2' : 'p1', stage:'ACTIVE', revoked:mode === 'revoked',
+          owner_available:mode !== 'unavailable', board:{...privateBoard, project_status:project.status},
+          implementation:{status:'UNVERIFIED', revoke_digest:'b'.repeat(64)}} : []);
+    });
+    mount();
+    await screen.findByText('实施授权 · 未核实');
+    expect(screen.queryByText(/已批准范围|授权有效至|实施授权 · 生效中/)).toBeNull();
+    const stop=screen.queryByRole<HTMLButtonElement>('button',{name:'撤销实施授权'});
+    if (mode === 'available' || mode === 'unavailable') {
+      expect(screen.getByText(/撤销摘要 bbbbbbbbbbbb/)).toBeTruthy();
+      expect(stop?.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText('撤销原因'),{target:{value:'本轮停止'}});
+      expect(stop?.disabled).toBe(mode === 'unavailable');
+    } else expect(stop).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
 it.each([true, false])('offers the official sign-in only for the initiating attempt (current=%s)', async current => {
   const project = {project_id: 'p1', title: 'Work', goal: 'Local', status: 'DRAFT', metadata: {engineering: {}}};
   const open = crypto.randomUUID();
